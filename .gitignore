@@ -4,6 +4,7 @@
 /.superpowers/
 node_modules/
 /crates/app/ui/dist/
+/crates/app/ui/dist-mock/
 /crates/app/gen/
 *.sqlite
 *.sqlite-*

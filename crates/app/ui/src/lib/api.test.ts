@@ -1,7 +1,7 @@
 import { afterEach, expect, test, vi } from 'vitest';
 
 import { api } from './api';
-import { createMock, mock } from './mock';
+import { BROKEN_HASH, createControl, createMock, mock } from './mock';
 import type { Row, ScanProgress, ScanReport } from './types';
 
 const { invoke } = vi.hoisted(() => ({ invoke: vi.fn() }));
@@ -10,6 +10,8 @@ vi.mock('@tauri-apps/api/core', () => ({ invoke }));
 afterEach(() => {
   invoke.mockReset();
   vi.useRealTimers();
+  vi.unstubAllEnvs();
+  vi.restoreAllMocks();
 });
 
 test('a command that the backend does not have yet is refused', async () => {
@@ -25,11 +27,23 @@ test('a command that the backend has is called', async () => {
 });
 
 test('every failure is an AppError', async () => {
+  const log = vi.spyOn(console, 'error').mockImplementation(() => {});
   const error = { code: 'file', message: 'Il file o la cartella non esiste.' };
   invoke.mockRejectedValueOnce(error);
   await expect(api.appInfo()).rejects.toEqual(error);
-  invoke.mockRejectedValueOnce('state not managed');
+  expect(log).not.toHaveBeenCalled();
+
+  // A developer sees the errors of Tauri, without the values that they quote.
+  const invalid = 'invalid type: string "SEG\\"RETO", expected u32';
+  invoke.mockRejectedValueOnce(invalid);
   await expect(api.appInfo()).rejects.toMatchObject({ code: 'interno' });
+  expect(log).toHaveBeenCalledWith('app_info', 'invalid type: string "…", expected u32');
+
+  log.mockClear();
+  vi.stubEnv('DEV', false);
+  invoke.mockRejectedValueOnce(invalid);
+  await expect(api.appInfo()).rejects.toMatchObject({ code: 'interno' });
+  expect(log).not.toHaveBeenCalled();
 });
 
 test('the mock has the same functions as the backend', () => {
@@ -135,4 +149,54 @@ test('mock: the content of an invoice', async () => {
 
   expect((await mock.deleteInvoices([id.hash])).trashed).toBeGreaterThan(0);
   await expect(mock.renderInvoice(id, { kind: 'completa' })).rejects.toMatchObject({ code: 'non_trovata' });
+});
+
+test('mock: the folder can have a problem', async () => {
+  const control = createControl('?folderProblem=La%20cartella%20non%20c%27%C3%A8.');
+  const mock = createMock(control);
+  expect((await mock.libraryState()).folderProblem).toBe("La cartella non c'è.");
+  expect((await mock.listInvoices({}, 0, 50)).total).toBe(0);
+  await expect(mock.startScan()).rejects.toMatchObject({ code: 'cartella' });
+
+  // Another folder solves it.
+  await mock.openFolder('/home/prova/Altra');
+  await mock.cancelScan();
+  expect(await mock.libraryState()).toEqual({ folder: '/home/prova/Altra', scanning: false });
+  expect((await mock.listInvoices({}, 0, 50)).total).toBe(2000);
+});
+
+test('mock: a file that cannot be read', async () => {
+  const control = createControl();
+  const mock = createMock(control);
+  const { rows } = await mock.listInvoices({}, 0, 50);
+  const { id } = rows.find((row) => row.id.hash === BROKEN_HASH)!;
+  const view = { kind: 'completa' } as const;
+  const denied = { code: 'file' };
+  await expect(mock.renderInvoice(id, view)).rejects.toMatchObject(denied);
+  await expect(mock.signatures(id.hash)).rejects.toMatchObject(denied);
+  await expect(mock.attachments(id)).rejects.toMatchObject(denied);
+  await expect(mock.exportHtml(id, view, '/tmp/x.html')).rejects.toMatchObject(denied);
+  await expect(mock.printInvoices([id], view)).rejects.toMatchObject(denied);
+
+  // One that becomes so after its attachments were listed.
+  const other = rows.find((row) => row.attachments > 0 && row.id.hash !== BROKEN_HASH)!.id;
+  await mock.attachments(other);
+  control.unreadable.add(other.hash);
+  await expect(mock.attachmentData(other, 0)).rejects.toMatchObject(denied);
+
+  // Nor can it be deleted.
+  const good = rows.find((row) => !control.unreadable.has(row.id.hash))!.id.hash;
+  const report = await mock.deleteInvoices([good, BROKEN_HASH]);
+  expect(report).toEqual({ trashed: await createMock().countFiles([good]), failed: 1 });
+  expect((await mock.listInvoices({}, 0, 50)).rows.some((row) => row.id.hash === BROKEN_HASH)).toBe(true);
+});
+
+test('mock: without settings there is no folder and no invoice', async () => {
+  const mock = createMock();
+  await mock.resetSettings();
+  expect(await mock.libraryState()).toEqual({ scanning: false });
+  expect((await mock.listInvoices({}, 0, 50)).total).toBe(0);
+  expect(await mock.years()).toEqual([]);
+  expect(await mock.facets('supplier', {})).toEqual([]);
+  await expect(mock.startScan()).rejects.toMatchObject({ code: 'cartella' });
 });

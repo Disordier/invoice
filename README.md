@@ -74,4 +74,5 @@ Tutto il resto si esegue da `crates/app/ui`, dopo un primo `npm ci`:
 | `VITE_MOCK=1 npm run dev` | mostra l'interfaccia nel browser, con fatture inventate e senza motore |
 
 `cargo build`, `clippy` e `test` con `-p invoice-app` o `--workspace` richiedono che l'interfaccia sia già compilata (`npm run build`); senza queste opzioni riguardano solo motore e riga di comando.
-`VITE_MOCK=1 npm run build` lascia in `ui/dist` l'interfaccia finta: prima di compilare l'app va rifatto `npm run build`.
+Con `VITE_MOCK=1`, `npm run build` scrive in `ui/dist-mock`, che non finisce mai nell'app; per vederla: `VITE_MOCK=1 npx vite preview`.
+Aggiungendo `?folderProblem=<messaggio>` all'indirizzo si prova la cartella di lavoro non leggibile; la fattura finta `ROTTA/2026` prova un file non leggibile.

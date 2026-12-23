@@ -19,8 +19,11 @@ async function call<T>(command: string, args?: Record<string, unknown>): Promise
   try {
     return await invoke<T>(command, args);
   } catch (error) {
-    // Tauri itself fails with a text, in English.
     if (isAppError(error)) throw error;
+    // Tauri itself fails with a text, in English. It can quote the arguments.
+    if (import.meta.env.DEV) {
+      console.error(command, String(error).replace(/"(?:[^"\\]|\\.)*"/g, '"…"'));
+    }
     throw { code: 'interno', message: 'Errore interno imprevisto.' } satisfies AppError;
   }
 }

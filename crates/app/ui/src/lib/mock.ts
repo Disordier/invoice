@@ -1,5 +1,15 @@
 // A backend in memory, for the tests and for working on the interface in a
 // browser (`VITE_MOCK=1`). Its invoices are invented, and the same at each run.
+//
+// What can go wrong is decided by a `MockControl`, read at each call:
+// - `unreadable` holds the hashes of the files that cannot be read nor deleted.
+//   The invoice ROTTA/2026 (`BROKEN_HASH`), among the first of the list, is
+//   there from the start; adding another imitates a file lost after the list
+//   was shown.
+// - `folderProblem` is the message of a folder that cannot be opened, until
+//   another one is. In the browser: `?folderProblem=<message>`.
+// `mockControl` governs `mock`, the backend of the browser; a test makes its
+// own with `createControl` and `createMock`.
 
 import type {
   Api,
@@ -82,6 +92,17 @@ function partyId(party: Party): string {
   return party.vatId ?? party.taxCode ?? party.name.toLowerCase();
 }
 
+/** The hash of the invoice whose file cannot be read. */
+export const BROKEN_HASH = '0'.repeat(64);
+
+export type MockControl = { folderProblem?: string; unreadable: Set<string> };
+
+/** `query` is that of the address of the page. */
+export function createControl(query = ''): MockControl {
+  const folderProblem = new URLSearchParams(query).get('folderProblem') || undefined;
+  return { folderProblem, unreadable: new Set([BROKEN_HASH]) };
+}
+
 type File = { copies: number; signatures: number };
 type Library = { rows: Row[]; files: Map<string, File>; flagged: Set<string> };
 
@@ -96,6 +117,25 @@ function generate(): Library {
   const rows: Row[] = [];
   const files = new Map<string, File>();
   const flagged = new Set<string>();
+  files.set(BROKEN_HASH, { copies: 1, signatures: 0 });
+  rows.push({
+    id: { hash: BROKEN_HASH, body: 0 },
+    path: '2026/IT99999999999_ROTTA.xml',
+    fileName: 'IT99999999999_ROTTA.xml',
+    number: 'ROTTA/2026',
+    date: '2026-12-27',
+    docType: 'TD01',
+    docTypeTitle: 'Fattura',
+    supplier: known[0]!,
+    customer: owner,
+    causale: 'Il file di questa fattura non si può leggere',
+    attachments: 2,
+    bodyCount: 1,
+    signed: false,
+    timestamped: false,
+    fromPec: false,
+    flagged: false,
+  });
   while (rows.length < INVOICES) {
     const index = files.size;
     const hash = Array.from({ length: 8 }, () => below(2 ** 32).toString(16).padStart(8, '0')).join('');
@@ -187,10 +227,14 @@ function notFound(): AppError {
   return { code: 'non_trovata', message: 'La fattura non è più nella cartella.' };
 }
 
+function unreadable(): AppError {
+  return { code: 'file', message: 'Accesso al file o alla cartella negato.' };
+}
+
 /** A backend with a state of its own. */
-export function createMock(): Api {
+export function createMock(control: MockControl = createControl()): Api {
   const { rows: generated, files, flagged } = generate();
-  let rows = generated;
+  let all = generated;
   let settings: Record<string, string> = { folder: '/home/prova/Fatture' };
   let stylesheets: Stylesheet[] = [{ id: 1, name: 'Foglio di prova' }];
   let lastStylesheet = 1;
@@ -206,9 +250,14 @@ export function createMock(): Api {
     return Promise.resolve(() => void handlers.delete(handler));
   }
 
+  /** The invoices, if there is a folder to take them from. */
+  function available(): Row[] {
+    return settings.folder === undefined || control.folderProblem ? [] : all;
+  }
+
   function select(filter: Filter): Row[] {
     const wanted = words(filter.text);
-    return rows.filter((row) => {
+    return available().filter((row) => {
       const { supplier, customer, date } = row;
       if (filter.year !== undefined && date?.slice(0, 4) !== String(filter.year)) return false;
       if (filter.month !== undefined && Number(date?.slice(5, 7)) !== filter.month) return false;
@@ -223,13 +272,20 @@ export function createMock(): Api {
   }
 
   function find(id: InvoiceId): Row {
-    const row = rows.find((row) => row.id.hash === id.hash && row.id.body === id.body);
+    const row = available().find((row) => row.id.hash === id.hash && row.id.body === id.body);
     if (!row) throw notFound();
     return row;
   }
 
+  /** Like `find`, for what needs the file and not only the index. */
+  function read(id: InvoiceId): Row {
+    const row = find(id);
+    if (control.unreadable.has(id.hash)) throw unreadable();
+    return row;
+  }
+
   function attachmentsOf(id: InvoiceId): Attachment[] {
-    return ATTACHMENTS.slice(0, find(id).attachments).map(({ info, base64 }, index) => ({
+    return ATTACHMENTS.slice(0, read(id).attachments).map(({ info, base64 }, index) => ({
       ...info,
       index,
       size: atob(base64).length,
@@ -237,6 +293,10 @@ export function createMock(): Api {
   }
 
   function startScan() {
+    if (settings.folder === undefined || control.folderProblem) {
+      const message = control.folderProblem ?? 'Nessuna cartella aperta.';
+      throw { code: 'cartella', message } satisfies AppError;
+    }
     if (scan !== undefined) return;
     scanned = 0;
     scan = setInterval(() => {
@@ -257,9 +317,14 @@ export function createMock(): Api {
 
   // Async, so that what they throw is a rejection.
   return {
-    libraryState: async () => ({ folder: settings.folder, scanning: scan !== undefined }),
+    libraryState: async () => ({
+      folder: settings.folder,
+      folderProblem: control.folderProblem,
+      scanning: scan !== undefined,
+    }),
     openFolder: async (path) => {
       settings.folder = path;
+      control.folderProblem = undefined;
       endScan(true);
       startScan();
     },
@@ -278,7 +343,7 @@ export function createMock(): Api {
       };
     },
     years: async () => {
-      const years = new Set(rows.flatMap(({ date }) => (date ? [Number(date.slice(0, 4))] : [])));
+      const years = new Set(available().flatMap(({ date }) => (date ? [Number(date.slice(0, 4))] : [])));
       return [...years].sort((a, b) => b - a);
     },
     months: async (year) => {
@@ -304,11 +369,11 @@ export function createMock(): Api {
       if (flag) flagged.add(hash);
       else flagged.delete(hash);
     },
-    renderInvoice: async (id, view) => html(find(id), view),
+    renderInvoice: async (id, view) => html(read(id), view),
     signatures: async (hash) => {
       const file = files.get(hash);
       if (!file) throw notFound();
-      const { timestamped } = find({ hash, body: 0 });
+      const { timestamped } = read({ hash, body: 0 });
       return signaturesOf(file, timestamped);
     },
     attachments: async (id) => attachmentsOf(id),
@@ -322,20 +387,26 @@ export function createMock(): Api {
       attachmentsOf(id)
         .filter(({ index }) => indexes?.includes(index) ?? true)
         .map(({ name }) => `${folder}/${name}`),
-    exportHtml: async (id) => void find(id),
+    exportHtml: async (id) => void read(id),
     reveal: async (hash) => void find({ hash, body: 0 }),
     countFiles: async (hashes) => hashes.reduce((sum, hash) => sum + (files.get(hash)?.copies ?? 0), 0),
     deleteInvoices: async (hashes) => {
       let trashed = 0;
+      let failed = 0;
       for (const hash of new Set(hashes)) {
-        trashed += files.get(hash)?.copies ?? 0;
+        const copies = files.get(hash)?.copies ?? 0;
+        if (control.unreadable.has(hash)) {
+          failed += copies;
+          continue;
+        }
+        trashed += copies;
         files.delete(hash);
       }
-      rows = rows.filter((row) => files.has(row.id.hash));
+      all = all.filter((row) => files.has(row.id.hash));
       for (const handler of onChanged) handler();
-      return { trashed, failed: 0 };
+      return { trashed, failed };
     },
-    printInvoices: async (ids) => ids.forEach(find),
+    printInvoices: async (ids) => ids.forEach(read),
     stylesheets: async () => [...stylesheets],
     importStylesheet: async (path) => {
       const name = path.replace(/^.*[/\\]/, '').replace(/\.xslt?$/i, '');
@@ -352,6 +423,9 @@ export function createMock(): Api {
     },
     resetSettings: async () => {
       settings = {};
+      control.folderProblem = undefined;
+      endScan(true);
+      for (const handler of onChanged) handler();
     },
     appInfo: async () => ({
       version: '0.0.0-prova',
@@ -397,4 +471,5 @@ function signaturesOf(file: File, timestamped: boolean): Signatures {
   };
 }
 
-export const mock: Api = createMock();
+export const mockControl = createControl(globalThis.location?.search);
+export const mock: Api = createMock(mockControl);
