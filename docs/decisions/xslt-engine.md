@@ -131,17 +131,30 @@ questi costrutti, ma un foglio personalizzato può. Per questo `render` ripulisc
 Riquadro isolato e CSP non bastano: `<link rel="prerender">` e `<link rel="preconnect">` fanno partire una richiesta comunque,
 e l'indirizzo può contenere dati della fattura. Per `View::Custom` il risultato passa quindi per `crates/core/src/sanitize.rs`:
 
-- il crate `ammonia` (MIT o Apache-2.0) lo legge con un vero parser HTML e tiene solo elementi e attributi di un elenco ammesso;
-- spariscono **con il loro contenuto** solo gli elementi di un secondo elenco (script, riquadri, oggetti, SVG, campi di
-  modulo…). Di ogni altro elemento, anche sconosciuto, va via solo il tag: una fattura non deve mai mostrare meno testo di
-  quello scritto dal foglio di stile;
+- `html5ever` (MIT o Apache-2.0), un vero parser HTML, legge la pagina; se ne riscrivono solo elementi e attributi di un
+  elenco ammesso;
+- spariscono **con il loro contenuto** solo `script`, `title`, `template`, `noscript`, `iframe`, `frame`, `frameset`,
+  `object`, `embed`, `applet`, `audio`, `video`, `source`, `track`, `canvas`, `input`, `select`, `option`, `textarea` e
+  tutto ciò che sta in un vero `<svg>` o `<math>`;
+- di ogni altro elemento, anche sconosciuto, va via solo il tag: una fattura non deve mai mostrare meno testo di quello
+  scritto dal foglio di stile. Al posto dei blocchi (`form`, `dialog`, `menu`, `hgroup`, `search`, `dir`, `listing`, `xmp`,
+  `plaintext`, `noframes`, `noembed`) resta un `<div>`, altrimenti due importi vicini si leggerebbero come uno;
 - `href` resta solo se è un'ancora della pagina, `src` solo per immagini `data:` PNG, JPEG, GIF o BMP;
 - la pagina comincia con una CSP che nega gli indirizzi richiesti dal CSS, che non viene modificato;
-- se non resta testo, `render` dà errore; lo stabilisce lo stesso parser di `ammonia` (`html5ever`).
+- se non resta testo, `render` dà errore.
 
-`<html>`, `<head>` e `<body>` si perdono con i loro attributi, e così gli SVG; le ancore restano ma nell'anteprima
-non funzionano. `ammonia` porta con sé
-`cssparser` e `dtoa-short`, con licenza MPL-2.0 (copyleft limitato ai loro file, usati senza modifiche).
+Il parser impiega un tempo che cresce con il quadrato della profondità, e poche righe di foglio possono produrre una pagina
+enorme. Perciò legge 1 KiB alla volta e fra un passo e l'altro si controllano i limiti: 16 MiB letti e altrettanti scritti,
+512 livelli, 2^20 nodi, e i 20 secondi che valgono per trasformazione e pulizia insieme. Oltre, `render` dà errore. La pagina
+più grande vista di una fattura vera sta sotto i 200 kB e i 30 livelli.
+
+Il crate `ammonia`, usato all'inizio, è stato tolto: elimina con il testo ogni elemento HTML che ha il nome di uno SVG o
+MathML (`<text>`, `<line>`, `<list>`, `<min>`…), non si può configurare diversamente né interrompere. Con lui escono dal
+motore anche `cssparser` e `dtoa-short` (MPL-2.0), che restano nell'applicazione attraverso Tauri.
+
+`<html>`, `<head>` e `<body>` si perdono con i loro attributi, e così gli SVG; le ancore restano ma nell'anteprima non
+funzionano. Il testo dentro un elemento che per HTML non contiene nulla (`param`, `area`, `col`, `basefont`, `isindex`) si
+perde prima: il motore ne scrive solo il tag di apertura.
 
 Le viste Semplificata e Completa non passano di qui: sono scritte da noi e non mettono dati in quei punti.
 

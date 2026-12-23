@@ -5,14 +5,12 @@ edition.workspace = true
 license.workspace = true
 
 [dependencies]
-ammonia = "4.2.7"
 base64 = "0.23.1"
 chrono = { version = "0.4.46", default-features = false, features = ["std"] }
 cms = "0.2.3"
 der = { version = "0.7.10", features = ["oid"] }
 encoding_rs = "0.8.44"
 etcetera = "0.11.0"
-# The version that ammonia uses: both must read a page in the same way.
 html5ever = "0.40.1"
 # Pinned: young crate, see docs/decisions/xslt-engine.md before updating.
 oxslt = "=0.1.3"

@@ -6,15 +6,32 @@
 //! the elements and the attributes known to be harmless are kept, as read by an
 //! HTML parser: the engine sees text where a browser sees elements. The text of
 //! the others stays: an invoice never shows less than what the stylesheet wrote.
+//!
+//! A sanitizer from outside is not used because the one there is, `ammonia`,
+//! removes any element with a name that SVG or MathML have too (`text`, `line`,
+//! `list`…) with its text, and cannot be interrupted.
 
 use std::borrow::Cow;
 use std::cell::{Cell, Ref, RefCell};
-use std::collections::HashMap;
+use std::time::Instant;
 
-use ammonia::Builder;
+use html5ever::driver::Parser;
+use html5ever::serialize::{HtmlSerializer, Serializer};
 use html5ever::tendril::{StrTendril, TendrilSink};
 use html5ever::tree_builder::{ElementFlags, NodeOrText, QuirksMode, TreeSink};
 use html5ever::{Attribute, LocalName, QualName, local_name, ns, parse_fragment};
+
+// The largest page of a real invoice seen so far is under 200 kB, with less than
+// 30 levels.
+
+/// In bytes, both of what is read and of what is written.
+const MAX_SIZE: usize = 16 << 20;
+/// Elements one inside the other. Browsers too stop at about this number.
+const MAX_DEPTH: usize = 512;
+/// Elements and pieces of text. A few bytes can open again hundreds of elements.
+const MAX_NODES: usize = 1 << 20;
+/// How much is read, in bytes, between two checks of the limits.
+const STEP: usize = 1024;
 
 #[rustfmt::skip]
 const ELEMENTS: [&str; 77] = [
@@ -27,13 +44,21 @@ const ELEMENTS: [&str; 77] = [
     "tbody", "td", "tfoot", "th", "thead", "time", "tr", "tt", "u", "ul", "var", "wbr",
 ];
 
-/// Removed with what they hold, which is not text of the page. Of any other
-/// element that is not kept, only the tag goes.
+/// Removed with what they hold, which is not text of the page; so are SVG and
+/// MathML. Of any other element that is not kept, only the tag goes.
 #[rustfmt::skip]
-const REMOVED: [&str; 21] = [
-    "applet", "audio", "canvas", "embed", "frame", "frameset", "iframe", "input", "math",
-    "noscript", "object", "option", "script", "select", "source", "svg", "template", "textarea",
-    "title", "track", "video",
+const REMOVED: [&str; 19] = [
+    "applet", "audio", "canvas", "embed", "frame", "frameset", "iframe", "input", "noscript",
+    "object", "option", "script", "select", "source", "template", "textarea", "title", "track",
+    "video",
+];
+
+/// Not kept, but a `<div>` takes their place: without it their text would touch
+/// that of what is near.
+#[rustfmt::skip]
+const BLOCKS: [&str; 11] = [
+    "dialog", "dir", "form", "hgroup", "listing", "menu", "noembed", "noframes", "plaintext",
+    "search", "xmp",
 ];
 
 /// On any element.
@@ -50,34 +75,126 @@ const START: &str = "<!DOCTYPE html><meta charset=\"utf-8\">\
     <meta http-equiv=\"Content-Security-Policy\" content=\"default-src 'none'; \
     style-src 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none'\">";
 
-/// A page that can neither run nor ask anything; `None` if no text is left.
-pub(crate) fn sanitize(html: &str) -> Option<String> {
-    let clean = Builder::empty()
-        .tags(ELEMENTS.into())
-        .clean_content_tags(REMOVED.into())
-        .generic_attributes(ATTRIBUTES.into())
-        // All of them: the sanitizer has its own for some elements.
-        .tag_attributes(HashMap::from([
-            ("a", ["href"].into()),
-            ("details", ["open"].into()),
-            ("img", ["src"].into()),
-            ("li", ["value"].into()),
-            ("ol", ["start"].into()),
-            ("style", ["media"].into()),
-        ]))
-        .url_schemes(["data"].into())
-        .link_rel(None)
-        .attribute_filter(|element, attribute, value| {
-            let allowed = match (element, attribute) {
-                ("a", "href") => value.starts_with('#'),
-                ("img", "src") => is_image(value),
-                _ => true,
-            };
-            allowed.then_some(Cow::Borrowed(value))
-        })
-        .clean(html)
-        .to_string();
-    has_text(&clean).then(|| format!("{START}{clean}"))
+/// Why there is no page to show.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum Unfit {
+    NoText,
+    /// Or it takes too long.
+    TooLarge,
+}
+
+/// A page that can neither run nor ask anything.
+pub(crate) fn sanitize(html: &str, deadline: Instant) -> Result<String, Unfit> {
+    write(&read(html, deadline)?, deadline)
+}
+
+/// Parses the page a step at a time, because the parser cannot be stopped.
+fn read(html: &str, deadline: Instant) -> Result<Vec<Node>, Unfit> {
+    if html.len() > MAX_SIZE {
+        return Err(Unfit::TooLarge);
+    }
+    let context = QualName::new(None, ns!(html), local_name!("div"));
+    let options = Default::default();
+    let mut parser: Parser<Tree> =
+        parse_fragment(Tree::default(), options, context, Vec::new(), false);
+    let mut rest = html;
+    while !rest.is_empty() {
+        let (step, after) = rest.split_at(rest.floor_char_boundary(STEP));
+        parser.process(step.into());
+        rest = after;
+        if parser.tokenizer.sink.sink.too_large.get() || Instant::now() > deadline {
+            return Err(Unfit::TooLarge);
+        }
+    }
+    Ok(parser.finish())
+}
+
+enum Visit {
+    Node(usize),
+    End(QualName),
+}
+
+/// Writes what is allowed of a tree. Not recursive: the depth of the tree is up
+/// to the page.
+fn write(nodes: &[Node], deadline: Instant) -> Result<String, Unfit> {
+    let mut page = HtmlSerializer::new(START.as_bytes().to_vec(), Default::default());
+    let mut has_text = false;
+    let mut to_visit = vec![Visit::Node(DOCUMENT)];
+    while let Some(visit) = to_visit.pop() {
+        if page.writer.len() > MAX_SIZE || Instant::now() > deadline {
+            return Err(Unfit::TooLarge);
+        }
+        let node = match visit {
+            Visit::Node(at) => &nodes[at],
+            Visit::End(name) => {
+                page.end_elem(name).map_err(|_| Unfit::TooLarge)?;
+                continue;
+            }
+        };
+        let written = match &node.data {
+            Data::Document => None,
+            Data::Ignored => continue,
+            Data::Text(text) => {
+                let parent = node.parent.map(|at| &nodes[at].name.local);
+                has_text |= parent != Some(&local_name!("style")) && !text.trim().is_empty();
+                page.write_text(text).map_err(|_| Unfit::TooLarge)?;
+                continue;
+            }
+            Data::Element(attributes) => match fate(&node.name) {
+                Fate::Removed => continue,
+                Fate::Unwrapped => None,
+                Fate::Block => Some((html_name("div"), &[][..])),
+                Fate::Kept => Some((node.name.clone(), &attributes[..])),
+            },
+        };
+        if let Some((name, attributes)) = written {
+            let attributes = attributes.iter().map(|a| (&a.name, &*a.value));
+            page.start_elem(name.clone(), attributes)
+                .map_err(|_| Unfit::TooLarge)?;
+            to_visit.push(Visit::End(name));
+        }
+        to_visit.extend(node.children.iter().rev().map(|&child| Visit::Node(child)));
+    }
+    if !has_text {
+        return Err(Unfit::NoText);
+    }
+    String::from_utf8(page.writer).map_err(|_| Unfit::TooLarge)
+}
+
+enum Fate {
+    Kept,
+    /// Only a `<div>` is left of the tag.
+    Block,
+    /// Nothing is left of the tag.
+    Unwrapped,
+    /// With what it holds.
+    Removed,
+}
+
+fn fate(name: &QualName) -> Fate {
+    let local = &&*name.local;
+    // The parser puts here only what is really inside of an `<svg>` or a `<math>`.
+    if name.ns != ns!(html) || REMOVED.contains(local) {
+        Fate::Removed
+    } else if ELEMENTS.contains(local) {
+        Fate::Kept
+    } else if BLOCKS.contains(local) {
+        Fate::Block
+    } else {
+        Fate::Unwrapped
+    }
+}
+
+fn is_allowed(element: &QualName, attribute: &Attribute) -> bool {
+    let name = &*attribute.name.local;
+    let value = &*attribute.value;
+    attribute.name.ns == ns!()
+        && match (&*element.local, name) {
+            ("a", "href") => value.starts_with('#'),
+            ("img", "src") => is_image(value),
+            ("details", "open") | ("li", "value") | ("ol", "start") | ("style", "media") => true,
+            _ => ATTRIBUTES.contains(&name),
+        }
 }
 
 /// SVG is not among them: it is a document.
@@ -90,105 +207,226 @@ fn is_image(address: &str) -> bool {
     })
 }
 
-/// Whether there is something to read. Parses as the sanitizer does.
-fn has_text(html: &str) -> bool {
-    let context = QualName::new(None, ns!(html), local_name!("div"));
-    let options = Default::default();
-    parse_fragment(Inspector::default(), options, context, Vec::new(), false).one(html)
+fn html_name(local: &str) -> QualName {
+    QualName::new(None, ns!(html), LocalName::from(local))
 }
 
-/// Follows the parser without building a tree: a node is only a number, the
-/// position of its name.
-struct Inspector {
-    names: RefCell<Vec<QualName>>,
-    text: Cell<bool>,
+struct Node {
+    /// Empty if it is not an element.
+    name: QualName,
+    data: Data,
+    parent: Option<usize>,
+    children: Vec<usize>,
+    /// Not exact after the parser has moved an element that holds others.
+    depth: usize,
+    integration_point: bool,
 }
 
-impl Default for Inspector {
-    fn default() -> Inspector {
-        Inspector {
-            // The first is the document, which has no name.
-            names: RefCell::new(vec![unnamed()]),
-            text: Cell::new(false),
-        }
-    }
+enum Data {
+    Document,
+    /// With the allowed attributes only.
+    Element(Vec<Attribute>),
+    Text(StrTendril),
+    /// A comment or an instruction.
+    Ignored,
 }
 
-fn unnamed() -> QualName {
-    QualName::new(None, ns!(), LocalName::from(""))
+/// The first of the nodes.
+const DOCUMENT: usize = 0;
+
+/// What the parser builds: the nodes are known by their position.
+struct Tree {
+    nodes: RefCell<Vec<Node>>,
+    too_large: Cell<bool>,
 }
 
-impl Inspector {
-    fn add(&self, name: QualName) -> usize {
-        let mut names = self.names.borrow_mut();
-        names.push(name);
-        names.len() - 1
-    }
-
-    fn read(&self, parent: Option<&usize>, child: &NodeOrText<usize>) {
-        let NodeOrText::AppendText(text) = child else {
-            return;
+impl Default for Tree {
+    fn default() -> Tree {
+        let tree = Tree {
+            nodes: RefCell::default(),
+            too_large: Cell::new(false),
         };
-        let style = parent.is_some_and(|&at| self.names.borrow()[at].local == local_name!("style"));
-        if !style && text.chars().any(|c| !c.is_whitespace()) {
-            self.text.set(true);
-        }
+        tree.add(no_name(), Data::Document);
+        tree
     }
 }
 
-impl TreeSink for Inspector {
+fn no_name() -> QualName {
+    QualName::new(None, ns!(), local_name!(""))
+}
+
+impl Tree {
+    fn add(&self, name: QualName, data: Data) -> usize {
+        let mut nodes = self.nodes.borrow_mut();
+        nodes.push(Node {
+            name,
+            data,
+            parent: None,
+            children: Vec::new(),
+            depth: 0,
+            integration_point: false,
+        });
+        if nodes.len() > MAX_NODES {
+            self.too_large.set(true);
+        }
+        nodes.len() - 1
+    }
+
+    /// Puts `child` in `parent`, at the end or before one of its children.
+    fn insert(&self, parent: usize, before: Option<usize>, child: NodeOrText<usize>) {
+        let child = match child {
+            NodeOrText::AppendNode(node) => {
+                self.remove_from_parent(&node);
+                node
+            }
+            NodeOrText::AppendText(text) => self.add(no_name(), Data::Text(text)),
+        };
+        let nodes = &mut *self.nodes.borrow_mut();
+        let depth = nodes[parent].depth + 1;
+        if depth > MAX_DEPTH {
+            self.too_large.set(true);
+        }
+        nodes[child].parent = Some(parent);
+        nodes[child].depth = depth;
+        let siblings = &mut nodes[parent].children;
+        // From the end, where the parser works.
+        let at = before.and_then(|before| siblings.iter().rposition(|&node| node == before));
+        siblings.insert(at.unwrap_or(siblings.len()), child);
+    }
+
+    fn parent(&self, node: usize) -> Option<usize> {
+        self.nodes.borrow()[node].parent
+    }
+}
+
+impl TreeSink for Tree {
     type Handle = usize;
-    type Output = bool;
+    type Output = Vec<Node>;
     type ElemName<'a> = Ref<'a, QualName>;
 
-    fn finish(self) -> bool {
-        self.text.get()
+    fn finish(self) -> Vec<Node> {
+        self.nodes.into_inner()
     }
 
     fn get_document(&self) -> usize {
-        0
+        DOCUMENT
     }
 
     fn elem_name<'a>(&'a self, target: &'a usize) -> Ref<'a, QualName> {
-        Ref::map(self.names.borrow(), |names| &names[*target])
+        Ref::map(self.nodes.borrow(), |nodes| &nodes[*target].name)
     }
 
     fn same_node(&self, x: &usize, y: &usize) -> bool {
         x == y
     }
 
-    fn create_element(&self, name: QualName, _: Vec<Attribute>, _: ElementFlags) -> usize {
-        self.add(name)
+    fn create_element(
+        &self,
+        name: QualName,
+        mut attributes: Vec<Attribute>,
+        flags: ElementFlags,
+    ) -> usize {
+        // Now, so that they do not take up memory.
+        attributes.retain(|attribute| is_allowed(&name, attribute));
+        attributes.shrink_to_fit();
+        let element = self.add(name, Data::Element(attributes));
+        self.nodes.borrow_mut()[element].integration_point =
+            flags.mathml_annotation_xml_integration_point;
+        element
+    }
+
+    fn is_mathml_annotation_xml_integration_point(&self, target: &usize) -> bool {
+        self.nodes.borrow()[*target].integration_point
     }
 
     fn create_comment(&self, _: StrTendril) -> usize {
-        self.add(unnamed())
+        self.add(no_name(), Data::Ignored)
     }
 
     fn create_pi(&self, _: StrTendril, _: StrTendril) -> usize {
-        self.add(unnamed())
+        self.add(no_name(), Data::Ignored)
     }
 
-    fn get_template_contents(&self, _: &usize) -> usize {
-        self.add(unnamed())
+    /// The element itself: it is removed with what it holds.
+    fn get_template_contents(&self, target: &usize) -> usize {
+        *target
     }
 
     fn append(&self, parent: &usize, child: NodeOrText<usize>) {
-        self.read(Some(parent), &child);
+        self.insert(*parent, None, child);
     }
 
-    fn append_before_sibling(&self, _: &usize, child: NodeOrText<usize>) {
-        self.read(None, &child);
+    fn append_before_sibling(&self, sibling: &usize, child: NodeOrText<usize>) {
+        // The parser says that there is one.
+        let parent = self.parent(*sibling).unwrap_or(DOCUMENT);
+        self.insert(parent, Some(*sibling), child);
     }
 
-    fn append_based_on_parent_node(&self, _: &usize, _: &usize, child: NodeOrText<usize>) {
-        self.read(None, &child);
+    fn append_based_on_parent_node(
+        &self,
+        element: &usize,
+        previous: &usize,
+        child: NodeOrText<usize>,
+    ) {
+        if self.parent(*element).is_some() {
+            self.append_before_sibling(element, child);
+        } else {
+            self.append(previous, child);
+        }
+    }
+
+    fn remove_from_parent(&self, target: &usize) {
+        let nodes = &mut *self.nodes.borrow_mut();
+        let Some(parent) = nodes[*target].parent.take() else {
+            return;
+        };
+        let siblings = &mut nodes[parent].children;
+        if let Some(at) = siblings.iter().rposition(|node| node == target) {
+            siblings.remove(at);
+        }
+    }
+
+    fn reparent_children(&self, node: &usize, new_parent: &usize) {
+        let nodes = &mut *self.nodes.borrow_mut();
+        let children = std::mem::take(&mut nodes[*node].children);
+        for &child in &children {
+            nodes[child].parent = Some(*new_parent);
+        }
+        nodes[*new_parent].children.extend(children);
     }
 
     fn parse_error(&self, _: Cow<'static, str>) {}
     fn append_doctype_to_document(&self, _: StrTendril, _: StrTendril, _: StrTendril) {}
     fn set_quirks_mode(&self, _: QuirksMode) {}
     fn add_attrs_if_missing(&self, _: &usize, _: Vec<Attribute>) {}
-    fn remove_from_parent(&self, _: &usize) {}
-    fn reparent_children(&self, _: &usize, _: &usize) {}
+}
+
+#[cfg(test)]
+mod tests {
+    use std::time::Duration;
+
+    use super::*;
+
+    fn try_page(html: &str) -> Result<String, Unfit> {
+        sanitize(html, Instant::now() + Duration::from_secs(60))
+    }
+
+    #[test]
+    fn a_page_has_limits() {
+        assert!(try_page(&"a ".repeat(1 << 20)).is_ok());
+        // Too much to read.
+        assert_eq!(try_page(&"a".repeat(MAX_SIZE + 1)), Err(Unfit::TooLarge));
+        // Too much to write.
+        let escaped = "&".repeat(MAX_SIZE / 4);
+        assert_eq!(try_page(&escaped), Err(Unfit::TooLarge));
+        // The parser opens again the elements left open, in each paragraph.
+        let open: String = (0..400).map(|i| format!("<b id={i}>")).collect();
+        let page = format!("<p>{open}{}", "<p>x".repeat(10_000));
+        assert_eq!(try_page(&page), Err(Unfit::TooLarge));
+    }
+
+    #[test]
+    fn a_page_has_the_time_that_is_left() {
+        assert_eq!(sanitize("<p>x</p>", Instant::now()), Err(Unfit::TooLarge));
+    }
 }

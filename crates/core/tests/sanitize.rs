@@ -2,6 +2,7 @@
 //! only what can neither run nor ask anything of the network.
 
 use std::path::Path;
+use std::time::{Duration, Instant};
 
 use invoice_core::{RenderError, View, own_stylesheets, render};
 
@@ -149,12 +150,10 @@ fn the_text_of_any_other_element_stays() {
     }
     for name in [
         "foo-bar",
-        "form",
         "button",
         "marquee",
         "blink",
         "nobr",
-        "dialog",
         "portal",
         "ruby",
         "output",
@@ -169,7 +168,7 @@ fn the_text_of_any_other_element_stays() {
         assert_eq!(html, "testo <b>altro</b>", "{name}");
     }
     let nested = r#"<foo-bar><form action="http://evil.test/"><s>12,00</s><button formaction="http://evil.test/">10,00<input value="x"/><link rel="prerender" href="http://evil.test/"/></button></form></foo-bar>"#;
-    assert_eq!(page(nested), "<s>12,00</s>10,00");
+    assert_eq!(page(nested), "<div><s>12,00</s>10,00</div>");
     // Without the attribute the direction would change, the text be closed, or
     // the numbers be others.
     for kept in [
@@ -184,8 +183,103 @@ fn the_text_of_any_other_element_stays() {
     // What a browser reads as text only does not become elements.
     assert_eq!(
         page(r#"<xmp><link rel="preconnect"/>12,00</xmp>"#),
-        r#"&lt;link rel="preconnect"&gt;12,00"#
+        r#"<div>&lt;link rel="preconnect"&gt;12,00</div>"#
     );
+}
+
+/// The names of the elements of SVG and MathML, as in ammonia 4.2.7, which
+/// removes them with their text where they are not SVG or MathML.
+const SVG: &str = "
+    a animate animateColor animateMotion animateTransform circle clipPath defs desc discard
+    ellipse feBlend feColorMatrix feComponentTransfer feComposite feConvolveMatrix
+    feDiffuseLighting feDisplacementMap feDistantLight feDropShadow feFlood feFuncA feFuncB
+    feFuncG feFuncR feGaussianBlur feImage feMerge feMergeNode feMorphology feOffset
+    fePointLight feSpecularLighting feSpotLight feTile feTurbulence filter foreignObject g
+    image line linearGradient marker mask metadata mpath path pattern polygon polyline
+    radialGradient rect script set stop style svg switch symbol text textPath title tspan
+    use view";
+const MATHML: &str = "
+    abs and annotation annotation-xml apply approx arccos arccosh arccot arccoth arccsc
+    arccsch arcsec arcsech arcsin arcsinh arctan arctanh arg bind bvar card cartesianproduct
+    cbytes ceiling cerror ci cn codomain complexes compose condition conjugate cos cosh cot
+    coth cs csc csch csymbol curl declare degree determinant diff divergence divide domain
+    domainofapplication emptyset eq equivalent eulergamma exists exp exponentiale factorial
+    factorof false floor fn forall gcd geq grad gt ident image imaginary imaginaryi implies
+    in infinity int integers intersect interval inverse lambda laplacian lcm leq limit list
+    ln log logbase lowlimit lt maction maligngroup malignmark math matrix matrixrow max mean
+    median menclose merror mfenced mfrac mglyph mi min minus mlabeledtr mlongdiv
+    mmultiscripts mn mo mode moment momentabout mover mpadded mphantom mprescripts mroot
+    mrow ms mscarries mscarry msgroup msline mspace msqrt msrow mstack mstyle msub msubsup
+    msup mtable mtd mtext mtr munder munderover naturalnumbers neq none not notanumber notin
+    notprsubset notsubset or otherwise outerproduct partialdiff pi piece piecewise plus
+    power primes product prsubset quotient rationals real reals reln rem root scalarproduct
+    sdev sec sech selector semantics sep set setdiff share sin sinh span subset sum tan tanh
+    tendsto times transpose true union uplimit variance vector vectorproduct xor";
+
+/// `<text>` is an easy slip for `<xsl:text>`.
+#[test]
+fn names_of_other_languages_are_unknown_elements() {
+    let html = page("<table><tr><td><text>1.000,00</text></td></tr></table><p>Totale</p>");
+    let expected = "<table><tbody><tr><td>1.000,00</td></tr></tbody></table><p>Totale</p>";
+    assert_eq!(html, expected);
+
+    let names = SVG.split_whitespace().chain(MATHML.split_whitespace());
+    let mut lost = Vec::new();
+    for name in names {
+        // The first four are removed on purpose; a browser reads the last as `img`,
+        // which holds nothing: the text is after it.
+        let expected = match name {
+            "script" | "title" | "svg" | "math" => continue,
+            "image" => "<td><img>1.000,00</td>".to_owned(),
+            "a" | "span" => format!("<td><{name}>1.000,00</{name}></td>"),
+            "style" => "<td><style>1.000,00</style></td>".to_owned(),
+            _ => "<td>1.000,00</td>".to_owned(),
+        };
+        let html = page(&format!(
+            "<p>x</p><table><tr><td><{name}>1.000,00</{name}></td></tr></table>"
+        ));
+        if !html.contains(&expected) {
+            lost.push(name);
+        }
+    }
+    assert_eq!(lost, [""; 0]);
+    // The real ones are still removed whole.
+    assert_removed("<svg><text>testo<tspan>altro</tspan></text></svg>");
+    assert_removed("<math><mi>testo</mi><mtext>altro</mtext></math>");
+    assert_removed("<svg><foreignObject><p>testo</p></foreignObject></svg>");
+    assert_removed(
+        r#"<math><annotation-xml encoding="text/html"><p>testo</p></annotation-xml></math>"#,
+    );
+}
+
+/// Or two amounts would be read as one.
+#[test]
+fn a_block_that_is_not_kept_still_breaks_the_line() {
+    for name in [
+        "form", "dialog", "menu", "hgroup", "search", "dir", "listing", "xmp", "noframes",
+        "noembed",
+    ] {
+        let html = page(&format!(
+            "<{name} class=\"c\">10,00</{name}><{name}>20,00</{name}>"
+        ));
+        assert_eq!(html, "<div>10,00</div><div>20,00</div>", "{name}");
+    }
+    // Nothing ends this one.
+    let html = page("<p>10,00</p><plaintext>20,00</plaintext>");
+    assert!(html.starts_with("<p>10,00</p><div>20,00&lt;/plaintext&gt;"));
+}
+
+/// The text in these is lost before the cleaning: the engine writes only their
+/// start tag, as HTML wants, and a browser would not show it either. The
+/// cleaning keeps what is after such a tag.
+#[test]
+fn elements_that_hold_nothing() {
+    for name in ["param", "area", "basefont", "isindex", "col"] {
+        let html = page(&format!("<p>x</p><{name}>10,00</{name}>"));
+        assert_eq!(html, "<p>x</p>", "{name}");
+        let html = page(&format!("<xsl:comment>>&lt;{name}>10,00</xsl:comment>"));
+        assert!(html.contains("10,00"), "{name}: {html}");
+    }
 }
 
 #[test]
@@ -333,9 +427,44 @@ fn own_views_are_not_touched() {
     }
 }
 
-/// Deeper than a stack of the usual size can hold.
+/// A page of markup that the engine sees as one comment, `count` times `part`.
+fn repeated(part: &str, count: usize) -> (Result<String, RenderError>, Duration) {
+    let part = part.replace('<', "&lt;");
+    let sheet = format!(
+        r#"<xsl:stylesheet version="1.0" xmlns:xsl="http://www.w3.org/1999/XSL/Transform">
+        <xsl:template name="t"><xsl:param name="s"/><xsl:param name="n"/><xsl:choose>
+        <xsl:when test="string-length($s) >= $n"><xsl:value-of select="substring($s, 1, $n)"/></xsl:when>
+        <xsl:otherwise><xsl:call-template name="t"><xsl:with-param name="s" select="concat($s, $s)"/>
+        <xsl:with-param name="n" select="$n"/></xsl:call-template></xsl:otherwise></xsl:choose></xsl:template>
+        <xsl:template match="/"><xsl:comment>><xsl:call-template name="t">
+        <xsl:with-param name="s"><xsl:text>{part}</xsl:text></xsl:with-param>
+        <xsl:with-param name="n" select="{count} * string-length('{part}')"/>
+        </xsl:call-template>x</xsl:comment></xsl:template></xsl:stylesheet>"#
+    );
+    let start = Instant::now();
+    let result = render(&fixture("ordinaria.xml"), None, &View::Custom(sheet.into()));
+    (result, start.elapsed())
+}
+
+fn assert_too_large(result: Result<String, RenderError>) {
+    assert_eq!(
+        result.unwrap_err().to_string(),
+        "trasformazione non riuscita: \
+         la pagina prodotta dal foglio di stile è troppo grande o troppo complessa"
+    );
+}
+
+/// The parser takes a time that grows with the square of the depth.
 #[test]
-fn a_deep_page_does_not_stop_the_process() {
-    let deep = format!("{}x{}", "<b>".repeat(3000), "</b>".repeat(3000));
-    let _ = try_page(&deep);
+fn a_very_deep_page_is_refused_at_once() {
+    let (result, time) = repeated("<div>", 100_000);
+    assert!(time < Duration::from_secs(5), "{time:?}");
+    assert_too_large(result);
+}
+
+#[test]
+fn the_depth_has_a_limit() {
+    let html = repeated("<b>", 500).0.unwrap();
+    assert!(html.contains(&format!("{}x", "<b>".repeat(500))));
+    assert_too_large(repeated("<b>", 600).0);
 }

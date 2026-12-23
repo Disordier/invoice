@@ -6,7 +6,7 @@
 use std::borrow::Cow;
 use std::path::Path;
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use oxslt::catalog::ResourceLoader;
 use oxslt::parse::{ParseOptions, parse};
@@ -17,7 +17,7 @@ use oxslt::xslt::exec::{Limits, Transform};
 use oxslt::xslt::ir::{Method, Stylesheet};
 
 use crate::parse::{ParseError, extract_body, to_utf8, with_utf8_declaration};
-use crate::sanitize::sanitize;
+use crate::sanitize::{Unfit, sanitize};
 use crate::text::decode;
 
 const XSLT_NS: &str = "http://www.w3.org/1999/XSL/Transform";
@@ -29,7 +29,8 @@ const UNESCAPED_OUTPUT: &str = "disable-output-escaping";
 const STACK: usize = 256 << 20;
 /// Past this the engine stops with an error instead of overflowing.
 const STACK_LIMIT: usize = STACK / 8 * 7;
-/// Far above any real invoice; stops a custom stylesheet that never ends.
+/// Far above any real invoice; stops a custom stylesheet that never ends. The
+/// cleaning of its page has what is left of it.
 const TIMEOUT: Duration = Duration::from_secs(20);
 
 /// The engine accepts only self-contained stylesheets, so the part that the two
@@ -90,12 +91,19 @@ pub fn render(xml: &[u8], body_index: Option<u32>, view: &View) -> Result<String
         View::Custom(text) => Cow::Borrowed(text.as_bytes()),
     };
     on_engine_thread(|| {
+        let deadline = Instant::now() + TIMEOUT;
         let page = transform(&xml, &stylesheet)?;
         match view {
             View::Semplificata | View::Completa => Ok(page),
-            // Here because its depth too is up to the stylesheet.
-            View::Custom(_) => sanitize(&page).ok_or_else(|| {
-                let why = "il foglio di stile non produce nessun testo che si possa mostrare";
+            View::Custom(_) => sanitize(&page, deadline).map_err(|unfit| {
+                let why = match unfit {
+                    Unfit::NoText => {
+                        "il foglio di stile non produce nessun testo che si possa mostrare"
+                    }
+                    Unfit::TooLarge => {
+                        "la pagina prodotta dal foglio di stile è troppo grande o troppo complessa"
+                    }
+                };
                 RenderError::Transform(why.into())
             }),
         }
