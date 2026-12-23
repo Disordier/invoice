@@ -4,6 +4,7 @@
   import { untrack } from 'svelte';
 
   import { keyOf, type AppState } from '../lib/state.svelte';
+  import Attachments from './Attachments.svelte';
   import Icon from './Icon.svelte';
   import SignaturePanel from './SignaturePanel.svelte';
   import ViewSelect from './ViewSelect.svelte';
@@ -14,13 +15,15 @@
   const { preview } = $derived(app);
   /** The row is another object after each refresh: the invoice is the same as long as this is. */
   const key = $derived(app.current && keyOf(app.current.id));
-  /** Likewise, so that the panel does not read the file again. */
+  /** Likewise, so that the panels do not read the file again. */
   const hash = $derived(app.current?.id.hash);
-  /** Until it is asked again for another invoice. */
-  let showSignatures = $derived.by(() => {
+  const body = $derived(app.current?.id.body);
+  /** The panel open below the buttons, until another invoice is chosen. */
+  let panel = $derived.by((): 'signatures' | 'attachments' | undefined => {
     void key;
-    return false;
+    return undefined;
   });
+  const toggle = (wanted: typeof panel) => (panel = panel === wanted ? undefined : wanted);
 
   const load = () => preview.show(app.current?.id, preview.view);
   $effect(() => {
@@ -31,7 +34,7 @@
 </script>
 
 {#if app.current}
-  {const { fileName, path, signed, timestamped } = $derived(app.current)}
+  {const { fileName, path, signed, timestamped, attachments } = $derived(app.current)}
   <div class="flex h-full flex-col">
     <div class="shrink-0 border-b border-base-300 bg-base-100 px-4 py-2">
       <!-- During a scan the name can be missing for a moment. -->
@@ -51,20 +54,32 @@
           {#if signed || timestamped}
             <button
               type="button"
-              class={['btn btn-sm', !showSignatures && 'btn-ghost']}
-              aria-expanded={showSignatures}
+              class={['btn btn-sm', panel !== 'signatures' && 'btn-ghost']}
+              aria-expanded={panel === 'signatures'}
               title="Dati di firma"
-              onclick={() => (showSignatures = !showSignatures)}
+              onclick={() => toggle('signatures')}
             >
               <Icon name="signed" />Firma
+            </button>
+          {/if}
+          {#if attachments > 0}
+            <button
+              type="button"
+              class={['btn btn-sm', panel !== 'attachments' && 'btn-ghost']}
+              aria-expanded={panel === 'attachments'}
+              onclick={() => toggle('attachments')}
+            >
+              <Icon name="attachment" />Allegati ({attachments})
             </button>
           {/if}
         </div>
         <Zoom {preview} />
       </div>
     </div>
-    {#if showSignatures && hash}
+    {#if panel === 'signatures' && hash}
       <SignaturePanel {preview} {hash} />
+    {:else if panel === 'attachments' && hash && body !== undefined}
+      <Attachments {preview} {hash} {body} />
     {/if}
     {#if !preview.page}
       <span

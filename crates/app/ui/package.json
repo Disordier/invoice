@@ -14,7 +14,8 @@
   "dependencies": {
     "@tanstack/svelte-virtual": "3.14.4",
     "@tauri-apps/api": "2.13.0",
-    "@tauri-apps/plugin-dialog": "2.9.0"
+    "@tauri-apps/plugin-dialog": "2.9.0",
+    "pdfjs-dist": "6.5.438"
   },
   "devDependencies": {
     "@sveltejs/vite-plugin-svelte": "7.4.0",
@@ -22,6 +23,7 @@
     "@tauri-apps/cli": "2.13.1",
     "@testing-library/svelte": "5.4.2",
     "@tsconfig/svelte": "5.0.9",
+    "@types/node": "26.6.12",
     "daisyui": "5.8.3",
     "jsdom": "31.3.0",
     "svelte": "5.63.0",

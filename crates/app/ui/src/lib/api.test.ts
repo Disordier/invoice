@@ -45,6 +45,26 @@ test('a command that the backend has is called', async () => {
   ]);
 });
 
+test('the content of an attachment comes as bytes after a line of JSON', async () => {
+  const id = { hash: 'h', body: 1 };
+  const head = new TextEncoder().encode('{"name":"a.png","mime":"image/png"}\n');
+  invoke.mockResolvedValueOnce(new Uint8Array([...head, 1, 10, 2]).buffer);
+  const data = await api.attachmentData(id, 2);
+  expect(invoke).toHaveBeenLastCalledWith('attachment_data', { id, index: 2 });
+  expect(data).toEqual({ name: 'a.png', mime: 'image/png', bytes: new Uint8Array([1, 10, 2]) });
+  // A buffer of its own: who reads it may hand it over to a worker.
+  expect(data.bytes.buffer.byteLength).toBe(3);
+
+  invoke.mockRejectedValueOnce({ code: 'troppo_grande', message: 'Troppo grande.' });
+  await expect(api.attachmentData(id, 0)).rejects.toMatchObject({ code: 'troppo_grande' });
+
+  invoke.mockResolvedValue([]);
+  await api.attachments(id);
+  expect(invoke).toHaveBeenLastCalledWith('attachments', { id });
+  await api.exportAttachments(id, [1], '/cartella');
+  expect(invoke).toHaveBeenLastCalledWith('export_attachments', { id, indexes: [1], folder: '/cartella' });
+});
+
 test('every failure is an AppError', async () => {
   const log = vi.spyOn(console, 'error').mockImplementation(() => {});
   const error = { code: 'file', message: 'Il file o la cartella non esiste.' };
@@ -72,6 +92,10 @@ test('the folder is asked with the dialog of the system', async () => {
 
   open.mockResolvedValueOnce(null);
   expect(await api.pickFolder()).toBeUndefined();
+
+  open.mockResolvedValueOnce('/altra');
+  await api.pickFolder('Dove esportare');
+  expect(open).toHaveBeenLastCalledWith({ directory: true, title: 'Dove esportare' });
 
   vi.spyOn(console, 'error').mockImplementation(() => {});
   open.mockRejectedValueOnce('dialog.open not allowed');
@@ -168,13 +192,19 @@ test('mock: the content of an invoice', async () => {
   expect(page).toContain('&#60;b&#62;');
   expect(page).not.toContain('<b>');
 
-  const { id } = find((row) => row.attachments === 3);
+  const { id } = find((row) => row.attachments === 4);
   const attachments = await mock.attachments(id);
-  expect(attachments.map(({ preview }) => preview)).toEqual(['pdf', 'image', 'none']);
-  const { mime, base64 } = await mock.attachmentData(id, 0);
-  expect(mime).toBe('application/pdf');
-  expect(atob(base64)).toMatch(/^%PDF-/);
-  expect(await mock.exportAttachments(id, [1], '/tmp')).toEqual(['/tmp/immagine.png']);
+  // The last one says to be a PDF, and is not.
+  expect(attachments.map(({ name }) => name)).toEqual(['documento.pdf', 'immagine.png', 'archivio.zip', 'scansione.pdf']);
+  expect(attachments.map(({ preview }) => preview)).toEqual(['pdf', 'image', 'none', 'none']);
+  const text = async (index: number) => String.fromCharCode(...(await mock.attachmentData(id, index)).bytes);
+  expect((await mock.attachmentData(id, 0)).mime).toBe('application/pdf');
+  expect(await text(0)).toMatch(/^%PDF-[^]*\/Count 2[^]*\/CCITTFaxDecode/);
+  expect(await text(1)).toMatch(/^.PNG/);
+  expect(await text(2)).toMatch(/^PK/);
+  // Each answer can be handed over without spoiling the next.
+  expect((await mock.attachmentData(id, 0)).bytes).not.toBe((await mock.attachmentData(id, 0)).bytes);
+  expect(await mock.exportAttachments(id, [1], '/tmp')).toEqual({ written: ['/tmp/immagine.png'], failed: [] });
 
   const signed = find((row) => row.signed);
   expect((await mock.signatures(signed.id.hash)).signatures.length).toBeGreaterThan(0);

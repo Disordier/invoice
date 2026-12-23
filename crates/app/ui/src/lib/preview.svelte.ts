@@ -1,7 +1,16 @@
 // What the preview shows, and how: the view and the zoom are remembered.
 
 import { Latest, toAppError } from './answers';
-import type { Api, InvoiceId, Signatures, Stylesheet, ViewRef } from './types';
+import type {
+  Api,
+  Attachment,
+  AttachmentData,
+  AttachmentExport,
+  InvoiceId,
+  Signatures,
+  Stylesheet,
+  ViewRef,
+} from './types';
 
 export const MIN_ZOOM = 50;
 export const MAX_ZOOM = 300;
@@ -84,6 +93,20 @@ export class PreviewState {
 
   signatures(hash: string): Promise<Signatures> {
     return this.#api.signatures(hash);
+  }
+
+  attachments(id: InvoiceId): Promise<Attachment[]> {
+    return this.#api.attachments(id);
+  }
+
+  attachmentData(id: InvoiceId, index: number): Promise<AttachmentData> {
+    return this.#api.attachmentData(id, index);
+  }
+
+  /** Undefined if the user chooses no folder. */
+  async exportAttachments(id: InvoiceId, indexes?: number[]): Promise<AttachmentExport | undefined> {
+    const folder = await this.#api.pickFolder('Scegli dove esportare gli allegati');
+    return folder === undefined ? undefined : this.#api.exportAttachments(id, indexes, folder);
   }
 
   setView(view: ViewRef): void {

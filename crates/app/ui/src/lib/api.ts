@@ -4,7 +4,7 @@ import { invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
 import { open } from '@tauri-apps/plugin-dialog';
 
-import type { Api, AppError, ScanProgress, ScanReport } from './types';
+import type { Api, AppError, AttachmentData, ScanProgress, ScanReport } from './types';
 
 /** The commands that the backend has: a new one is to be added here. */
 const SERVED: ReadonlySet<string> = new Set([
@@ -21,6 +21,9 @@ const SERVED: ReadonlySet<string> = new Set([
   'set_flag',
   'render_invoice',
   'signatures',
+  'attachments',
+  'attachment_data',
+  'export_attachments',
   'stylesheets',
   'get_settings',
   'set_setting',
@@ -51,9 +54,16 @@ async function checked<T>(command: string, answer: Promise<T>): Promise<T> {
   }
 }
 
+/** A line of JSON with the name and the type, then the bytes: see `AttachmentData` in `dto.rs`. */
+function attachmentFrom(answer: ArrayBuffer): AttachmentData {
+  const message = new Uint8Array(answer);
+  const end = message.indexOf('\n'.charCodeAt(0));
+  const { name, mime } = JSON.parse(new TextDecoder().decode(message.subarray(0, end)));
+  return { name, mime, bytes: message.slice(end + 1) };
+}
+
 const tauri: Api = {
-  pickFolder: async () => {
-    const title = 'Scegli la cartella delle fatture';
+  pickFolder: async (title = 'Scegli la cartella delle fatture') => {
     return (await checked('dialog', open({ directory: true, title }))) ?? undefined;
   },
   libraryState: () => call('library_state'),
@@ -69,7 +79,7 @@ const tauri: Api = {
   renderInvoice: (id, view) => call('render_invoice', { id, view }),
   signatures: (hash) => call('signatures', { hash }),
   attachments: (id) => call('attachments', { id }),
-  attachmentData: (id, index) => call('attachment_data', { id, index }),
+  attachmentData: async (id, index) => attachmentFrom(await call('attachment_data', { id, index })),
   exportAttachments: (id, indexes, folder) => call('export_attachments', { id, indexes, folder }),
   exportHtml: (id, view, path) => call('export_html', { id, view, path }),
   reveal: (hash) => call('reveal', { hash }),

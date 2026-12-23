@@ -74,7 +74,14 @@ export type Attachment = {
   preview: 'image' | 'pdf' | 'none';
 };
 
-export type AttachmentData = { name: string; mime: string; base64: string };
+/** The content of an attachment; `name` can be that of a file, `mime` is told by the content. */
+export type AttachmentData = { name: string; mime: string; bytes: Uint8Array<ArrayBuffer> };
+
+export type AttachmentExport = {
+  /** The paths of the new files. */
+  written: string[];
+  failed: { index: number; name: string; message: string }[];
+};
 
 export type Stylesheet = { id: number; name: string };
 
@@ -97,7 +104,7 @@ export type Unlisten = () => void;
 /** The commands and the events of the backend. A command that fails rejects with an `AppError`. */
 export interface Api {
   /** Asks the user for a folder, with the dialog of the system; undefined if none is chosen. */
-  pickFolder(): Promise<string | undefined>;
+  pickFolder(title?: string): Promise<string | undefined>;
   libraryState(): Promise<LibraryState>;
   /** Opens the index of the folder and starts a scan. */
   openFolder(path: string): Promise<void>;
@@ -114,8 +121,8 @@ export interface Api {
   signatures(hash: string): Promise<Signatures>;
   attachments(id: InvoiceId): Promise<Attachment[]>;
   attachmentData(id: InvoiceId, index: number): Promise<AttachmentData>;
-  /** All the attachments if `indexes` is undefined. Returns the paths written. */
-  exportAttachments(id: InvoiceId, indexes: number[] | undefined, folder: string): Promise<string[]>;
+  /** All the attachments if `indexes` is undefined, as the invoice stores them. */
+  exportAttachments(id: InvoiceId, indexes: number[] | undefined, folder: string): Promise<AttachmentExport>;
   exportHtml(id: InvoiceId, view: ViewRef, path: string): Promise<void>;
   reveal(hash: string): Promise<void>;
   /** The files, copies included, that hold these invoices. */

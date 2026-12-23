@@ -62,9 +62,10 @@ const CAUSALI = [
   'Vendita di merce, consegna inclusa: il testo di questa causale è lungo per provare come viene tagliato',
 ];
 
-/** A small PNG image. */
-const PNG =
-  'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==';
+/** A PNG image of 240 by 150, in three colours with a white band. */
+const PNG = 'iVBORw0KGgoAAAANSUhEUgAAAPAAAACWCAIAAABvmpKCAAACAElEQVR42u3dIRUAIBBEQTKh0cQhJyFIgoEOuOPmv40wfsvqLdX2zLU6ZqoVoIEGGmiggQYaaKCBBhpooIEGGmiggQYaaKCBBhpooIEGGmiggQYaaKCBBhpooIEGGmiggQYaaKCBBhpooIEGGmiggQYaaKCBBhpooIEGGmiggQYaaKCBBhpooIEGGmiggQYaaKCBBhpooIEGGmiggQYaaKCBBhpooIEGGmiggQYaaKCBBhpooIEGGmiggQYaaKCBBhpooIEGGmiggQYaaKCBBhpooIEGGmiggQYaaKCBBhpooIEGGmiggQYaaKBDgj7SRwEtoCWgJaAloAW0BLQEtAS0BLSAloCWgJaAloAW0BLQEtAS0BLQAloCWgJaAloCWkBLQEtAS0BLQAtoCWgJaAloCWgBLQEtAS09gPZT6KfQ8SbQQAMNNNBAAw000EADDTTQQAMNNNBAAw000EADDTTQQAMNNNBAAw000EADDTTQQAMNNNBAAw000EADDTTQQAMNNNBAAw000EADDTTQQAMNNNBAAw000EADDTTQQAMNNNBAAw000EADDTTQQAMNNNBAAw000EADDTTQQAMNNNBAAw000EADDTTQQAMNNNBAAw000EADDTTQQAMNNNBAAw000EADDTTQQAMNNNBAAw000EADDTTQQAMNNNBAR9wFQH6hHxkXXOkAAAAASUVORK5CYII=';
+/** A ZIP with a file of text. */
+const ZIP = 'UEsDBBQAAAAAAAAAIVz1Mvg9FQAAABUAAAAJAAAAcmlnaGUuY3N2Y29kaWNlO3F1YW50aXRhCkExOzMKUEsBAhQDFAAAAAAAAAAhXPUy+D0VAAAAFQAAAAkAAAAAAAAAAAAAAIABAAAAAHJpZ2hlLmNzdlBLBQYAAAAAAQABADcAAAA8AAAAAAA=';
 
 /** mulberry32: a deterministic source of numbers in [0, 1). */
 function random(seed: number): () => number {
@@ -188,7 +189,7 @@ function generate(): Library {
         supplier: received ? other : owner,
         customer: received ? owner : other,
         causale: below(3) === 0 ? undefined : pick(CAUSALI),
-        attachments: below(4) === 0 ? 1 + below(3) : 0,
+        attachments: below(4) === 0 ? 1 + below(4) : 0,
         bodyCount,
         signed,
         timestamped,
@@ -211,14 +212,37 @@ function escape(text: string): string {
   return text.replace(/[&<>"]/g, (c) => `&#${c.charCodeAt(0)};`);
 }
 
-function pdf(text: string): string {
-  const content = `BT /F1 24 Tf 72 720 Td (${text}) Tj ET`;
+/** `bits` as a text of bytes. */
+function packed(bits: string): string {
+  const bytes = bits.match(/.{1,8}/g)!.map((byte) => Number.parseInt(byte.padEnd(8, '0'), 2));
+  return String.fromCharCode(...bytes);
+}
+
+/**
+ * A PDF of two pages of text. On the second there is also a black square, coded as scanners do
+ * (CCITT group 4), which only a decoder of pdf.js can draw.
+ */
+function pdf(): string {
+  // A first line all black, in horizontal mode, then 63 like the one above.
+  const black = packed(`001${'00110101'}${'0000001111'}${'0000110111'}${'11'.repeat(63)}${'000000000001'.repeat(2)}`);
+  const text = (content: string) => `BT /F1 24 Tf 72 720 Td (${content}) Tj ET`;
+  const stream = (dictionary: string, content: string) =>
+    `<< ${dictionary}/Length ${content.length} >>\nstream\n${content}\nendstream`;
+  const page = (content: number) =>
+    `<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Contents ${content} 0 R /Resources << /Font << /F1 7 0 R >> /XObject << /Q 8 0 R >> >> >>`;
   const objects = [
     '<< /Type /Catalog /Pages 2 0 R >>',
-    '<< /Type /Pages /Kids [3 0 R] /Count 1 >>',
-    '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Contents 4 0 R /Resources << /Font << /F1 5 0 R >> >> >>',
-    `<< /Length ${content.length} >>\nstream\n${content}\nendstream`,
+    '<< /Type /Pages /Kids [3 0 R 4 0 R] /Count 2 >>',
+    page(5),
+    page(6),
+    stream('', text('Allegato di prova, pagina 1')),
+    stream('', `${text('Allegato di prova, pagina 2')} q 300 0 0 300 147 300 cm /Q Do Q`),
     '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>',
+    stream(
+      '/Type /XObject /Subtype /Image /Width 64 /Height 64 /ColorSpace /DeviceGray /BitsPerComponent 1 ' +
+        '/Filter /CCITTFaxDecode /DecodeParms << /K -1 /Columns 64 /Rows 64 >> ',
+      black,
+    ),
   ];
   let file = '%PDF-1.4\n';
   const offsets = objects.map((object, i) => {
@@ -227,21 +251,21 @@ function pdf(text: string): string {
     return `${String(offset).padStart(10, '0')} 00000 n \n`;
   });
   const start = file.length;
-  file += `xref\n0 6\n0000000000 65535 f \n${offsets.join('')}`;
-  return `${file}trailer\n<< /Size 6 /Root 1 0 R >>\nstartxref\n${start}\n%%EOF\n`;
+  const size = objects.length + 1;
+  file += `xref\n0 ${size}\n0000000000 65535 f \n${offsets.join('')}`;
+  return `${file}trailer\n<< /Size ${size} /Root 1 0 R >>\nstartxref\n${start}\n%%EOF\n`;
 }
 
-const ATTACHMENTS: { info: Omit<Attachment, 'index' | 'size'>; mime: string; base64: string }[] = [
+/** The content is a text of bytes, as `atob` gives. */
+const ATTACHMENTS: { info: Omit<Attachment, 'index' | 'size'>; mime: string; content: string }[] = [
+  { info: { name: 'documento.pdf', format: 'PDF', preview: 'pdf' }, mime: 'application/pdf', content: pdf() },
+  { info: { name: 'immagine.png', format: 'PNG', preview: 'image' }, mime: 'image/png', content: atob(PNG) },
+  { info: { name: 'archivio.zip', format: 'ZIP', preview: 'none' }, mime: 'application/octet-stream', content: atob(ZIP) },
+  // It only says to be a PDF.
   {
-    info: { name: 'documento.pdf', format: 'PDF', preview: 'pdf' },
-    mime: 'application/pdf',
-    base64: btoa(pdf('Allegato di prova')),
-  },
-  { info: { name: 'immagine.png', format: 'PNG', preview: 'image' }, mime: 'image/png', base64: PNG },
-  {
-    info: { name: 'righe.csv', preview: 'none' },
+    info: { name: 'scansione.pdf', format: 'PDF', preview: 'none' },
     mime: 'application/octet-stream',
-    base64: btoa('codice;quantita\nA1;3\n'),
+    content: 'questo non e un PDF\n',
   },
 ];
 
@@ -311,10 +335,10 @@ export function createMock(control: MockControl = createControl()): Api {
   }
 
   function attachmentsOf(id: InvoiceId): Attachment[] {
-    return ATTACHMENTS.slice(0, read(id).attachments).map(({ info, base64 }, index) => ({
+    return ATTACHMENTS.slice(0, read(id).attachments).map(({ info, content }, index) => ({
       ...info,
       index,
-      size: atob(base64).length,
+      size: content.length,
     }));
   }
 
@@ -418,12 +442,16 @@ export function createMock(control: MockControl = createControl()): Api {
       const attachment = attachmentsOf(id)[index];
       const data = ATTACHMENTS[index];
       if (!attachment || !data) throw { code: 'allegato', message: "L'allegato non esiste." } satisfies AppError;
-      return { name: attachment.name, mime: data.mime, base64: data.base64 };
+      // A buffer for each answer: whoever takes it may hand it over to a worker.
+      const bytes = Uint8Array.from(data.content, (c) => c.charCodeAt(0));
+      return { name: attachment.name, mime: data.mime, bytes };
     },
-    exportAttachments: async (id, indexes, folder) =>
-      attachmentsOf(id)
+    exportAttachments: async (id, indexes, folder) => ({
+      written: attachmentsOf(id)
         .filter(({ index }) => indexes?.includes(index) ?? true)
         .map(({ name }) => `${folder}/${name}`),
+      failed: [],
+    }),
     exportHtml: async (id) => void read(id),
     reveal: async (hash) => void find({ hash, body: 0 }),
     countFiles: async (hashes) => hashes.reduce((sum, hash) => sum + (files.get(hash)?.copies ?? 0), 0),
