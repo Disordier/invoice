@@ -5,6 +5,7 @@ use std::path::Path;
 
 use invoice_app::backend::{AppError, Backend};
 use invoice_app::logging::{self, MAX_SIZE};
+use invoice_app::startup::run_guarded;
 use invoice_core::{IndexError, Store, StoreError};
 use tempfile::tempdir;
 
@@ -37,7 +38,7 @@ fn app_info() {
 fn panic_hook_non_riporta_il_messaggio() {
     let data = tempdir().unwrap();
     let path = logging::log_path(data.path());
-    logging::install_panic_hook(&path);
+    logging::install_panic_hook(Some(&path));
     assert!(catch_unwind(|| panic!("SEGRETO")).is_err());
     let formatted = String::from("SEGRETO");
     assert!(catch_unwind(|| panic!("fattura {formatted}")).is_err());
@@ -65,6 +66,86 @@ fn the_log_is_rotated() {
     logging::write_to(&path, "and\nanother");
     let log = fs::read_to_string(&path).unwrap();
     assert_eq!(log.lines().count(), 2, "{log}");
+}
+
+#[test]
+fn the_log_goes_on_when_it_cannot_be_rotated() {
+    let data = tempdir().unwrap();
+    let path = logging::log_path(data.path());
+    // A folder in the place of the old log.
+    fs::create_dir_all(path.with_extension("log.1").join("x")).unwrap();
+    fs::write(&path, vec![b'x'; MAX_SIZE as usize]).unwrap();
+    logging::write_to(&path, "one more line");
+    let log = fs::read_to_string(&path).unwrap();
+    assert!(log.ends_with(" one more line\n"));
+}
+
+#[test]
+fn a_run_that_fails_is_reported_without_its_error() {
+    let data = tempdir().unwrap();
+    let path = logging::log_path(data.path());
+    let message = run_guarded(Some(&path), || Err::<(), _>("SEGRETO")).unwrap_err();
+    assert!(message.contains(path.to_str().unwrap()), "{message}");
+    assert!(!message.contains("SEGRETO"), "{message}");
+    let log = fs::read_to_string(&path).unwrap();
+    assert!(log.ends_with(" run: error\n"), "{log}");
+    assert!(!log.contains("SEGRETO"), "{log}");
+
+    assert!(
+        !run_guarded(None, || Err::<(), _>("SEGRETO"))
+            .unwrap_err()
+            .is_empty()
+    );
+    assert!(run_guarded(None, || Ok::<_, ()>(())).is_ok());
+}
+
+/// The application itself, where it cannot open a window: GTK makes Tauri panic.
+#[cfg(target_os = "linux")]
+fn run_without_display(data_home: &Path) -> std::process::Output {
+    std::process::Command::new(env!("CARGO_BIN_EXE_invoice-app"))
+        .env_remove("DISPLAY")
+        .env_remove("WAYLAND_DISPLAY")
+        .env_remove("XDG_RUNTIME_DIR")
+        .env("GDK_BACKEND", "x11")
+        .env("HOME", data_home)
+        .env("XDG_DATA_HOME", data_home)
+        .output()
+        .unwrap()
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn without_a_display_the_user_is_told() {
+    let data = tempdir().unwrap();
+    let output = run_without_display(data.path());
+    assert_eq!(output.status.code(), Some(1));
+    let path = logging::log_path(&data.path().join("invoice"));
+    let stderr = String::from_utf8(output.stderr).unwrap();
+    assert!(stderr.contains("Fatture si è interrotta"), "{stderr}");
+    assert!(stderr.contains(path.to_str().unwrap()), "{stderr}");
+    assert!(!stderr.contains("panicked"), "{stderr}");
+    let log = fs::read_to_string(&path).unwrap();
+    assert!(log.contains(" panic "), "{log}");
+    assert!(log.ends_with(" run: error\n"), "{log}");
+}
+
+/// The panic hook must be there before the folder of the log is known.
+#[cfg(target_os = "linux")]
+#[test]
+fn without_a_data_folder_a_panic_message_is_not_shown() {
+    let data = tempdir().unwrap();
+    let file = data.path().join("file");
+    fs::write(&file, "").unwrap();
+    let output = run_without_display(&file);
+    assert_eq!(output.status.code(), Some(1));
+    let stderr = String::from_utf8(output.stderr).unwrap();
+    assert!(stderr.contains("Fatture si è interrotta"), "{stderr}");
+    assert!(stderr.contains("panic "), "{stderr}");
+    assert!(!stderr.contains("panicked"), "{stderr}");
+    assert!(
+        !stderr.contains("GTK") && !stderr.contains("gtk backend"),
+        "{stderr}"
+    );
 }
 
 #[test]

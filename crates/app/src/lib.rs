@@ -4,6 +4,7 @@
 pub mod backend;
 mod commands;
 pub mod logging;
+pub mod startup;
 
 use tauri_plugin_dialog::{DialogExt, MessageDialogKind};
 
