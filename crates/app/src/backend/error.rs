@@ -1,6 +1,6 @@
 use std::io;
 
-use invoice_core::{IndexError, RenderError, StoreError, UnwrapError};
+use invoice_core::{AttachmentError, IndexError, RenderError, StoreError, UnwrapError};
 use serde::Serialize;
 
 /// Why a command failed.
@@ -67,6 +67,22 @@ impl From<RenderError> for AppError {
             RenderError::Parse(_) => "fattura",
         };
         AppError::new(code, sentence(&error))
+    }
+}
+
+impl From<AttachmentError> for AppError {
+    fn from(error: AttachmentError) -> AppError {
+        match error {
+            AttachmentError::NotFound => {
+                AppError::new("allegato_assente", "L'allegato non esiste.")
+            }
+            AttachmentError::TooLarge => AppError::new(
+                "troppo_grande",
+                "L'allegato supera i 50 MB: si può solo esportare.",
+            ),
+            AttachmentError::Decode(_) => AppError::new("allegato", sentence(&error)),
+            AttachmentError::Parse(_) => AppError::new("fattura", sentence(&error)),
+        }
     }
 }
 

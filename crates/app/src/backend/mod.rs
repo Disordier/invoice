@@ -13,7 +13,8 @@ use std::sync::{Mutex, MutexGuard, PoisonError};
 use invoice_core::{Store, default_index_path};
 
 pub use dto::{
-    AppInfo, Event, Facet, FacetKind, Filter, InvoiceId, InvoicePage, LibraryState, Party, Row,
+    AppInfo, Attachment, AttachmentData, AttachmentExport, AttachmentPreview, Event, Facet,
+    FacetKind, FailedAttachment, Filter, InvoiceId, InvoicePage, LibraryState, Party, Row,
     ScanError, ScanProgress, ScanReport, Signature, Signatures, Stylesheet, Timestamp, ViewRef,
 };
 pub use error::AppError;

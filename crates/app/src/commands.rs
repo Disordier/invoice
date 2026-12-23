@@ -6,11 +6,12 @@
 
 use std::collections::BTreeMap;
 
+use tauri::ipc::Response;
 use tauri::{AppHandle, Manager, State};
 
 use crate::backend::{
-    AppError, AppInfo, Backend, Facet, FacetKind, Filter, InvoiceId, InvoicePage, LibraryState,
-    ScanError, Signatures, Stylesheet, ViewRef,
+    AppError, AppInfo, Attachment, AttachmentExport, Backend, Facet, FacetKind, Filter, InvoiceId,
+    InvoicePage, LibraryState, ScanError, Signatures, Stylesheet, ViewRef,
 };
 
 type Result<T> = std::result::Result<T, AppError>;
@@ -88,6 +89,31 @@ pub async fn render_invoice(app: AppHandle, id: InvoiceId, view: ViewRef) -> Res
 #[tauri::command]
 pub async fn signatures(app: AppHandle, hash: String) -> Result<Signatures> {
     apart(app, move |backend| backend.signatures(&hash)).await
+}
+
+#[tauri::command]
+pub async fn attachments(app: AppHandle, id: InvoiceId) -> Result<Vec<Attachment>> {
+    apart(app, move |backend| backend.attachments(&id)).await
+}
+
+/// Raw bytes rather than JSON, which would take several times as much.
+#[tauri::command]
+pub async fn attachment_data(app: AppHandle, id: InvoiceId, index: u32) -> Result<Response> {
+    let data = apart(app, move |backend| backend.attachment_data(&id, index)).await?;
+    Ok(Response::new(data.into_message()))
+}
+
+#[tauri::command]
+pub async fn export_attachments(
+    app: AppHandle,
+    id: InvoiceId,
+    indexes: Option<Vec<u32>>,
+    folder: String,
+) -> Result<AttachmentExport> {
+    apart(app, move |backend| {
+        backend.export_attachments(&id, indexes.as_deref(), &folder)
+    })
+    .await
 }
 
 #[tauri::command(async)]

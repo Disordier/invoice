@@ -1809,6 +1809,7 @@ dependencies = [
 name = "invoice-app"
 version = "0.1.0"
 dependencies = [
+ "base64 0.23.1",
  "chrono",
  "invoice-core",
  "serde",
@@ -1818,6 +1819,7 @@ dependencies = [
  "tauri-plugin-dialog",
  "tempfile",
  "windows-sys 0.61.2",
+ "zip",
 ]
 
 [[package]]

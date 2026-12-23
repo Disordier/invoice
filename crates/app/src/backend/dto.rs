@@ -276,3 +276,64 @@ pub enum Event {
     ScanFinished(ScanReport),
     LibraryChanged,
 }
+
+/// What the interface can show of an attachment, decided from its content.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum AttachmentPreview {
+    Image,
+    Pdf,
+    None,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Attachment {
+    pub index: u32,
+    /// As written by the sender, without what would disguise it.
+    pub name: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub format: Option<String>,
+    /// Bytes as stored in the invoice, which are those that are exported.
+    pub size: u64,
+    pub preview: AttachmentPreview,
+}
+
+/// The content of an attachment, to be shown: expanded if it was compressed.
+#[derive(Debug, Clone)]
+pub struct AttachmentData {
+    /// Safe to use as the name of a file.
+    pub name: String,
+    /// Recognised from the content.
+    pub mime: &'static str,
+    pub bytes: Vec<u8>,
+}
+
+impl AttachmentData {
+    /// The answer to the interface: a line of JSON with the name and the type,
+    /// then the bytes as they are.
+    pub fn into_message(self) -> Vec<u8> {
+        // JSON has no line breaks but those that are written as `\n`.
+        let head = serde_json::json!({ "name": self.name, "mime": self.mime });
+        let mut message = format!("{head}\n").into_bytes();
+        message.extend_from_slice(&self.bytes);
+        message
+    }
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AttachmentExport {
+    /// The paths of the new files.
+    pub written: Vec<String>,
+    pub failed: Vec<FailedAttachment>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FailedAttachment {
+    pub index: u32,
+    pub name: String,
+    /// In Italian.
+    pub message: String,
+}

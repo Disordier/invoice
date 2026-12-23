@@ -1,12 +1,18 @@
-//! What is shown of one invoice: its page and its signatures.
+//! What is shown of one invoice: its page, its signatures and its attachments.
+
+use std::path::Path;
 
 use chrono::{DateTime, SecondsFormat, Utc};
 use invoice_core::{
     Integrity, SIGNATURE_NOTES, SignatureInfo, SignatureKind, TimestampInfo, View,
-    is_control_or_bidi, render, unwrap_file, verify,
+    inspect_attachments, is_control_or_bidi, read_attachment_within, render, safe_file_name,
+    stored_attachments, unwrap_file, verify, write_new_file,
 };
 
-use super::dto::{InvoiceId, Signature, Signatures, Timestamp, ViewRef};
+use super::dto::{
+    Attachment, AttachmentData, AttachmentExport, AttachmentPreview, FailedAttachment, InvoiceId,
+    Signature, Signatures, Timestamp, ViewRef,
+};
 use super::{AppError, Backend};
 
 /// Goes at the start of each page. Each layer does its own part, and none does
@@ -30,15 +36,27 @@ const PROLOGUE: &str = "<meta http-equiv=\"Content-Security-Policy\" content=\"d
      style-src 'unsafe-inline'; img-src data:; form-action 'none'; base-uri 'none'\">\
      <base target=\"_blank\">";
 
+/// The largest attachment that the interface is given to show.
+const MAX_SHOWN: u64 = 50 * 1024 * 1024;
+
+/// How much of an attachment tells what it is.
+const HEAD: usize = 18;
+
 impl Backend {
     /// The page of an invoice, only to be shown in a frame without scripts. No
     /// lock is held during the transformation, which can take seconds.
     pub fn render_invoice(&self, id: &InvoiceId, view: &ViewRef) -> Result<String, AppError> {
         let view = self.view(view)?;
-        let source = self.session()?.source(&id.hash)?;
-        let xml = unwrap_file(&source.file_name, &source.bytes)?.xml;
+        let xml = self.xml(&id.hash)?;
         let page = render(&xml, Some(id.body), &view)?;
         Ok(with_prologue(&page))
+    }
+
+    /// The XML of an invoice file, read and checked against its hash. No lock
+    /// is held while it is unwrapped.
+    fn xml(&self, hash: &str) -> Result<Vec<u8>, AppError> {
+        let source = self.session()?.source(hash)?;
+        Ok(unwrap_file(&source.file_name, &source.bytes)?.xml)
     }
 
     fn view(&self, view: &ViewRef) -> Result<View, AppError> {
@@ -52,6 +70,95 @@ impl Backend {
                 })?)
             }
         })
+    }
+
+    /// The files embedded in an invoice. Their names and contents come from
+    /// the sender.
+    pub fn attachments(&self, id: &InvoiceId) -> Result<Vec<Attachment>, AppError> {
+        let found = inspect_attachments(&self.xml(&id.hash)?, id.body, HEAD)?;
+        Ok(found
+            .into_iter()
+            .map(|attachment| {
+                let info = attachment.info;
+                let format = info.format.map(|format| clean(&format));
+                let mut name = clean(&info.name);
+                if name.is_empty() {
+                    name = safe_file_name("", format.as_deref(), info.index);
+                }
+                Attachment {
+                    index: info.index,
+                    name,
+                    format,
+                    size: info.size,
+                    preview: match recognised(&attachment.head) {
+                        Some("application/pdf") => AttachmentPreview::Pdf,
+                        Some(_) => AttachmentPreview::Image,
+                        None => AttachmentPreview::None,
+                    },
+                }
+            })
+            .collect())
+    }
+
+    /// The content of one attachment, to be shown.
+    pub fn attachment_data(&self, id: &InvoiceId, index: u32) -> Result<AttachmentData, AppError> {
+        let xml = self.xml(&id.hash)?;
+        let attachment = read_attachment_within(&xml, id.body, index, MAX_SHOWN)?;
+        Ok(AttachmentData {
+            name: attachment.file_name,
+            mime: recognised(&attachment.bytes).unwrap_or("application/octet-stream"),
+            bytes: attachment.bytes,
+        })
+    }
+
+    /// Writes new files in `folder`, which the user chose: all the attachments
+    /// or those of `indexes`, as they are stored in the invoice.
+    pub fn export_attachments(
+        &self,
+        id: &InvoiceId,
+        indexes: Option<&[u32]>,
+        folder: &str,
+    ) -> Result<AttachmentExport, AppError> {
+        let folder = Path::new(folder);
+        if !folder.is_absolute() || !folder.is_dir() {
+            return Err(AppError::new("cartella", "La cartella scelta non c'è più."));
+        }
+        let xml = self.xml(&id.hash)?;
+        let stored = stored_attachments(&xml, id.body)?;
+        let listed = inspect_attachments(&xml, id.body, 0)?;
+
+        let mut report = AttachmentExport {
+            written: Vec::new(),
+            failed: Vec::new(),
+        };
+        let wanted = |index: u32| indexes.is_none_or(|wanted| wanted.contains(&index));
+        for ((attachment, listed), index) in stored.into_iter().zip(&listed).zip(0..) {
+            if !wanted(index) {
+                continue;
+            }
+            let written = match attachment {
+                Ok(attachment) => write_new_file(folder, &attachment.file_name, &attachment.bytes)
+                    .map_err(|_| "Impossibile scrivere il file."),
+                Err(_) => Err("Il contenuto dell'allegato non è leggibile."),
+            };
+            match written {
+                Ok(path) => report.written.push(path.to_string_lossy().into_owned()),
+                Err(message) => report.failed.push(FailedAttachment {
+                    index,
+                    name: clean(&listed.info.name),
+                    message: message.into(),
+                }),
+            }
+        }
+        let missing = indexes.unwrap_or_default().iter();
+        for &index in missing.filter(|&&index| index as usize >= listed.len()) {
+            report.failed.push(FailedAttachment {
+                index,
+                name: String::new(),
+                message: "L'allegato non esiste.".into(),
+            });
+        }
+        Ok(report)
     }
 
     /// The signatures and the timestamps of a file.
@@ -69,6 +176,23 @@ impl Backend {
                 Vec::new()
             },
         })
+    }
+}
+
+/// The type of what can be shown, told by its first bytes: the name and the
+/// declared format are the sender's claim.
+fn recognised(bytes: &[u8]) -> Option<&'static str> {
+    if bytes.starts_with(b"%PDF") {
+        Some("application/pdf")
+    } else if bytes.starts_with(b"\x89PNG\r\n\x1a\n") {
+        Some("image/png")
+    } else if bytes.starts_with(b"\xff\xd8\xff") {
+        Some("image/jpeg")
+    // Two letters would be little: the reserved bytes of its header are zero.
+    } else if bytes.starts_with(b"BM") && bytes.len() >= HEAD && bytes[6..10] == [0; 4] {
+        Some("image/bmp")
+    } else {
+        None
     }
 }
 
