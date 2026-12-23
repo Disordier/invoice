@@ -5,6 +5,7 @@
   import type { PreviewState } from '../lib/preview.svelte';
   import type { AppError, Attachment, AttachmentExport } from '../lib/types';
   import AttachmentViewer from './AttachmentViewer.svelte';
+  import FileName from './FileName.svelte';
 
   // Two texts and not the object of the row, which is another at each refresh.
   let { preview, hash, body }: { preview: PreviewState; hash: string; body: number } = $props();
@@ -26,6 +27,25 @@
     } finally {
       exporting = false;
     }
+  }
+
+  /** The names and formats that say the same as each kind of content; none does for a program. */
+  const SAYS: Record<string, string[]> = {
+    PDF: ['pdf'],
+    PNG: ['png'],
+    JPEG: ['jpg', 'jpeg'],
+    BMP: ['bmp'],
+    ZIP: ['zip', 'docx', 'xlsx', 'pptx', 'odt', 'ods', 'odp'],
+  };
+
+  /** What the content is, if it is not what the name or the declared format say. */
+  function truth({ name, format, kind }: Attachment): string | undefined {
+    if (!kind) return undefined;
+    const dot = name.lastIndexOf('.');
+    const said = [format, dot > 0 ? name.slice(dot + 1) : undefined].filter((text) => text !== undefined);
+    const agree = said.length > 0 && said.every((text) => SAYS[kind]?.includes(text.toLowerCase()));
+    if (agree) return undefined;
+    return kind === 'programma' ? 'il contenuto è un programma' : `il contenuto è ${kind}`;
   }
 
   function written(count: number): string {
@@ -50,11 +70,18 @@
     </div>
     <ul class="divide-y divide-base-300">
       {#each list as attachment (attachment.index)}
-        {const { name, format, size, index } = $derived(attachment)}
+        {const { name, format, size, index, problem } = $derived(attachment)}
+        {const actual = $derived(truth(attachment))}
         <li class="flex items-center gap-2 py-1.5">
           <div class="min-w-0 flex-1">
-            <div class="truncate font-medium" title={name}>{name}</div>
-            <div class="truncate text-xs opacity-75">{format ?? 'formato non indicato'} · {formatSize(size)}</div>
+            <div class="font-medium"><FileName {name} /></div>
+            <div class="text-xs wrap-anywhere">
+              <span class="opacity-75"
+                >{format ?? 'formato non indicato'}{size === undefined ? '' : ` · ${formatSize(size)}`}</span
+              >
+              {#if actual}<strong>· {actual}</strong>{/if}
+              {#if problem}<span>· {problem}</span>{/if}
+            </div>
           </div>
           <button type="button" class="btn btn-ghost btn-sm" aria-label="Apri {name}" onclick={() => (opened = attachment)}>
             Apri
@@ -94,5 +121,11 @@
 </section>
 
 {#if opened}
-  <AttachmentViewer {preview} {id} attachment={opened} onclose={() => (opened = undefined)} />
+  <AttachmentViewer
+    {preview}
+    {id}
+    attachment={opened}
+    onexport={() => save([opened!.index])}
+    onclose={() => (opened = undefined)}
+  />
 {/if}

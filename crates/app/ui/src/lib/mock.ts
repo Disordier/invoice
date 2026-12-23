@@ -443,7 +443,7 @@ export function createMock(control: MockControl = createControl()): Api {
     attachmentData: async (id, index): Promise<AttachmentData> => {
       const attachment = attachmentsOf(id)[index];
       const data = ATTACHMENTS[index];
-      if (!attachment || !data) throw { code: 'allegato', message: "L'allegato non esiste." } satisfies AppError;
+      if (!attachment || !data) throw { code: 'allegato_assente', message: "L'allegato non esiste." } satisfies AppError;
       // A buffer for each answer: whoever takes it may hand it over to a worker.
       const bytes = Uint8Array.from(data.content, (c) => c.charCodeAt(0));
       return { name: attachment.name, mime: data.mime, bytes };

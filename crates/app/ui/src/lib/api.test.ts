@@ -205,6 +205,7 @@ test('mock: the content of an invoice', async () => {
   // Each answer can be handed over without spoiling the next.
   expect((await mock.attachmentData(id, 0)).bytes).not.toBe((await mock.attachmentData(id, 0)).bytes);
   expect(await mock.exportAttachments(id, [1], '/tmp')).toEqual({ written: ['/tmp/immagine.png'], failed: [] });
+  await expect(mock.attachmentData(id, 9)).rejects.toMatchObject({ code: 'allegato_assente' });
 
   const signed = find((row) => row.signed);
   expect((await mock.signatures(signed.id.hash)).signatures.length).toBeGreaterThan(0);

@@ -70,8 +70,13 @@ export type Attachment = {
   index: number;
   name: string;
   format?: string;
-  size: number;
+  /** Absent if the content cannot be read. */
+  size?: number;
   preview: 'image' | 'pdf' | 'none';
+  /** What the content is, if it is one of the kinds that are recognised. */
+  kind?: string;
+  /** Why it cannot be shown, in Italian. */
+  problem?: string;
 };
 
 /** The content of an attachment; `name` can be that of a file, `mime` is told by the content. */
@@ -121,7 +126,7 @@ export interface Api {
   signatures(hash: string): Promise<Signatures>;
   attachments(id: InvoiceId): Promise<Attachment[]>;
   attachmentData(id: InvoiceId, index: number): Promise<AttachmentData>;
-  /** All the attachments if `indexes` is undefined, as the invoice stores them. */
+  /** All the attachments if `indexes` is undefined, each as it is listed: expanded if compressed. */
   exportAttachments(id: InvoiceId, indexes: number[] | undefined, folder: string): Promise<AttachmentExport>;
   exportHtml(id: InvoiceId, view: ViewRef, path: string): Promise<void>;
   reveal(hash: string): Promise<void>;

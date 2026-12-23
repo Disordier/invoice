@@ -10,8 +10,12 @@ export type PdfDocument = {
   pages: number;
   /** Draws a page `width` CSS pixels wide, or less if it would be too large. */
   draw(page: number, canvas: HTMLCanvasElement, width: number): Promise<void>;
-  close(): void;
 };
+
+/** How long opening a document, or drawing a page, may take. */
+export const TIME_LIMIT = 20_000;
+/** How long a worker that is to be stopped has to free what it keeps. */
+const GRACE = 200;
 
 /** Of a canvas, in pixels. */
 const MAX_AREA = 16_000_000;
@@ -43,21 +47,72 @@ function decoders(): string {
   return new URL(path, document.baseURI).href;
 }
 
-export async function openPdf(data: Uint8Array): Promise<PdfDocument> {
-  const { getDocument, GlobalWorkerOptions } = await import('pdfjs-dist/legacy/build/pdf.mjs');
-  GlobalWorkerOptions.workerSrc = workerUrl;
+/**
+ * Opens a PDF in a worker of its own, which is stopped when `signal` aborts, or when the document
+ * takes too long (`TimeoutError`). A PDF can keep it busy for minutes taking gigabytes: a busy
+ * worker answers nothing, so it is terminated and nothing of it is waited for.
+ */
+export async function openPdf(data: Uint8Array, signal: AbortSignal): Promise<PdfDocument> {
+  const { getDocument, PDFWorker } = await import('pdfjs-dist/legacy/build/pdf.mjs');
+  signal.throwIfAborted();
+  const worker = new Worker(workerUrl, { type: 'module' });
+  // Its types do not say that the port can be given.
+  const port = new PDFWorker({ port: worker as unknown as null });
   // Never fetched, but pdf.js asks for no font without it.
   const standardFontDataUrl = new URL('standard_fonts/', document.baseURI).href;
-  const task = getDocument({ ...OPTIONS, wasmUrl: decoders(), standardFontDataUrl, data });
+  const task = getDocument({ ...OPTIONS, wasmUrl: decoders(), standardFontDataUrl, data, worker: port });
+
+  let drawing: RenderTask | undefined;
+  /** Why the worker was stopped. */
+  let reason: unknown;
+  let fail!: (reason: unknown) => void;
+  const stopped = new Promise<never>((_, reject) => (fail = reject));
+  stopped.catch(() => {});
+
+  function stop(why: unknown) {
+    if (reason !== undefined) return;
+    reason = why;
+    // Before the drawing is cancelled, which would look like a new one taking its place.
+    fail(why);
+    drawing?.cancel();
+    const terminate = () => {
+      clearTimeout(grace);
+      port.destroy();
+      worker.terminate();
+    };
+    const grace = setTimeout(terminate, GRACE);
+    // It frees the fonts given to the page, if the worker answers.
+    task.destroy().then(terminate, terminate);
+  }
+
+  signal.addEventListener('abort', () => stop(signal.reason), { once: true });
+  worker.addEventListener('error', () => stop(new Error('the worker failed')));
+
+  /** What the worker is asked, unless it is stopped or takes too long. */
+  async function within<T>(work: () => Promise<T>): Promise<T> {
+    if (reason !== undefined) throw reason;
+    let timer: ReturnType<typeof setTimeout>;
+    const expire = () => {
+      // A window that cannot be seen draws nothing: that time does not count.
+      if (document.hidden) timer = setTimeout(expire, TIME_LIMIT);
+      else stop(new DOMException('the PDF takes too long', 'TimeoutError'));
+    };
+    timer = setTimeout(expire, TIME_LIMIT);
+    try {
+      return await Promise.race([work(), stopped]);
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
   let loaded: Awaited<typeof task.promise>;
   try {
-    loaded = await task.promise;
+    loaded = await within(() => task.promise);
   } catch (error) {
-    void task.destroy();
+    stop(error);
     throw error;
   }
 
-  let drawing: RenderTask | undefined;
   let asked = 0;
   return {
     pages: loaded.numPages,
@@ -65,24 +120,26 @@ export async function openPdf(data: Uint8Array): Promise<PdfDocument> {
       const mine = ++asked;
       // Two drawings cannot share a canvas.
       drawing?.cancel();
-      const page = await loaded.getPage(number);
-      if (mine !== asked) return;
-      const size = page.getViewport({ scale: 1 });
-      const scale = Math.min(
-        (width * (window.devicePixelRatio || 1)) / size.width,
-        Math.sqrt(MAX_AREA / (size.width * size.height)),
-        MAX_SIDE / Math.max(size.width, size.height),
-      );
-      const viewport = page.getViewport({ scale });
-      canvas.width = Math.floor(viewport.width);
-      canvas.height = Math.floor(viewport.height);
-      drawing = page.render({ canvas, viewport });
-      try {
-        await drawing.promise;
-      } catch (error) {
-        if ((error as Error).name !== 'RenderingCancelledException') throw error;
-      }
+      await within(async () => {
+        const page = await loaded.getPage(number);
+        if (mine !== asked || reason !== undefined) return;
+        const size = page.getViewport({ scale: 1 });
+        const scale = Math.min(
+          (width * (window.devicePixelRatio || 1)) / size.width,
+          Math.sqrt(MAX_AREA / (size.width * size.height)),
+          MAX_SIDE / Math.max(size.width, size.height),
+        );
+        const viewport = page.getViewport({ scale });
+        // A page much longer than wide, or the opposite, still has one pixel.
+        canvas.width = Math.max(1, Math.floor(viewport.width) || 1);
+        canvas.height = Math.max(1, Math.floor(viewport.height) || 1);
+        drawing = page.render({ canvas, viewport });
+        try {
+          await drawing.promise;
+        } catch (error) {
+          if ((error as Error).name !== 'RenderingCancelledException') throw error;
+        }
+      });
     },
-    close: () => void task.destroy(),
   };
 }
