@@ -69,6 +69,9 @@ pub fn run(backend: Result<Backend, AppError>) -> tauri::Result<()> {
             commands::stylesheets,
             commands::get_settings,
             commands::set_setting,
+            commands::import_stylesheet,
+            commands::remove_stylesheet,
+            commands::reset_settings,
         ]));
     let builder = match backend {
         Ok(backend) => builder.manage(backend).setup(|app| {

@@ -25,6 +25,9 @@ const FOLDER: &str = "folder";
 /// only as long as the folder exists. Internal, like all those whose name begins
 /// with it: see `flags_due`.
 const INDEX: &str = "index";
+/// Setting: the working folder of before a reset. If it has been moved, its
+/// flags are still to follow it. Internal.
+const FORGOTTEN: &str = "index:forgotten";
 
 /// Most rows given at once.
 const MAX_ROWS: u32 = 500;
@@ -237,7 +240,11 @@ impl Backend {
         let (due, moved, log) = {
             let store = self.store();
             let due = store.get(&due_here)?.unwrap_or_default();
-            let moved = store.get(FOLDER)?.zip(store.get(INDEX)?);
+            let folder = match store.get(FOLDER)? {
+                Some(folder) => Some(folder),
+                None => store.get(FORGOTTEN)?,
+            };
+            let moved = folder.zip(store.get(INDEX)?);
             let log = log_path(store.path().parent().unwrap_or(Path::new("")));
             (due, moved, log)
         };
@@ -392,6 +399,34 @@ impl Backend {
     pub fn set_flag(&self, hash: &str, flagged: bool) -> Result<(), AppError> {
         self.session()?.index().set_flag(hash, flagged)?;
         self.changed();
+        Ok(())
+    }
+
+    /// Forgets the settings and closes the folder. The imported stylesheets,
+    /// the indexes with their flags and what is still to be moved from one to
+    /// another stay.
+    pub fn reset_settings(&self) -> Result<(), AppError> {
+        // First: a folder being opened is not to come back after.
+        let mut scan = lock(&self.library.scan);
+        self.forget_settings()?;
+        self.library.stop(&mut scan);
+        *lock(&self.library.current) = Current::default();
+        scan.restored = true;
+        self.library.restored.store(true, Ordering::Release);
+        Ok(())
+    }
+
+    /// Removes every setting but the internal ones.
+    fn forget_settings(&self) -> Result<(), AppError> {
+        let store = self.store();
+        let settings = store.all()?;
+        if let Some(folder) = settings.get(FOLDER) {
+            store.set(FORGOTTEN, folder)?;
+        }
+        let internal = |key: &str| key == INDEX || key.starts_with(&flags_due(Path::new("")));
+        for key in settings.keys().filter(|key| !internal(key)) {
+            store.remove(key)?;
+        }
         Ok(())
     }
 

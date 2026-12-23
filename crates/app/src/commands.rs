@@ -177,6 +177,22 @@ pub fn stylesheets(backend: State<'_, Backend>) -> Result<Vec<Stylesheet>> {
     backend.stylesheets()
 }
 
+/// On a thread of its own: the file can be on a slow disk.
+#[tauri::command]
+pub async fn import_stylesheet(app: AppHandle, path: String) -> Result<Stylesheet> {
+    apart(app, move |backend| backend.import_stylesheet(&path)).await
+}
+
+#[tauri::command(async)]
+pub fn remove_stylesheet(backend: State<'_, Backend>, id: i64) -> Result<()> {
+    backend.remove_stylesheet(id)
+}
+
+#[tauri::command]
+pub async fn reset_settings(app: AppHandle) -> Result<()> {
+    apart(app, |backend| backend.reset_settings()).await
+}
+
 #[tauri::command(async)]
 pub fn get_settings(backend: State<'_, Backend>) -> Result<BTreeMap<String, String>> {
     backend.get_settings()

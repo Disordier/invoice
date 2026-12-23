@@ -160,7 +160,7 @@ fn errors_have_a_code_and_a_message_for_the_user() {
         (AppError::from(refused), "file"),
         (AppError::from(other_folder), "altra_cartella"),
         (AppError::from(IndexError::NotAnIndex), "indice"),
-        (AppError::from(StoreError::TooLarge), "foglio"),
+        (AppError::from(StoreError::TooLarge), "foglio_troppo_grande"),
         (AppError::from(StoreError::NotAStore), "impostazioni"),
     ] {
         let json = serde_json::to_value(&error).unwrap();

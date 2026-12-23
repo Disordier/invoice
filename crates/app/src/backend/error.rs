@@ -46,7 +46,9 @@ impl From<StoreError> for AppError {
         let code = match error {
             StoreError::Database(_) | StoreError::NotAStore => "impostazioni",
             StoreError::DataFolder(_) => "cartella_dati",
-            StoreError::TooLarge | StoreError::Invalid(_) => "foglio",
+            StoreError::Invalid(_) => "foglio_non_valido",
+            StoreError::TooLarge => "foglio_troppo_grande",
+            StoreError::Duplicate(_) => "foglio_gia_importato",
         };
         AppError::new(code, sentence(&error))
     }

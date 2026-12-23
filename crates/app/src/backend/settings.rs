@@ -2,6 +2,11 @@
 //! stylesheets.
 
 use std::collections::BTreeMap;
+use std::fs::{self, File};
+use std::io::Read;
+use std::path::Path;
+
+use invoice_core::MAX_STYLESHEET;
 
 use super::dto::{Stylesheet, ViewRef};
 use super::{AppError, Backend};
@@ -13,10 +18,17 @@ const KEYS: [&str; 4] = ["columns", "theme", "view", "zoom"];
 const MAX_VALUE: usize = 200;
 
 impl Backend {
-    /// Those that have a value.
+    /// Those that have a value. A view with a stylesheet that is not there any
+    /// more is given as the Semplificata.
     pub fn get_settings(&self) -> Result<BTreeMap<String, String>, AppError> {
-        let mut settings = self.store().all()?;
+        let store = self.store();
+        let mut settings = store.all()?;
         settings.retain(|key, _| KEYS.contains(&key.as_str()));
+        if let Some(ViewRef::Custom { id }) = view_of(settings.get("view").map(String::as_str))
+            && store.stylesheet(id)?.is_none()
+        {
+            settings.insert("view".into(), default_view());
+        }
         Ok(settings)
     }
 
@@ -34,6 +46,30 @@ impl Backend {
         Ok(self.store().set(key, &value)?)
     }
 
+    /// Imports the stylesheet file at `path`. Only that file is read: nothing
+    /// that it refers to.
+    pub fn import_stylesheet(&self, path: &str) -> Result<Stylesheet, AppError> {
+        let path = Path::new(path);
+        let content = read_stylesheet(path)?;
+        let name = path.file_name().unwrap_or_default().to_string_lossy();
+        let sheet = self.store().add_stylesheet(&name, &content)?;
+        Ok(Stylesheet {
+            id: sheet.id,
+            name: sheet.name,
+        })
+    }
+
+    /// Removes an imported stylesheet. If the invoices were shown with it, they
+    /// are shown with the Semplificata from now on.
+    pub fn remove_stylesheet(&self, id: i64) -> Result<(), AppError> {
+        let store = self.store();
+        store.remove_stylesheet(id)?;
+        if view_of(store.get("view")?.as_deref()) == Some(ViewRef::Custom { id }) {
+            store.set("view", &default_view())?;
+        }
+        Ok(())
+    }
+
     /// The imported stylesheets, by name.
     pub fn stylesheets(&self) -> Result<Vec<Stylesheet>, AppError> {
         let stylesheets = self.store().stylesheets()?.into_iter();
@@ -44,6 +80,29 @@ impl Backend {
             })
             .collect())
     }
+}
+
+fn view_of(setting: Option<&str>) -> Option<ViewRef> {
+    serde_json::from_str(setting?).ok()
+}
+
+fn default_view() -> String {
+    // A variant without data: it cannot fail.
+    serde_json::to_string(&ViewRef::Semplificata).unwrap_or_default()
+}
+
+/// The content of the file, no more of it than it takes to know that it is
+/// too large.
+fn read_stylesheet(path: &Path) -> Result<Vec<u8>, AppError> {
+    // Before opening: a pipe would be waited for.
+    if !fs::metadata(path)?.is_file() {
+        let message = "Il file scelto non è un foglio di stile.";
+        return Err(AppError::new("foglio_non_valido", message));
+    }
+    let mut content = Vec::new();
+    let limit = MAX_STYLESHEET as u64 + 1;
+    File::open(path)?.take(limit).read_to_end(&mut content)?;
+    Ok(content)
 }
 
 /// The value as it is to be kept; `None` if it is not valid.
