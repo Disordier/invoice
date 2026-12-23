@@ -1,6 +1,7 @@
 # Visualizzatore di fatture elettroniche in Rust — design
 
-Data: 2026-12-23 · Stato: in attesa di approvazione
+Data: 2026-12-23 · Stato: approvato; fase 1 (motore e riga di comando) completata.
+Aggiornato il 2026-12-23 con le decisioni prese durante la fase 1
 
 ## 1. Intento
 
@@ -55,8 +56,10 @@ tradurre, adattare il software e di riprodurne i contenuti. Quindi:
   presa dal jar;
 - i fogli di stile "Semplificata" e "Completa" si scrivono da zero a partire
   dal tracciato pubblico FatturaPA, senza derivarli dal foglio dell'originale;
-- il foglio di stile ministeriale (pubblicato dall'Agenzia delle Entrate) è
-  incluso come terza vista, previa verifica che sia ridistribuibile;
+- il foglio di stile ministeriale (pubblicato dall'Agenzia delle Entrate) non
+  è incluso e non ha una vista dedicata: le condizioni del sito ne vietano la
+  ridistribuzione. Chi lo vuole lo scarica e lo usa come foglio proprio
+  (`docs/decisions/xslt-engine.md`);
 - la cartella `.files` (installer originale e suo foglio di stile) non entra
   mai nel repository pubblico: va in `.gitignore` dal primo commit.
 
@@ -68,8 +71,8 @@ avere licenze compatibili.
 Il nome dell'app è provvisorio (`invoice`); va scelto prima della prima
 distribuzione *(decisione del progettista: non blocca lo sviluppo)*.
 
-**Fogli di stile.** Il ministeriale è XSLT 1.x senza estensioni; i nostri si
-scrivono in XSLT 1.0: basta un motore XSLT 1.0.
+**Fogli di stile.** I fogli ministeriali sono XSLT 1.x senza estensioni; i
+nostri si scrivono in XSLT 1.0: basta un motore XSLT 1.0.
 
 **Dati sensibili.** Le password PEC stanno nel portachiavi del sistema
 operativo, mai in file di configurazione o nei log.
@@ -149,21 +152,25 @@ Selezione multipla per stampa ed eliminazione.
 
 - La fattura selezionata viene trasformata in HTML con il foglio di stile
   scelto e mostrata nel riquadro di anteprima.
-- Selettore della vista, tre voci sempre presenti: **Semplificata**
-  (predefinita), **Completa**, **Ministeriale**; più gli eventuali fogli
-  importati dall'utente.
+- Selettore della vista, due voci sempre presenti: **Semplificata**
+  (predefinita) e **Completa**; più gli eventuali fogli importati
+  dall'utente (per esempio quello ministeriale).
 - Zoom (cursore, ritorno al 100%), ricarica.
 - Mostra il nome del file su disco.
 
 **Le due viste proprie** (fogli di stile scritti da noi, inclusi nell'app):
 
-- *Semplificata*: quello che serve per leggere la fattura come un documento
-  commerciale. Cedente e cessionario (denominazione, identificativi fiscali,
-  sede), tipo documento, numero, data, causale; righe (descrizione, quantità,
-  unità di misura, prezzo unitario, sconti, aliquota, importo); riepilogo IVA
-  per aliquota/natura; totale documento; pagamento (modalità, scadenze,
-  importi, IBAN); riferimenti a DDT e ordini; bollo, ritenuta e cassa
-  previdenziale se presenti.
+- *Semplificata*: quello che serve per leggere, registrare e pagare la
+  fattura. Cedente e cessionario (denominazione, identificativi fiscali,
+  sede; per il cedente anche il regime fiscale), tipo documento, numero,
+  data, causale; riferimenti a ordini, DDT e fatture collegate o rettificate;
+  righe (codici articolo al posto del numero di riga, colonna assente se
+  nessuna riga ne ha; descrizione, quantità, unità di misura, prezzo
+  unitario, sconti, aliquota oppure codice della natura quando l'IVA è zero,
+  importo); riepilogo IVA per aliquota/natura con riferimento normativo;
+  ritenuta, bollo e cassa previdenziale in una tabella, una riga ciascuno;
+  totale imponibile, totale imposta e totale documento; pagamento (modalità,
+  scadenze, importi, IBAN, banca, BIC, beneficiario); elenco degli allegati.
 - *Completa*: tutto quanto la Semplificata mostra, più ogni altro campo
   valorizzato del tracciato: dati di trasmissione, rappresentante fiscale,
   terzo intermediario, iscrizione REA e albo, contatti, contratti,
@@ -171,13 +178,18 @@ Selezione multipla per stampa ed eliminazione.
   articolo, periodi, `AltriDatiGestionali` (mostrati così come sono: tipo
   dato, testo, numero, data), dettagli bancari completi, elenco allegati.
 - Entrambe gestiscono fattura ordinaria e semplificata, e sono impaginate
-  per la stampa su A4.
-- L'elenco esatto dei campi della Semplificata è una proposta del
-  progettista: l'utente lo rivede sulla prima anteprima reale.
+  per la stampa su A4 con il numero di pagina. Il nome della fattura in
+  fondo a ogni pagina stampata lo aggiunge l'app (fase 2): scriverlo dal
+  foglio di stile richiederebbe dati della fattura dentro il CSS.
+- Gli importi non vengono mai arrotondati. Le sole somme calcolate sono i
+  totali di imponibile e imposta e, se la fattura non lo dichiara, il totale,
+  presentato come calcolato.
+- L'elenco dei campi della Semplificata è stato rivisto dall'utente su
+  fatture di prova; resta da rivedere su fatture reali.
 
 ### 5.4 Gestione dei fogli di stile
 
-- I tre fogli inclusi si aggiornano con gli aggiornamenti dell'app; nessuno
+- I due fogli inclusi si aggiornano con gli aggiornamenti dell'app; nessuno
   scaricamento separato.
 - Importa un file `.xsl` qualsiasi come vista aggiuntiva; un foglio non
   valido viene rifiutato con messaggio. Le viste importate si possono
@@ -187,7 +199,12 @@ Selezione multipla per stampa ed eliminazione.
 
 Per `.p7m` (CAdES), XML con firma XAdES e `.tsd`, pannello "Dati di firma"
 con, per ogni firma: firmatario (soggetto del certificato), emittente, data
-di firma, esito (valida / non valida). Per le marche: data e policy.
+di firma, esito (valida / non valida / non verificata). Per le marche: data
+e policy, riportate senza verifica.
+
+Nella fase 1 le firme XAdES sono elencate ma sempre "non verificata". Sono
+"non verificata" anche le firme con algoritmi deboli (MD5, SHA-1, RSA sotto
+2048 bit) o con più certificati candidati per lo stesso firmatario.
 
 "Valida" significa: integrità crittografica della firma sul contenuto. La
 verifica della catena fino a una CA fidata e della revoca è fuori ambito
@@ -264,7 +281,7 @@ Un workspace Cargo con tre parti:
 - **`core`** (libreria): lettura FatturaPA, estrazione da p7m/tsd/eml/msg,
   verifica firme, trasformazione XSLT, allegati, client PEC, archivio dello
   stato. Nessuna dipendenza dall'interfaccia. Qui stanno i test.
-- **`cli`**: `list`, `render`, `verify`, `attachments`, `pec fetch`. Sottile,
+- **`cli`**: `scan`, `list`, `render`, `verify`, `attachments`, `pec fetch`. Sottile,
   chiama `core`.
 - **`app`** (Tauri): comandi che espongono `core` all'interfaccia;
   interfaccia in Svelte + TypeScript + Tailwind + daisyUI.
@@ -305,11 +322,13 @@ fogli di stile importati.
 
 ## 9. Verifica
 
-- Test del `core` su un insieme di fatture di esempio: i file di esempio
-  pubblici dell'Agenzia delle Entrate (ordinaria, semplificata, lotto,
-  firmata CAdES e XAdES), più messaggi PEC SdI sintetici.
+- Test del `core` su un insieme di fatture di esempio (ordinaria,
+  semplificata, lotto, firmata CAdES e XAdES), più messaggi PEC SdI
+  sintetici. Nella fase 1 le fatture di prova sono sintetiche, scritte per i
+  test e firmate con certificati di prova: resta da fare la prova su fatture
+  reali.
 - Client PEC provato contro un server IMAP locale di test.
-- Test di confronto HTML ("golden") per le tre viste.
+- Test di confronto HTML ("golden") per le due viste.
 - Test di carico: cartella sintetica da 50.000 fatture, misurando le soglie
   del §5.1.
 - Build, test e pacchetti sui tre sistemi tramite GitHub Actions; i pacchetti
@@ -332,8 +351,8 @@ fogli di stile importati.
 
 - Scelta delle librerie Rust (XML, XSLT 1.0, CMS/CAdES, XAdES, IMAP, MIME,
   formato `.msg`, portachiavi), purché funzionino sui tre sistemi. Per
-  l'XSLT il candidato naturale è libxslt; va verificato il packaging su
-  Windows e macOS.
+  l'XSLT è stato scelto `oxslt`, in puro Rust (motivi e rischi in
+  `docs/decisions/xslt-engine.md`); libxslt resta l'alternativa.
 - Schema dell'indice SQLite.
 - Formati dei pacchetti e architetture per ciascun sistema.
 - Client PEC: si riusano librerie Rust esistenti per IMAP e per il formato

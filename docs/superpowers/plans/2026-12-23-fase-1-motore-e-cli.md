@@ -1,5 +1,11 @@
 # Fase 1 — Motore (`core`) e riga di comando: Implementation Plan
 
+> **Stato: eseguito.** Questo piano è conservato com'era all'inizio dei lavori. Durante l'esecuzione alcune scelte sono
+> cambiate: non c'è una vista ministeriale dedicata, il modulo delle firme è diviso in più file (`verify/`), i fogli di
+> stile sono assemblati da frammenti (`xsl/*.xsl.inc`), ci sono i moduli `ber.rs`, `save.rs`, `location.rs` e il comando
+> `scan`. Fanno fede il codice, il `README.md` e `docs/decisions/`.
+
+
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
 **Goal:** Una libreria Rust e un comando `invoice` che indicizzano una cartella di fatture elettroniche, le elencano con filtri, le trasformano in HTML in tre viste, ne estraggono gli allegati e ne leggono le firme.
