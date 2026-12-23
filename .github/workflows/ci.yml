@@ -55,6 +55,13 @@ jobs:
             target/release/invoice-app
             target/release/invoice-app.exe
           if-no-files-found: error
+  # The notices are generated: this only checks that the dependencies they were
+  # made from are still those of the repository.
+  notices:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: python3 tools/third-party-notices.py --check
   load:
     runs-on: ubuntu-latest
     steps:

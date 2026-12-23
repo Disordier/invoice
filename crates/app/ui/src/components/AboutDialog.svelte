@@ -6,6 +6,10 @@
   let { app, onclose }: { app: AppState; onclose: () => void } = $props();
 
   const info = $derived(app.appInfo());
+
+  let showNotices = $state(false);
+  /** Read only when asked for: it is large. */
+  const notices = () => import('../../../../../THIRD-PARTY-NOTICES.md?raw');
 </script>
 
 <Dialog title="Informazioni" {onclose}>
@@ -34,5 +38,25 @@
         revoca non vengono verificate, e nemmeno la scadenza. Le marche temporali non sono verificate.
       </p>
     </div>
+    <button
+      type="button"
+      class="btn btn-sm self-start"
+      aria-haspopup="dialog"
+      onclick={() => (showNotices = true)}
+    >
+      Licenze di terze parti
+    </button>
   </div>
 </Dialog>
+
+{#if showNotices}
+  <Dialog title="Licenze di terze parti" onclose={() => (showNotices = false)}>
+    {#await notices()}
+      <span class="loading loading-spinner loading-sm" aria-label="Lettura delle licenze"></span>
+    {:then { default: text }}
+      <pre class="text-xs break-words whitespace-pre-wrap select-text">{text}</pre>
+    {:catch}
+      <p role="alert">Impossibile leggere le licenze.</p>
+    {/await}
+  </Dialog>
+{/if}

@@ -40,7 +40,8 @@ function pdfFiles(): Plugin {
 export default defineConfig(({ mode }) => ({
   plugins: [tailwindcss(), svelte(), svelteTesting(), pdfFiles()],
   // Tauri expects the server at this address.
-  server: { port: 5173, strictPort: true },
+  // The notices, at the root of the repository, are the only file outside this folder.
+  server: { port: 5173, strictPort: true, fs: { allow: ['.', '../../../THIRD-PARTY-NOTICES.md'] } },
   // The application embeds `dist`: the invented invoices must not get there.
   build: { outDir: loadEnv(mode, '.').VITE_MOCK === '1' ? 'dist-mock' : 'dist' },
   // The preview obeys the same policy as the application.

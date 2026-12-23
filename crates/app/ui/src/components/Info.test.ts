@@ -45,3 +45,21 @@ test('the information: version, licence, log and what a valid signature means', 
   expect(text).toContain('"valida" indica solo che il file non è stato modificato dopo la firma');
   expect(text).toContain('La catena di certificati e la revoca non vengono verificate');
 });
+
+test('the licences of the third-party components, as plain text inside the application', async () => {
+  const { dialog } = await openDialog('Informazioni');
+  await fireEvent.click(within(dialog).getByRole('button', { name: 'Licenze di terze parti' }));
+  const notices = () => screen.getByRole<HTMLDialogElement>('dialog', { name: 'Licenze di terze parti' });
+  await vi.waitFor(() => expect(notices().querySelector('pre')).toBeTruthy());
+  const text = notices().querySelector('pre')!.textContent!;
+  for (const part of ['pdf.js', 'Foxit', 'SIL OPEN FONT LICENSE', 'Mozilla Public License', 'SQLite', 'WebKitGTK']) {
+    expect(text).toContain(part);
+  }
+  // Nothing of it becomes markup or a way out of the application.
+  expect(notices().querySelector('a')).toBeNull();
+
+  await fireEvent.click(within(notices()).getByRole('button', { name: 'Chiudi' }));
+  await settle();
+  expect(screen.queryByRole('dialog', { name: 'Licenze di terze parti' })).toBeNull();
+  expect(dialog.open).toBe(true);
+});
