@@ -11,6 +11,7 @@ use cms::signed_data::EncapsulatedContentInfo;
 use der::asn1::{ObjectIdentifier, OctetString};
 use der::{Any, Decode, Tag, Tagged};
 
+use crate::ber;
 use crate::model::Container;
 
 const ID_SIGNED_DATA: ObjectIdentifier = ObjectIdentifier::new_unwrap("1.2.840.113549.1.7.2");
@@ -20,7 +21,7 @@ const ID_TIMESTAMPED_DATA: ObjectIdentifier =
 /// Maximum number of envelopes nested one inside the other.
 const MAX_LAYERS: usize = 5;
 
-/// First byte of a DER `SEQUENCE`, hence of any CMS `ContentInfo`.
+/// First byte of a `SEQUENCE`, hence of any CMS `ContentInfo`.
 const DER_SEQUENCE: u8 = 0x30;
 
 const NOT_XML: &str = "Il file non contiene una fattura in formato XML.";
@@ -111,7 +112,7 @@ fn has_envelope_extension(file_name: &str) -> bool {
     name.ends_with(".p7m") || name.ends_with(".tsd")
 }
 
-/// The data as a DER structure, decoding it from base64 (bare or with
+/// The data as a BER or DER structure, decoding it from base64 (bare or with
 /// `-----BEGIN` lines) if needed.
 fn as_der(data: &[u8]) -> Option<Cow<'_, [u8]>> {
     if data.first() == Some(&DER_SEQUENCE) {
@@ -129,8 +130,9 @@ fn as_der(data: &[u8]) -> Option<Cow<'_, [u8]>> {
 }
 
 /// Opens one envelope, returning its kind and what it holds.
-fn open(der: &[u8]) -> Result<(Container, Vec<u8>), UnwrapError> {
-    let info = ContentInfo::from_der(der).map_err(|_| malformed())?;
+fn open(envelope: &[u8]) -> Result<(Container, Vec<u8>), UnwrapError> {
+    let der = ber::to_der(envelope).ok_or_else(malformed)?;
+    let info = ContentInfo::from_der(&der).map_err(|_| malformed())?;
     // Both structures are read as plain lists of elements: only the content
     // matters here, so odd certificates or evidence must not stop extraction.
     let fields: Vec<Any> = info.content.decode_as().map_err(|_| malformed())?;

@@ -13,13 +13,15 @@ if [[ ! -f test_signer.key || ! -f test_signer.crt ]]; then
         -keyout test_signer.key -out test_signer.crt 2>/dev/null
 fi
 
-sign() { # input output
-    openssl cms -sign -binary -nodetach -outform DER \
+sign() { # input output [extra openssl options]
+    openssl cms -sign -binary -nodetach -outform DER "${@:3}" \
         -signer test_signer.crt -inkey test_signer.key -in "$1" -out "$2"
 }
 
 sign ordinaria.xml ordinaria.xml.p7m
 base64 ordinaria.xml.p7m > ordinaria_b64.xml.p7m
 sign ordinaria.xml.p7m ordinaria_doppia.xml.p7m.p7m
+# BER: indefinite lengths and chunked content, as streaming signers write it.
+sign ordinaria.xml ordinaria_ber.xml.p7m -stream -indef
 
 # The .tsd fixtures are built in memory by tests/common/tsd.rs.

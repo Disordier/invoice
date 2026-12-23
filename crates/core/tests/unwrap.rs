@@ -138,3 +138,30 @@ fn annidamento_massimo_cinque_livelli() {
     let result = unwrap_file("a.p7m", &nested(6));
     assert!(matches!(result, Err(UnwrapError::Unsupported(_))));
 }
+
+#[test]
+fn p7m_ber() {
+    let bytes = fx("ordinaria_ber.xml.p7m");
+    // The fixture must really use indefinite lengths and a chunked content.
+    assert!(bytes.starts_with(&[0x30, 0x80]));
+    assert!(bytes.windows(2).any(|w| w == [0x24, 0x80]));
+    assert_signed_ordinaria(unwrap_file("a.xml.p7m", &bytes).unwrap());
+}
+
+#[test]
+fn p7m_ber_troncato() {
+    let bytes = fx("ordinaria_ber.xml.p7m");
+    let middle = bytes.windows(8).position(|w| w == b"ALFA SRL").unwrap();
+    let result = unwrap_file("a.xml.p7m", &bytes[..middle]);
+    assert!(matches!(result, Err(UnwrapError::Malformed(_))));
+    for end in 0..bytes.len() {
+        assert!(unwrap_file("a.xml.p7m", &bytes[..end]).is_err(), "{end}");
+    }
+}
+
+#[test]
+fn p7m_annidamento_ber_ostile() {
+    let bytes = [0x30, 0x80].repeat(1_000_000);
+    let result = unwrap_file("a.p7m", &bytes);
+    assert!(matches!(result, Err(UnwrapError::Malformed(_))));
+}
