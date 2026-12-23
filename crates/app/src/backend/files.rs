@@ -23,6 +23,8 @@ const NO_BIN: &str =
 const NO_INDEX: &str = "Impossibile aggiornare l'elenco delle fatture.";
 const FOUND_MEANWHILE: &str =
     "È stata trovata un'altra copia durante l'eliminazione: non è stata spostata nel cestino.";
+const SEVERAL_FOUND_MEANWHILE: &str = "Sono state trovate altre copie durante l'eliminazione: \
+     non sono state spostate nel cestino.";
 const NOT_LISTED: &str =
     "La fattura non è in elenco in questo momento: riprova quando l'aggiornamento è terminato.";
 
@@ -334,6 +336,7 @@ impl Backend {
             ));
         }
         let mut report = DeleteReport::default();
+        let mut found_meanwhile = 0;
         for survey in &surveys {
             let hash = survey.hash;
             // Where its files are is not known: nothing can be said of them.
@@ -377,9 +380,17 @@ impl Backend {
                 Ok(_) if refused => {}
                 Ok(left) if left.is_empty() => report.removed.push(hash.to_owned()),
                 // A scan has added these meanwhile.
-                Ok(left) => left.iter().for_each(|_| report.refuse(FOUND_MEANWHILE)),
+                Ok(left) => found_meanwhile += left.len() as u64,
                 Err(_) => report.explain(NO_INDEX),
             }
+        }
+        // Said once, when all of them are known.
+        if found_meanwhile > 0 {
+            report.failed += found_meanwhile;
+            report.explain(match found_meanwhile {
+                1 => FOUND_MEANWHILE,
+                _ => SEVERAL_FOUND_MEANWHILE,
+            });
         }
         let data = self.data_folder();
         let (trashed, failed) = (report.trashed, report.failed);

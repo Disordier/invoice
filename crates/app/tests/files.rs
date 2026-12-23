@@ -393,6 +393,24 @@ fn una_copia_trovata_mentre_si_cestina_resta_e_si_dice() {
     assert_eq!(total(&app), 4);
 }
 
+#[test]
+fn di_piu_copie_trovate_si_dice_al_plurale() {
+    let (lab, app) = two_copies_and_a_lot();
+    let hash = app.row("fattura.xml").id.hash;
+    meanwhile(&lab, |root| {
+        for folder in ["c", "d"] {
+            copy_fixture("ordinaria.xml", &root.join(folder).join("fattura.xml"));
+        }
+    });
+    let report = delete(&app, &[&hash]);
+    assert_eq!((report.trashed, report.failed), (2, 2));
+    assert_eq!(
+        report.reasons,
+        ["Sono state trovate altre copie durante l'eliminazione: \
+          non sono state spostate nel cestino."]
+    );
+}
+
 /// A scan can take a row from the index while its file is being refused.
 #[test]
 fn un_file_rifiutato_non_risulta_eliminato_anche_se_esce_dallindice() {
