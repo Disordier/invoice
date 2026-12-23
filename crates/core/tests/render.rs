@@ -5,7 +5,7 @@ use tempfile::TempDir;
 
 /// Written for this test, with the constructs stylesheets in circulation
 /// rely on: version 1.1, BOM, `position( )`, `current()`, attribute value
-/// templates, named templates with parameters.
+/// templates, named templates with parameters, tables.
 const SYNTHETIC: &str = r##"<?xml version="1.0"?>
 <xsl:stylesheet version="1.1" xmlns:xsl="http://www.w3.org/1999/XSL/Transform"
   xmlns:f="http://ivaservizi.agenziaentrate.gov.it/docs/xsd/fatture/v1.2">
@@ -32,6 +32,7 @@ const SYNTHETIC: &str = r##"<?xml version="1.0"?>
     </xsl:choose></p>
   </xsl:for-each>
 </xsl:for-each>
+<table border="1"><tr><th>IVA</th></tr><tr><td align="right"><xsl:value-of select="//AliquotaIVA"/></td></tr></table>
 <div></div></body></html>
 </xsl:template>
 </xsl:stylesheet>"##;
@@ -71,6 +72,11 @@ fn foglio_dal_contenuto() {
     // HTML syntax, not XML: raw style text and no self-closed div.
     assert!(html.contains("div > p"));
     assert!(html.contains("<div></div>"));
+    assert!(
+        html.contains("<table border=\"1\"><tbody><tr><th>IVA</th></tr>"),
+        "{html}"
+    );
+    assert!(html.contains("<td align=\"right\">22.00</td>"), "{html}");
 }
 
 #[test]
@@ -176,7 +182,7 @@ fn sempre_utf8() {
         .clone();
     assert!(!name.is_ascii());
     assert!(html.contains(&format!("{name} €")), "{html}");
-    assert!(html.contains("charset=UTF-8"));
+    assert!(html.contains("<meta charset=\"utf-8\">"));
 }
 
 #[test]
@@ -282,7 +288,10 @@ fn senza_xsl_output_produce_html() {
         let html = render_custom(xml.as_bytes(), &stylesheet).unwrap();
         // HTML output is indented unless told otherwise.
         assert_eq!(
-            html.replace('\n', ""),
+            html.replace('\n', "")
+                .split_once("form-action 'none'\">")
+                .unwrap()
+                .1,
             "<div><p>&lt;script&gt;alert(1)&lt;/script&gt;</p><br><i></i></div>"
         );
     }

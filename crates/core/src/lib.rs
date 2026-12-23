@@ -16,6 +16,7 @@ mod location;
 mod model;
 mod parse;
 mod render;
+mod sanitize;
 mod save;
 mod scan;
 mod store;

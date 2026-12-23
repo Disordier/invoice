@@ -123,8 +123,25 @@ Il mittente della fattura controlla quei dati. Provati con `oxslt` 0.1.3 e accet
 | dati in attributi come `onclick` o `style` | il valore è interpretato come codice o CSS |
 
 Le ultime due righe e i dati in `<script>` dipendono da HTML, non dal motore. Nessuno dei tre fogli ufficiali controllati contiene
-questi costrutti, ma un foglio personalizzato può. Per questo l'HTML va mostrato **solo in un riquadro isolato (sandbox) con gli script
-disattivati**, come già richiede il §7 della specifica, qualunque sia il foglio.
+questi costrutti, ma un foglio personalizzato può. Per questo `render` ripulisce il risultato (sotto), e l'HTML va comunque mostrato
+**solo in un riquadro isolato (sandbox) con gli script disattivati**, come già richiede il §7 della specifica, qualunque sia il foglio.
+
+### Pulizia del risultato di un foglio personalizzato
+
+Riquadro isolato e CSP non bastano: `<link rel="prerender">` e `<link rel="preconnect">` fanno partire una richiesta comunque,
+e l'indirizzo può contenere dati della fattura. Per `View::Custom` il risultato passa quindi per `crates/core/src/sanitize.rs`:
+
+- il crate `ammonia` (MIT o Apache-2.0) lo legge con un vero parser HTML e tiene solo elementi e attributi di un elenco ammesso;
+- gli elementi fuori elenco spariscono **con il loro contenuto**. `ammonia` da solo terrebbe il testo di quelli che non
+  conosce, perciò i loro nomi si raccolgono prima, con lo stesso parser (`html5ever`);
+- `href` resta solo se è un'ancora della pagina, `src` solo per immagini `data:` PNG, JPEG, GIF o BMP;
+- la pagina comincia con una CSP che nega gli indirizzi richiesti dal CSS, che non viene modificato;
+- se non resta testo, `render` dà errore.
+
+`<html>`, `<head>` e `<body>` si perdono con i loro attributi, e così `media` su `<style>`. `ammonia` porta con sé
+`cssparser` e `dtoa-short`, con licenza MPL-2.0 (copyleft limitato ai loro file, usati senza modifiche).
+
+Le viste Semplificata e Completa non passano di qui: sono scritte da noi e non mettono dati in quei punti.
 
 ## Verifica sui tre sistemi
 

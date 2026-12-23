@@ -26,7 +26,7 @@ invoice attachments <file> [--body N] [--extract <cartella>] [--json]
 - `--supplier` e `--customer` vogliono la partita IVA con il paese (es. `IT01234567890`), in mancanza il codice fiscale, in mancanza il nome in minuscolo.
 - L'indice, se non si usa `--db`, sta nella cartella dei dati dell'utente (`invoice/index-….sqlite`), uno per cartella di lavoro. Anche un indice indicato con `--db` vale per una sola cartella, la prima; un file che non è un indice viene rifiutato e non modificato. Su Windows è la cartella locale (non roaming); su Linux e macOS la cartella `invoice`, se viene creata, è leggibile dal solo utente.
 - `render` scrive l'HTML nel file di `-o`, che non viene sovrascritto senza `--force` e non può essere il file di ingresso, oppure su stdout se è rediretto; su un terminale si rifiuta (codice 2). Di un lotto mostra una fattura alla volta (`--body`, a partire da 1).
-  L'HTML va aperto in un visualizzatore che non esegua script, perché i fogli di stile personalizzati non vengono controllati.
+  Con `--xsl` la pagina viene ripulita: vedi [Foglio di stile proprio](#foglio-di-stile-proprio).
 - `attachments --extract` crea la cartella se manca e non sovrascrive mai: un nome già usato diventa `nome (2).ext`.
 
 ### Foglio di stile proprio
@@ -37,6 +37,8 @@ Al loro posto si può usare un qualunque foglio di stile XSLT 1.0, per esempio q
 ```
 invoice render fattura.xml --xsl <foglio>.xsl -o fattura.html
 ```
+
+La pagina prodotta da un foglio proprio viene ripulita prima di essere mostrata o salvata, perché un foglio scritto da altri potrebbe eseguire script o spedire in rete i dati della fattura appena la si apre. Restano testo, titoli, tabelle, elenchi, stili CSS e immagini incorporate (`data:` PNG, JPEG, GIF, BMP). Vengono tolti, con quello che contengono, script, riquadri, moduli, SVG, elementi multimediali e ogni elemento non previsto; inoltre `<link>`, `<meta>`, `<base>`, gli eventi come `onclick`, i collegamenti ad altri indirizzi e le immagini esterne. Se dopo la pulizia non resta testo, il comando dà errore.
 
 ### Firme
 

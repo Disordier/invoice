@@ -17,6 +17,7 @@ use oxslt::xslt::exec::{Limits, Transform};
 use oxslt::xslt::ir::{Method, Stylesheet};
 
 use crate::parse::{ParseError, extract_body, to_utf8, with_utf8_declaration};
+use crate::sanitize::sanitize;
 use crate::text::decode;
 
 const XSLT_NS: &str = "http://www.w3.org/1999/XSL/Transform";
@@ -74,9 +75,10 @@ pub enum RenderError {
 /// The stylesheet cannot read or write files, nor use the network. It cannot
 /// turn off escaping either, but it can still put invoice data where HTML does
 /// not treat it as plain text (scripts, comments, links, copied elements). So
-/// the result is not guaranteed to be free of scripts: show it only in a
-/// sandboxed frame with scripts disabled. Details are in
-/// `docs/decisions/xslt-engine.md`.
+/// the page of a [`View::Custom`] is cleaned: only elements and attributes that
+/// neither run nor load anything are left, under a policy that denies what its
+/// style asks for. Show it all the same in a sandboxed frame with scripts
+/// disabled. Details are in `docs/decisions/xslt-engine.md`.
 pub fn render(xml: &[u8], body_index: Option<u32>, view: &View) -> Result<String, RenderError> {
     let xml = match body_index {
         Some(index) => extract_body(xml, index)?,
@@ -87,7 +89,17 @@ pub fn render(xml: &[u8], body_index: Option<u32>, view: &View) -> Result<String
         View::Completa => Cow::Borrowed(COMPLETA.as_bytes()),
         View::Custom(text) => Cow::Borrowed(text.as_bytes()),
     };
-    on_engine_thread(|| transform(&xml, &stylesheet))
+    on_engine_thread(|| {
+        let page = transform(&xml, &stylesheet)?;
+        match view {
+            View::Semplificata | View::Completa => Ok(page),
+            // Here because its depth too is up to the stylesheet.
+            View::Custom(_) => sanitize(&page).ok_or_else(|| {
+                let why = "il foglio di stile non produce nessun testo che si possa mostrare";
+                RenderError::Transform(why.into())
+            }),
+        }
+    })
 }
 
 /// The stylesheets of `View::Semplificata` and `View::Completa`, for the tests.
