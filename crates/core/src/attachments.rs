@@ -247,12 +247,14 @@ fn without_zip_extension(name: &str) -> Option<&str> {
 /// Separators, characters Windows refuses, control characters and the
 /// bidirectional controls that can disguise an extension.
 fn is_forbidden(c: char) -> bool {
-    is_control(c) || matches!(c, '/' | '\\' | '<' | '>' | ':' | '"' | '|' | '?' | '*')
+    is_control_or_bidi(c) || matches!(c, '/' | '\\' | '<' | '>' | ':' | '"' | '|' | '?' | '*')
 }
 
-/// Control characters, bidirectional ones included: they change how the text
-/// around them is shown.
-pub(crate) fn is_control(c: char) -> bool {
+/// Whether a character changes how the text around it is shown instead of being
+/// shown itself: the Unicode control characters (C0, DEL, C1) and the
+/// bidirectional marks, embeddings, overrides and isolates. Text written by
+/// others must have them removed or replaced before it is displayed.
+pub fn is_control_or_bidi(c: char) -> bool {
     c.is_control()
         || matches!(
             c,

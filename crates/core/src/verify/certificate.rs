@@ -4,7 +4,7 @@ use der::asn1::ObjectIdentifier;
 
 use super::algorithms::Hash;
 use super::oid;
-use crate::attachments::is_control;
+use crate::attachments::is_control_or_bidi;
 use crate::ber::{Element, children_of, elements, expect, only_child, read_oid, tag};
 
 pub(super) const UNKNOWN_NAME: &str = "non disponibile";
@@ -120,7 +120,7 @@ pub(super) fn readable_name(name: Element) -> String {
 
 /// The sender chooses these texts, which may end up on a terminal.
 fn printable(text: &str) -> String {
-    let text: String = text.chars().filter(|&c| !is_control(c)).collect();
+    let text: String = text.chars().filter(|&c| !is_control_or_bidi(c)).collect();
     text.trim().to_owned()
 }
 

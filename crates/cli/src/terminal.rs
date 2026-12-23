@@ -4,25 +4,14 @@
 use std::io::{self, ErrorKind, Write};
 use std::path::Path;
 
-/// Control characters, and the bidirectional ones that disguise a text.
-fn is_unsafe(c: char) -> bool {
-    c.is_control()
-        || matches!(
-            c,
-            '\u{61c}'
-                | '\u{200e}'
-                | '\u{200f}'
-                | '\u{202a}'..='\u{202e}'
-                | '\u{2066}'..='\u{2069}'
-        )
-}
+use invoice_core::is_control_or_bidi;
 
 /// Replaces each control character, and each whole ANSI `CSI` sequence, with `?`.
 pub fn clean(text: &str) -> String {
     let mut clean = String::with_capacity(text.len());
     let mut chars = text.chars().peekable();
     while let Some(c) = chars.next() {
-        if !is_unsafe(c) {
+        if !is_control_or_bidi(c) {
             clean.push(c);
             continue;
         }
@@ -46,7 +35,7 @@ pub fn json(value: &serde_json::Value) -> String {
     let mut safe = String::new();
     // `{:#}` asks a `Value` for indented JSON.
     for c in format!("{value:#}").chars() {
-        if c != '\n' && is_unsafe(c) {
+        if c != '\n' && is_control_or_bidi(c) {
             safe.push_str(&format!("\\u{:04x}", u32::from(c)));
         } else {
             safe.push(c);
