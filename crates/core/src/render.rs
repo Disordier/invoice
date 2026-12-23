@@ -9,12 +9,16 @@ use std::time::Duration;
 use oxslt::catalog::ResourceLoader;
 use oxslt::parse::{ParseOptions, parse};
 use oxslt::serialize::serialize;
-use oxslt::tree::NamePool;
+use oxslt::tree::{Document, NamePool};
 use oxslt::xslt::compile::{StylesheetError, compile_with};
 use oxslt::xslt::exec::{Limits, Transform};
-use oxslt::xslt::ir::Stylesheet;
+use oxslt::xslt::ir::{Method, Stylesheet};
 
 use crate::parse::{ParseError, extract_body, to_utf8};
+
+const XSLT_NS: &str = "http://www.w3.org/1999/XSL/Transform";
+/// Would let the text of an invoice through as markup.
+const UNESCAPED_OUTPUT: &str = "disable-output-escaping";
 
 /// Recursive templates run on a thread of their own, so that their depth does
 /// not depend on the caller's stack.
@@ -49,7 +53,12 @@ pub enum RenderError {
 
 /// Renders the whole file or, with `body_index`, only that invoice of a batch.
 ///
-/// The stylesheet cannot read or write files, nor use the network.
+/// The stylesheet cannot read or write files, nor use the network. It cannot
+/// turn off escaping either, but it can still put invoice data where HTML does
+/// not treat it as plain text (scripts, comments, links, copied elements). So
+/// the result is not guaranteed to be free of scripts: show it only in a
+/// sandboxed frame with scripts disabled. Details are in
+/// `docs/decisions/xslt-engine.md`.
 pub fn render(xml: &[u8], body_index: Option<u32>, view: &View) -> Result<String, RenderError> {
     let xml = match body_index {
         Some(index) => extract_body(xml, index)?,
@@ -138,9 +147,38 @@ fn compile(
         }
         _ => invalid("errore XSLT".into()),
     })?;
+    if let Some(line) = unescaped_output(&document, names) {
+        return Err(invalid(format!(
+            "usa {UNESCAPED_OUTPUT}, che non è ammesso (riga {line})"
+        )));
+    }
+    match stylesheet.output.method {
+        Method::Html => {}
+        // Otherwise the engine would guess from the root element.
+        Method::Unspecified => stylesheet.output.method = Method::Html,
+        Method::Xml | Method::Text => {
+            return Err(invalid("il metodo di output deve essere html".into()));
+        }
+    }
     // The result is a `String`, whatever encoding the stylesheet asks for.
     stylesheet.output.encoding = Some("UTF-8".into());
     Ok(stylesheet)
+}
+
+/// The line of the first XSLT instruction that turns off escaping, if any.
+fn unescaped_output(document: &Document, names: &NamePool) -> Option<u32> {
+    let xslt = names.get(XSLT_NS)?;
+    let attribute = names.get(UNESCAPED_OUTPUT)?;
+    let element = document.all_nodes().find(|&node| {
+        document.name(node).is_some_and(|n| n.ns == Some(xslt))
+            && document.attributes(node).any(|a| {
+                document
+                    .name(a)
+                    .is_some_and(|n| n.ns.is_none() && n.local == attribute)
+                    && document.value(a).is_none_or(|v| v.trim() != "no")
+            })
+    })?;
+    Some(document.line(element))
 }
 
 fn parse_options(content: &[u8]) -> ParseOptions {

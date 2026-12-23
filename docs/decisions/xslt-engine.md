@@ -33,6 +33,10 @@ I fogli non contengono una licenza propria. Per includerli serve il consenso scr
 Ogni foglio vale per un solo tipo di fattura: applicato a un tipo diverso produce una pagina quasi vuota, senza
 errore. Chi chiama `render` deve scegliere il foglio secondo il formato della fattura.
 
+Controllo del 2026-12-23 su copie riscaricate (stessi SHA-256): nessuno dei tre usa `disable-output-escaping`, e tutti
+dichiarano una sola volta `<xsl:output method="html" />` (riga 6). I divieti descritti in "Limiti applicati ai fogli"
+non li toccano. Non usano nemmeno `xsl:comment`, `xsl:processing-instruction`, `xsl:copy`, `xsl:copy-of` o `<script>`.
+
 ### Prove con il foglio ufficiale
 
 I test che lo richiedono sono `#[ignore]`. Dopo averlo scaricato:
@@ -49,14 +53,14 @@ Gli altri test usano un foglio sintetico, scritto da zero, con gli stessi costru
 Requisito: eseguire i fogli ministeriali **senza modificarli**. Il piano prevedeva `xrust` e, in caso di fallimento,
 libxslt. `xrust` è stato scartato; prima di passare a libxslt sono stati provati gli altri motori in puro Rust.
 
-| Motore | Fogli ufficiali non modificati | Escape nell'HTML | Licenza | Librerie di sistema | Manutenzione (crates.io / GitHub) |
+| Motore | Fogli ufficiali non modificati | Escape predefinito nell'HTML | Licenza | Librerie di sistema | Manutenzione (crates.io / GitHub) |
 |---|---|---|---|---|---|
-| **`oxslt` 0.1.3** | sì, 33 su 33 identici a libxslt byte per byte | corretto, testo e attributi | MIT o Apache-2.0 | nessuna | novembre 2026, un autore, 96 download |
+| **`oxslt` 0.1.3** | sì, 33 su 33 identici a libxslt byte per byte | testo e attributi, salvo i casi in "Limiti applicati ai fogli" | MIT o Apache-2.0 | nessuna | novembre 2026, un autore, 96 download |
 | `xrust` 2.5.0 | **no**, non compila | non rilevante | Apache-2.0 | nessuna | dal 2021, attivo, 58.751 download |
-| `jits-xslt-core` 1.0.0 | sì, testo identico, spazi diversi | corretto | MIT o Apache-2.0 | nessuna | dicembre 2026, un autore, 15 download |
-| `xmloom` 0.1.0 | sì, testo identico, spazi diversi | corretto | MIT | nessuna | dicembre 2026, 26 download |
-| `oxixml-xslt` 0.1.3 | sì, testo identico, spazi diversi | corretto | Apache-2.0 | nessuna | da luglio 2026, 855 download |
-| libxslt (crate `libxslt` 0.1.5) | sì (motore di riferimento, provato tramite `lxml`) | corretto | MIT | **libxml2 e libxslt** | dal 2018, 23.492 download |
+| `jits-xslt-core` 1.0.0 | sì, testo identico, spazi diversi | testo e attributi | MIT o Apache-2.0 | nessuna | dicembre 2026, un autore, 15 download |
+| `xmloom` 0.1.0 | sì, testo identico, spazi diversi | testo e attributi | MIT | nessuna | dicembre 2026, 26 download |
+| `oxixml-xslt` 0.1.3 | sì, testo identico, spazi diversi | testo e attributi | Apache-2.0 | nessuna | da luglio 2026, 855 download |
+| libxslt (crate `libxslt` 0.1.5) | sì (motore di riferimento, provato tramite `lxml`) | testo e attributi | MIT | **libxml2 e libxslt** | dal 2018, 23.492 download |
 
 Nessuna licenza GPL, AGPL, LGPL o MPL nelle dipendenze di `oxslt`: `quick-xml` (MIT), `encoding_rs`
 ((Apache-2.0 o MIT) e BSD-3-Clause), `memchr` (Unlicense o MIT), più le loro minori, già presenti nel progetto.
@@ -95,8 +99,37 @@ libxslt. Resta l'alternativa se `oxslt` venisse abbandonato.
 
 ## Limiti applicati ai fogli
 
-Nessuna lettura di file (`document()`, `xsl:include`, `xsl:import`, DTD esterne), nessuna scrittura, nessuna rete.
-Un foglio personalizzato deve quindi stare in un solo file. L'output è sempre UTF-8.
+Valgono per tutti i fogli: inclusi nel programma, ministeriali e personalizzati.
+
+- Nessuna lettura di file (`document()`, `xsl:include`, `xsl:import`, DTD esterne), nessuna scrittura, nessuna rete. Un
+  foglio personalizzato deve quindi stare in un solo file.
+- Output sempre HTML in UTF-8. Senza `xsl:output`, o senza il suo `method`, il risultato è comunque HTML. Un metodo
+  diverso (`text`, `xml`, altri) è rifiutato.
+- `disable-output-escaping` con un valore diverso da `no` è rifiutato ovunque compaia, anche in template mai usati.
+
+I rifiuti avvengono alla compilazione, sia in `validate_stylesheet` sia in `render`, con un messaggio fisso in italiano.
+
+### Che cosa è garantito sull'escape
+
+**Garantito:** il testo della fattura scritto con `xsl:value-of` nel contenuto di un normale elemento HTML, o nel valore
+di un attributo, non può aprire elementi né uscire dall'attributo.
+
+**Non garantito:** l'HTML prodotto può contenere script se il foglio mette dati della fattura in uno di questi punti.
+Il mittente della fattura controlla quei dati. Provati con `oxslt` 0.1.3 e accettati da `render`:
+`xsl:processing-instruction`, `xsl:comment`, `<script>`, `xsl:copy-of`, `href`. Gli altri seguono dalle stesse regole.
+
+| Costrutto nel foglio | Perché non basta l'escape |
+|---|---|
+| `xsl:processing-instruction` | il contenuto è scritto così com'è; un `>` la chiude |
+| `xsl:comment` | un testo che inizia con `>` chiude subito il commento nei browser |
+| dati dentro `<script>` o `<style>` | l'HTML non prevede escape in questi elementi |
+| `xsl:copy-of`, `xsl:copy` sui nodi della fattura | un elemento `<script>` nel file viene copiato come elemento |
+| dati in `href`, `src` e simili | un indirizzo `javascript:` resta valido |
+| dati in attributi come `onclick` o `style` | il valore è interpretato come codice o CSS |
+
+Le ultime due righe e i dati in `<script>` dipendono da HTML, non dal motore. Nessuno dei tre fogli ufficiali controllati contiene
+questi costrutti, ma un foglio personalizzato può. Per questo l'HTML va mostrato **solo in un riquadro isolato (sandbox) con gli script
+disattivati**, come già richiede il §7 della specifica, qualunque sia il foglio.
 
 ## Verifica sui tre sistemi
 

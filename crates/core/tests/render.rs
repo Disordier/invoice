@@ -225,6 +225,85 @@ fn errori_in_italiano_senza_testo_della_libreria() {
     );
 }
 
+/// `sheet` with top-level declarations before the template.
+fn sheet_with(declarations: &str, body: &str) -> String {
+    sheet(body).replace("<xsl:template", &format!("{declarations}<xsl:template"))
+}
+
+/// Both entry points must refuse the stylesheet, whichever view it is for.
+fn assert_refused(stylesheet: &str, message: &str) {
+    let error = validate_stylesheet(stylesheet.as_bytes()).unwrap_err();
+    assert_eq!(error.to_string(), message, "{stylesheet}");
+
+    let dir = TempDir::new().unwrap();
+    let path = save(&dir, stylesheet);
+    for view in [View::Custom(path.clone()), View::Ministeriale(path)] {
+        let error = render(&fx("ordinaria.xml"), None, &view).unwrap_err();
+        assert!(matches!(error, RenderError::Stylesheet(_)));
+        assert_eq!(error.to_string(), message, "{stylesheet}");
+    }
+}
+
+#[test]
+fn escape_non_disattivabile() {
+    let message = "foglio di stile non valido: \
+        usa disable-output-escaping, che non è ammesso (riga 1)";
+    for body in [
+        r#"<p><xsl:value-of select="//Denominazione" disable-output-escaping="yes"/></p>"#,
+        r#"<p><xsl:text disable-output-escaping="yes">&lt;b></xsl:text></p>"#,
+        // The engine ignores the spaces.
+        r#"<p><xsl:value-of select="//Denominazione" disable-output-escaping=" yes "/></p>"#,
+    ] {
+        assert_refused(&sheet(body), message);
+    }
+
+    // Also in a template that is never called, and in one without xsl:stylesheet.
+    let unused = r#"<xsl:template name="unused"><xsl:value-of select="." disable-output-escaping="yes"/></xsl:template>"#;
+    assert_refused(&sheet_with(unused, "<p/>"), message);
+    assert_refused(
+        r#"<p xsl:version="1.0" xmlns:xsl="http://www.w3.org/1999/XSL/Transform"><xsl:value-of select="//Denominazione" disable-output-escaping="yes"/></p>"#,
+        message,
+    );
+
+    // "no" is the default, and only the attribute counts.
+    let harmless = sheet(
+        r#"<p title="disable-output-escaping"><xsl:value-of select="//Numero" disable-output-escaping="no"/></p>"#,
+    );
+    let html = render_custom(&fx("ordinaria.xml"), &harmless).unwrap();
+    assert!(html.contains(">42/A</p>"));
+}
+
+#[test]
+fn solo_output_html() {
+    for method in ["text", "xml", "x:other"] {
+        let output = format!(r#"<xsl:output method="{method}" xmlns:x="urn:x"/>"#);
+        assert_refused(
+            &sheet_with(&output, "<p/>"),
+            "foglio di stile non valido: il metodo di output deve essere html",
+        );
+    }
+}
+
+#[test]
+fn senza_xsl_output_produce_html() {
+    let xml = String::from_utf8(fx("ordinaria.xml"))
+        .unwrap()
+        .replace("ALFA SRL", "&lt;script>alert(1)&lt;/script>");
+    // A root element other than <html> would otherwise select XML.
+    let body = r#"<div><p><xsl:value-of select="//Denominazione"/></p><br/><i></i></div>"#;
+    for stylesheet in [
+        sheet(body),
+        sheet_with(r#"<xsl:output indent="no"/>"#, body),
+    ] {
+        let html = render_custom(xml.as_bytes(), &stylesheet).unwrap();
+        // HTML output is indented unless told otherwise.
+        assert_eq!(
+            html.replace('\n', ""),
+            "<div><p>&lt;script&gt;alert(1)&lt;/script&gt;</p><br><i></i></div>"
+        );
+    }
+}
+
 #[test]
 fn foglio_non_legge_file() {
     let dir = TempDir::new().unwrap();
