@@ -25,6 +25,21 @@ const MAX_LAYERS: usize = 5;
 /// First byte of a `SEQUENCE`, hence of any CMS `ContentInfo`.
 const DER_SEQUENCE: u8 = 0x30;
 
+/// First bytes of the documents that are commonly signed besides invoices.
+const OTHER_FORMATS: [&[u8]; 8] = [
+    b"%PDF",
+    // ZIP, hence also .docx, .xlsx and .odt.
+    b"PK\x03\x04",
+    // .doc, .xls and .msg.
+    b"\xD0\xCF\x11\xE0\xA1\xB1\x1A\xE1",
+    b"{\\rtf",
+    // JPEG, PNG and the two byte orders of TIFF.
+    b"\xFF\xD8\xFF",
+    b"\x89PNG\r\n\x1A\n",
+    b"II*\0",
+    b"MM\0*",
+];
+
 const NOT_XML: &str = "Il file non contiene una fattura in formato XML.";
 const DAMAGED: &str = "Il file firmato o marcato temporalmente è danneggiato o non leggibile.";
 const UNKNOWN_ENVELOPE: &str = "Il tipo di busta crittografica non è supportato.";
@@ -46,7 +61,8 @@ pub struct Unwrapped {
 /// The messages are user-facing and never carry file content.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum UnwrapError {
-    /// The envelopes are readable, but what they hold is not XML.
+    /// The envelopes are readable and hold a document of another known format.
+    /// Content that is just not recognised is [`UnwrapError::Malformed`].
     #[error("{}", NOT_XML)]
     NotAnInvoice,
     #[error("{0}")]
@@ -66,9 +82,9 @@ fn malformed() -> UnwrapError {
 /// Extracts the XML from a plain, signed or timestamped file.
 ///
 /// The content decides the type; `file_name` only tells apart a damaged
-/// envelope from a file that never was one. Without any envelope, content that
-/// is not XML is unsupported rather than [`UnwrapError::NotAnInvoice`]: it may
-/// be an invoice ruined on the disk.
+/// envelope from a file that never was one, and a damaged invoice from another
+/// document. Content that is not recognised is always an error other than
+/// [`UnwrapError::NotAnInvoice`]: it may be an invoice ruined on the disk.
 pub fn unwrap_file(file_name: &str, bytes: &[u8]) -> Result<Unwrapped, UnwrapError> {
     walk(file_name, bytes, |_, _| ())
 }
@@ -88,8 +104,6 @@ pub(crate) fn walk(
     mut visit: impl FnMut(&Envelope, Option<&[u8]>),
 ) -> Result<Unwrapped, UnwrapError> {
     let mut data = Cow::Borrowed(bytes);
-    // Loses an extension with each envelope.
-    let mut name = file_name;
     let mut container = Container::Xml;
     let (mut signed, mut timestamped) = (false, false);
 
@@ -104,9 +118,9 @@ pub(crate) fn walk(
         }
         let Some(der) = as_der(&data) else {
             return Err(match layers {
-                _ if without_envelope_extension(name).is_some() => malformed(),
-                0 => unsupported(NOT_XML),
-                _ => UnwrapError::NotAnInvoice,
+                0 if without_envelope_extension(file_name).is_none() => unsupported(NOT_XML),
+                1.. if is_another_document(file_name, &data) => UnwrapError::NotAnInvoice,
+                _ => malformed(),
             });
         };
         if layers == MAX_LAYERS {
@@ -125,10 +139,23 @@ pub(crate) fn walk(
         if layers == 0 {
             container = envelope.kind;
         }
-        name = without_envelope_extension(name).unwrap_or(name);
         data = Cow::Owned(content);
     }
     Err(unsupported(TOO_DEEP))
+}
+
+/// Whether what the envelopes hold is certainly not an invoice, rather than one
+/// that was damaged: it must be in a known format, under a name that does not
+/// claim to be XML.
+fn is_another_document(file_name: &str, content: &[u8]) -> bool {
+    let mut name = file_name;
+    while let Some(rest) = without_envelope_extension(name) {
+        name = rest;
+    }
+    let named_xml = name
+        .rsplit_once('.')
+        .is_some_and(|(_, extension)| extension.eq_ignore_ascii_case("xml"));
+    !named_xml && OTHER_FORMATS.iter().any(|start| content.starts_with(start))
 }
 
 /// The rest of the name, if it ends as that of an envelope.

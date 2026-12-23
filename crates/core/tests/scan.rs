@@ -1,7 +1,10 @@
+mod common;
+
 use std::fs;
 use std::ops::ControlFlow::{Break, Continue};
 use std::path::{Path, PathBuf};
 
+use common::tsd::{signed, timestamped};
 use invoice_core::{Filter, Index, ScanReport, scan};
 use tempfile::TempDir;
 
@@ -503,4 +506,58 @@ fn firmati_che_non_sono_fatture() {
     let paths: Vec<_> = errors.iter().map(|(path, _)| path.as_str()).collect();
     assert_eq!(paths, ["azzerata.xml", "troncata.xml.p7m"]);
     assert!(errors[1].1.contains("danneggiato"));
+}
+
+/// Changes the content signed in `ordinaria.xml.p7m`, whose length stays the
+/// same.
+fn altered(change: impl FnOnce(&mut [u8])) -> Vec<u8> {
+    let (xml, mut p7m) = (fx("ordinaria.xml"), fx("ordinaria.xml.p7m"));
+    let at = p7m.windows(xml.len()).position(|w| w == xml).unwrap();
+    change(&mut p7m[at..at + xml.len()]);
+    p7m
+}
+
+#[test]
+fn fatture_firmate_danneggiate_sono_errori() {
+    let env = Env::new();
+    env.write("byte.xml.p7m", &altered(|xml| xml[0] = b'X'));
+    env.write("inizio.xml.p7m", &altered(|xml| xml[..512].fill(0)));
+    env.write("tutto.xml.p7m", &altered(|xml| xml.fill(0)));
+    let junk = [b"X", &fx("ordinaria.xml")[..]].concat();
+    env.write("davanti.xml.p7m", &signed(Some(&junk)));
+    let mut inner = fx("ordinaria.xml.p7m");
+    inner[0] = 0;
+    env.write("in.p7m", &signed(Some(&inner)));
+
+    let r = env.scan();
+    assert_eq!((r.skipped_not_invoice, r.errors.len()), (0, 5));
+    let errors = env.ix.errors().unwrap();
+    let paths: Vec<_> = errors.iter().map(|(path, _)| path.as_str()).collect();
+    assert_eq!(
+        paths,
+        [
+            "byte.xml.p7m",
+            "davanti.xml.p7m",
+            "in.p7m",
+            "inizio.xml.p7m",
+            "tutto.xml.p7m"
+        ]
+    );
+}
+
+#[test]
+fn altri_documenti_firmati() {
+    let env = Env::new();
+    env.add("x.pdf.p7m", "contratto.pdf.p7m");
+    env.add("x.p7m", "contratto.pdf.p7m");
+    env.write("a.xml.p7m", &signed(Some(&fx("metadati_MT.xml"))));
+    env.write("b.xml.tsd", &timestamped(&fx("metadati_MT.xml")));
+    // An invoice by its name.
+    env.add("x.xml.p7m", "contratto.pdf.p7m");
+
+    let r = env.scan();
+    assert_eq!((r.skipped_not_invoice, r.errors.len()), (4, 1));
+    let errors = env.ix.errors().unwrap();
+    assert_eq!(errors.len(), 1);
+    assert_eq!(errors[0].0, "x.xml.p7m");
 }

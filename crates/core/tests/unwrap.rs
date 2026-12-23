@@ -112,14 +112,19 @@ fn p7m_illeggibile_in_base64_troncato() {
 }
 
 #[test]
-fn non_xml_dentro() {
+fn altro_documento_dentro() {
     let twice = signed(Some(&fx("contratto.pdf.p7m")));
     for (name, bytes) in [
-        ("a.pdf.p7m", signed(Some(b"%PDF-1.7 segreto"))),
         ("contratto.pdf.p7m", fx("contratto.pdf.p7m")),
+        ("x.p7m", fx("contratto.pdf.p7m")),
         ("contratto.pdf.p7m.p7m", twice),
-        ("a.p7m", signed(Some(b""))),
-        ("a.pdf.tsd", timestamped(b"%PDF-1.7")),
+        ("a.pdf.tsd", timestamped(b"%PDF-1.7 segreto")),
+        ("a.docx.p7m", signed(Some(b"PK\x03\x04 segreto"))),
+        (
+            "a.doc.p7m",
+            signed(Some(b"\xD0\xCF\x11\xE0\xA1\xB1\x1A\xE1")),
+        ),
+        ("a.jpg.p7m", signed(Some(b"\xFF\xD8\xFF\xE0"))),
     ] {
         let error = unwrap_file(name, &bytes).unwrap_err();
         assert_eq!(error, UnwrapError::NotAnInvoice, "{name}");
@@ -130,12 +135,30 @@ fn non_xml_dentro() {
     }
 }
 
-/// The outer envelope is readable, the one inside is damaged beyond recognition.
+/// Not being XML does not prove that a file is not an invoice: it may be one
+/// that was damaged.
 #[test]
-fn busta_interna_danneggiata() {
+fn contenuto_firmato_non_riconosciuto() {
+    let pdf = b"%PDF-1.7 segreto";
     let inner = &fx("ordinaria_b64.xml.p7m")[1..];
-    let result = unwrap_file("a.xml.p7m.p7m", &signed(Some(inner)));
-    assert!(matches!(result, Err(UnwrapError::Malformed(_))));
+    for (name, content) in [
+        // The name says it is an invoice, the content does not.
+        ("x.xml.p7m", &pdf[..]),
+        ("X.XML.P7M", pdf),
+        ("x.xml.p7m.p7m", pdf),
+        ("x.p7m", b"\0\0\0\0"),
+        ("x.pdf.p7m", b"non so"),
+        ("x.p7m", b""),
+        ("x.p7m", b"P"),
+        ("a.xml.p7m.p7m", inner),
+        ("in.p7m", inner),
+    ] {
+        let result = unwrap_file(name, &signed(Some(content)));
+        assert!(
+            matches!(result, Err(UnwrapError::Malformed(_))),
+            "{name} {content:?}: {result:?}"
+        );
+    }
 }
 
 #[test]
