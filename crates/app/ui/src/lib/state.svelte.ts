@@ -95,7 +95,10 @@ export class AppState {
   listing = $state(0);
   #pages: ReadonlyMap<number, Row[]> = $state.raw(new Map());
 
-  /** In the order in which they were selected. Always within the filter. */
+  /**
+   * In the order in which they were selected. Only what the filter lists; during
+   * a scan a row can be missing for a moment, and then it stays here.
+   */
   selection: InvoiceId[] = $state.raw([]);
   #selected = $derived(new Set(this.selection.map(keyOf)));
   /** The invoice of the preview. It can be outside of the filter. */
@@ -119,13 +122,21 @@ export class AppState {
   /** Rows drawn: first and last. */
   #visible: [number, number] = [0, 0];
   #fetching = false;
+  /** Pages on their way for the present query: who needs one waits for the same answer. */
+  #requests = new Map<number, Promise<void>>();
+  /** During a refresh, the pages that will take the place of the present ones. */
+  #incoming: Map<number, Row[]> | undefined;
+  /** Selections that wait for their pages. */
+  #selecting = 0;
   #cursor: Place | undefined;
   /** Where a range starts. */
   #anchor: Place | undefined;
+  /** The row that a selection waits for. */
+  #target: Place | undefined;
   /** Scans ended so far. */
   #finished = 0;
   #refreshed = 0;
-  /** A scan has removed files: what is selected may not be there any more. */
+  /** A scan has removed files: the current invoice may not be there any more. */
   #doubtful = false;
   /** `library-changed` events to come because of our own flags. */
   #echoes = 0;
@@ -237,7 +248,8 @@ export class AppState {
     this.report = undefined;
     if (!this.library) return;
     if (!this.library.scanning) this.library = { ...this.library, scanning: true };
-    if (performance.now() - this.#refreshed >= GROWTH_MS) void this.refresh();
+    // A selection must be able to gather its pages: the list can grow after it.
+    if (this.#selecting === 0 && performance.now() - this.#refreshed >= GROWTH_MS) void this.refresh();
   }
 
   #onFinished(report: ScanReport): void {
@@ -373,11 +385,14 @@ export class AppState {
     const another = listing !== this.#shown;
     if (another) this.loading = true;
     const wanted = another ? [0] : this.#visiblePages();
-    let answers: InvoicePage[];
+    const incoming = new Map<number, Row[]>();
+    this.#incoming = incoming;
+    this.#requests = new Map();
     try {
-      answers = await Promise.all(wanted.map((page) => this.#fetch(page * PAGE, PAGE)));
+      await Promise.all(wanted.map((page) => this.#fetchPage(page)));
     } catch (error) {
       if (query !== this.#query) return;
+      this.#incoming = undefined;
       this.loading = false;
       if (another) {
         // What is in view does not match the filter.
@@ -387,13 +402,15 @@ export class AppState {
       throw error;
     }
     if (query !== this.#query) return;
-    this.#pages = new Map(wanted.map((page, i) => [page, answers[i]!.rows]));
-    this.total = answers.at(-1)!.total;
+    this.#incoming = undefined;
+    this.#pages = incoming;
     this.#shown = listing;
     this.loading = false;
     this.listed = true;
     this.#relocate();
-    if (this.#doubtful && !this.library?.scanning) await this.#dropGone(query);
+    // Meanwhile the user may have scrolled to a page that is not among these.
+    void this.#guard(() => this.#fetchVisible());
+    if (!this.library?.scanning) await this.#dropGone(query);
   }
   /** The `listing` that the pages belong to. */
   #shown = 0;
@@ -422,11 +439,24 @@ export class AppState {
     }
   }
 
-  async #fetchPage(page: number): Promise<void> {
+  /** Waits for a page. If meanwhile there is another query, it is not there. */
+  #fetchPage(page: number): Promise<void> {
+    const requests = this.#requests;
+    let request = requests.get(page);
+    if (!request) {
+      request = this.#requestPage(page).finally(() => requests.delete(page));
+      requests.set(page, request);
+    }
+    return request;
+  }
+
+  async #requestPage(page: number): Promise<void> {
     const query = this.#query;
     const { total, rows } = await this.#fetch(page * PAGE, PAGE);
     if (query !== this.#query) return;
-    this.#pages = new Map(this.#pages).set(page, rows);
+    this.#incoming?.set(page, rows);
+    // The pages in view are replaced all together, when the refresh has ended.
+    if (!this.loading && !this.#pages.has(page)) this.#pages = new Map(this.#pages).set(page, rows);
     this.total = total;
   }
 
@@ -447,9 +477,10 @@ export class AppState {
       rows.forEach((row, i) => places.set(keyOf(row.id), page * PAGE + i));
     }
     const move = (place: Place | undefined) =>
-      place && { ...place, index: places.get(place.key) ?? Math.min(place.index, this.total - 1) };
+      place && { ...place, index: places.get(place.key) ?? Math.max(0, Math.min(place.index, this.total - 1)) };
     this.#cursor = move(this.#cursor);
     this.#anchor = move(this.#anchor);
+    this.#target = move(this.#target);
     const found = this.current && places.get(keyOf(this.current.id));
     if (typeof found === 'number') {
       this.current = this.rowAt(found)!;
@@ -457,23 +488,32 @@ export class AppState {
     }
   }
 
+  /** Whether the flag of a row is the one that the filter wants. */
+  #flagMatches(row: Row): boolean {
+    return this.filter.flagged === undefined || row.flagged === this.filter.flagged;
+  }
+
   /**
-   * After a scan that has removed files, forgets the invoices that are not there
-   * any more. It goes through the list only as far as it needs to.
+   * Forgets the selected invoices that the filter does not list any more and,
+   * after a scan that has removed files, the current one if it is gone. The list
+   * is asked only as far as needed, and not at all if they are in view.
    */
   async #dropGone(query: number): Promise<void> {
     const missing = new Set(this.#selected);
+    for (const row of [...this.#pages.values()].flat()) {
+      if (this.#flagMatches(row)) missing.delete(keyOf(row.id));
+    }
     for (let offset = 0; missing.size > 0 && offset < this.total; offset += MAX_ROWS) {
       const { rows } = await this.#fetch(offset, MAX_ROWS);
       // The next query starts again.
       if (query !== this.#query) return;
-      for (const row of rows) missing.delete(keyOf(row.id));
+      for (const row of rows) if (this.#flagMatches(row)) missing.delete(keyOf(row.id));
     }
 
     // This one can be outside of the filter, but its own data find it.
     const { current } = this;
     let gone = false;
-    if (current) {
+    if (current && this.#doubtful) {
       const [year, month] = current.date?.split('-').map(Number) ?? [];
       const own = { year, month, text: current.number || undefined };
       const { total, rows } = await this.#api.listInvoices(own, 0, MAX_ROWS);
@@ -482,6 +522,8 @@ export class AppState {
       gone = total <= MAX_ROWS && !rows.some((row) => keyOf(row.id) === key);
     }
 
+    // What a scan does not find now may come back: its end will tell.
+    if (this.library?.scanning) return;
     this.#doubtful = false;
     if (missing.size > 0) this.selection = this.selection.filter((id) => !missing.has(keyOf(id)));
     if (gone && this.current && keyOf(this.current.id) === keyOf(current!.id)) this.current = null;
@@ -494,44 +536,75 @@ export class AppState {
     return this.#cursor?.index;
   }
 
-  /** Makes a row the current one and selects it. A page that is missing is awaited. */
+  /**
+   * Makes a row the current one and selects it. The pages that are missing are
+   * awaited, also through a refresh, but not if the filter changes.
+   */
   async select(index: number, mode: SelectMode): Promise<void> {
-    if (index < 0 || index >= this.total) return;
-    const from = mode === 'range' ? (this.#anchor?.index ?? index) : index;
-    const range = Array.from({ length: Math.abs(index - from) + 1 }, (_, i) => Math.min(from, index) + i);
+    // The rows in view are still those of the previous filter.
+    if (this.loading || index < 0 || index >= this.total) return;
+    const known = this.rowAt(index);
+    // A refresh moves it, if it moves the row.
+    this.#target = { index, key: known ? keyOf(known.id) : '' };
     // Without waiting if it can be done, so that quick keys follow each other.
-    if (range.some((i) => !this.rowAt(i))) {
-      const query = this.#query;
-      const pages = new Set(range.map((i) => Math.floor(i / PAGE)));
-      const ready = await this.#guard(() =>
-        this.#questions.select.ask(async () => {
-          for (const page of pages) {
-            if (query === this.#query && !this.#pages.has(page)) await this.#fetchPage(page);
-          }
-          return true;
-        }),
-      );
-      if (!ready || query !== this.#query) return;
-    } else {
+    if (this.#missingFor(mode) === undefined) {
       // Whoever is waiting is too late.
       void this.#questions.select.ask(async () => {});
+    } else {
+      const { listing } = this;
+      this.#selecting++;
+      const ready = await this.#guard(() =>
+        this.#questions.select.ask(async () => {
+          for (;;) {
+            const page = this.#missingFor(mode);
+            if (page === undefined || listing !== this.listing) return true;
+            await this.#fetchPage(page);
+          }
+        }),
+      );
+      this.#selecting--;
+      if (!ready || listing !== this.listing) return;
     }
-    const row = this.rowAt(index);
+    const [from, to] = this.#rangeFor(mode);
+    const target = this.#target.index;
+    const row = this.rowAt(target);
     if (!row) return;
 
-    const place = { index, key: keyOf(row.id) };
+    const place = { index: target, key: keyOf(row.id) };
+    // A row whose flag has just changed is in view until the next refresh, but
+    // the filter does not list it any more.
+    const listed = this.#flagMatches(row);
     if (mode === 'range') {
-      this.selection = range.flatMap((i) => this.rowAt(i)?.id ?? []);
+      const ids: InvoiceId[] = [];
+      for (let i = from; i <= to; i++) {
+        const other = this.rowAt(i);
+        if (other && this.#flagMatches(other)) ids.push(other.id);
+      }
+      this.selection = ids;
       this.#anchor ??= place;
     } else {
-      if (mode === 'only') this.selection = [row.id];
+      if (mode === 'only') this.selection = listed ? [row.id] : [];
       else if (this.isSelected(row.id)) {
         this.selection = this.selection.filter((id) => keyOf(id) !== place.key);
-      } else this.selection = [...this.selection, row.id];
+      } else if (listed) this.selection = [...this.selection, row.id];
       this.#anchor = place;
     }
     this.#cursor = place;
     this.current = row;
+  }
+
+  /** First and last row of the selection that is being made. */
+  #rangeFor(mode: SelectMode): [number, number] {
+    const to = this.#target!.index;
+    const from = mode === 'range' ? (this.#anchor?.index ?? to) : to;
+    return [Math.min(from, to), Math.max(from, to)];
+  }
+
+  /** The first page that it needs and is not there. */
+  #missingFor(mode: SelectMode): number | undefined {
+    const [from, to] = this.#rangeFor(mode).map((index) => Math.floor(index / PAGE)) as [number, number];
+    for (let page = from; page <= to; page++) if (!this.#pages.has(page)) return page;
+    return undefined;
   }
 
   deselect(): void {
@@ -555,19 +628,25 @@ export class AppState {
     try {
       await this.#api.setFlag(hash, flagged);
       own.since = ++this.#clock;
+      if (this.filter.flagged !== undefined && flagged !== this.filter.flagged) {
+        this.selection = this.selection.filter((id) => id.hash !== hash);
+      }
     } catch (error) {
-      this.#echoes--;
       if (this.#flags.get(hash) === own) {
         this.#flags.delete(hash);
         this.#showFlag(hash, !flagged);
       }
       this.#report(error);
+      // Its event does not come: the one taken for it, if any, was of another change.
+      this.#echoes = Math.max(0, this.#echoes - 1);
+      await this.refresh();
     }
   }
 
   #showFlag(hash: string, flagged: boolean): void {
     const change = (row: Row) => (row.id.hash === hash ? { ...row, flagged } : row);
     this.#pages = new Map([...this.#pages].map(([page, rows]) => [page, rows.map(change)]));
+    for (const [page, rows] of this.#incoming ?? []) this.#incoming!.set(page, rows.map(change));
     if (this.current) this.current = change(this.current);
   }
 

@@ -1,5 +1,7 @@
 <script lang="ts">
   // The choice of a supplier or of a customer.
+  import { tick, untrack } from 'svelte';
+
   import { formatCount } from '../lib/format';
   import type { AppState } from '../lib/state.svelte';
   import type { FacetKind } from '../lib/types';
@@ -26,6 +28,24 @@
   /** The tab key stops at one row: the choice, or the first if the choice is not drawn. */
   const stop = $derived(chosenRow >= first && chosenRow <= last ? chosenRow : first);
 
+  let list: VirtualList | undefined = $state();
+  let box: HTMLElement | undefined = $state();
+  let revealed = untrack(() => app.listing);
+  // Another filter can move the choice away from the view. Not so a refresh,
+  // during which the user may be looking elsewhere in the list.
+  $effect(() => {
+    void party.facets;
+    const row = chosenRow;
+    untrack(() => {
+      if (app.listing === revealed) return;
+      revealed = app.listing;
+      const { activeElement } = document;
+      const focused = activeElement instanceof HTMLButtonElement && box?.contains(activeElement);
+      list?.reveal(row);
+      if (focused) void tick().then(() => box?.querySelector<HTMLElement>('[aria-pressed=true]')?.focus());
+    });
+  });
+
   function onkeydown(event: KeyboardEvent) {
     const button = event.target as HTMLElement;
     const next = {
@@ -39,7 +59,7 @@
   }
 </script>
 
-<div class="flex min-h-36 flex-1 flex-col">
+<div bind:this={box} class="flex min-h-36 flex-1 flex-col">
   <h2 class="mb-1 px-3 text-xs font-semibold">{title}</h2>
   <div class="px-3 pb-1">
     <SearchField
@@ -49,9 +69,9 @@
     />
   </div>
   <VirtualList
+    bind:this={list}
     count={facets.length + 1}
     rowHeight={28}
-    listing={app.listing}
     role="group"
     aria-label={title}
     class="min-h-0 flex-1 overflow-x-hidden overflow-y-auto px-1.5"

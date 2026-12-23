@@ -33,10 +33,10 @@
     const target = event.target as Element;
     const row = target.closest<HTMLElement>('[data-index]');
     if (!row) return;
-    const toggle = event.ctrlKey || event.metaKey || target.matches('input');
+    const toggle = event.ctrlKey || event.metaKey || target.closest('[role=checkbox]') !== null;
     const mode: SelectMode = event.shiftKey ? 'range' : toggle ? 'toggle' : 'only';
     void app.select(Number(row.dataset.index), mode);
-    // The checkbox must not keep the focus: the arrows are for the list.
+    // The arrows are for the list, whatever was clicked.
     list?.focus();
   }
 
@@ -102,7 +102,14 @@
       aria-rowcount={app.total}
       aria-busy={app.loading}
       aria-activedescendant={active}
-      class="group/list h-full overflow-x-hidden overflow-y-auto outline-none"
+      class={[
+        'group/list h-full overflow-x-hidden overflow-y-auto',
+        // The focus is shown by the current row if it is drawn. `outline-none`
+        // cannot stay with the others: it would win.
+        active
+          ? 'outline-none'
+          : 'focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-primary',
+      ]}
       onrange={(first, last) => {
         range = [first, last];
         app.show(first, last);

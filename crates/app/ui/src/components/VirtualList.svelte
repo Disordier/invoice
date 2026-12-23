@@ -7,7 +7,7 @@
   type Props = HTMLAttributes<HTMLDivElement> & {
     count: number;
     rowHeight: number;
-    /** When it changes the list goes back to the top. */
+    /** When it changes the list goes back to the top; without it, it stays where it is. */
     listing?: number;
     /** `style` puts the row in its place. */
     row: Snippet<[index: number, style: string]>;

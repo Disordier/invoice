@@ -1,5 +1,5 @@
 <script module lang="ts">
-  export const ROW_HEIGHT = 72;
+  export const ROW_HEIGHT = 88;
 </script>
 
 <script lang="ts">
@@ -29,6 +29,14 @@
   }
 </script>
 
+{#snippet party({ name, vatId, taxCode }: Party, title: string, weight = '')}
+  <div class="min-w-0">
+    <div class={['truncate', weight]} {title}>{name}</div>
+    <!-- At this size a tax code fits also in a narrow window. -->
+    <div class="h-4 truncate text-[11px] leading-4 tabular-nums opacity-75" {title}>{vatId ?? taxCode}</div>
+  </div>
+{/snippet}
+
 <!-- The clicks are handled by the grid. -->
 <div
   {id}
@@ -46,13 +54,14 @@
 >
   {#if row}
     <div role="gridcell" class="flex">
-      <input
-        type="checkbox"
+      <!-- Not an input: the browser would change it by itself, whatever the selection is. -->
+      <span
+        role="checkbox"
         class="checkbox checkbox-primary checkbox-xs rounded-sm border-base-content/50"
         tabindex="-1"
         aria-label="Seleziona"
-        checked={selected}
-      />
+        aria-checked={selected}
+      ></span>
     </div>
     <div role="gridcell" class="min-w-0 flex-1 text-sm leading-5">
       <div class="flex items-center gap-2">
@@ -66,14 +75,10 @@
         </span>
         <Indicators {row} />
       </div>
-      <div class="flex items-center gap-1.5">
-        <span class="max-w-3/5 min-w-0 truncate font-medium" title={describe('Cedente', row.supplier)}
-          >{row.supplier.name}</span
-        >
+      <div class="grid grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] gap-x-1.5">
+        {@render party(row.supplier, describe('Cedente', row.supplier), 'font-medium')}
         <span aria-hidden="true" class="opacity-60">→</span>
-        <span class="min-w-0 flex-1 truncate" title={describe('Cessionario', row.customer)}
-          >{row.customer.name}</span
-        >
+        {@render party(row.customer, describe('Cessionario', row.customer))}
       </div>
       <div class="h-4 truncate text-xs leading-4 opacity-75" title={row.causale}>{row.causale}</div>
     </div>

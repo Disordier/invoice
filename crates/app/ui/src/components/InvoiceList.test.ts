@@ -343,6 +343,7 @@ test('a row that is missing is forgotten only once a scan has ended', async () =
     const left = rows.filter(({ id }) => id.hash !== gone!.hash);
     return { total: left.length, rows: left.slice(offset, offset + limit) };
   });
+  events.progress({ done: 1, total: 9 });
   events.changed();
   await settle();
   expect(app.rowAt(0)!.id).not.toEqual(gone);
@@ -369,4 +370,191 @@ test('a selected row far from the visible page is looked for, not forgotten', as
   await settle();
   expect(app.selection).toEqual(selection);
   expect(app.current?.id).toEqual(selection[0]);
+});
+
+const isTicked = (row: HTMLElement) => {
+  const box = within(row).getByRole('checkbox');
+  return box instanceof HTMLInputElement ? box.checked : box.getAttribute('aria-checked') === 'true';
+};
+
+test.each([1000, 1500])('scrolling to row %i during a refresh leaves no blank rows', async (index) => {
+  const { app, api } = await renderApp();
+  await scrollTo(500 * rowHeight());
+  const slow = deferred<void>();
+  const all = createMock();
+  api.listInvoices.mockImplementationOnce(async (filter, offset, limit) => {
+    await slow.promise;
+    return all.listInvoices(filter, offset, limit);
+  });
+  const refreshed = app.refresh();
+  await scrollTo(index * rowHeight());
+  slow.resolve();
+  await refreshed;
+  await settle();
+  expect(app.rowAt(index)).toBeDefined();
+  expect(screen.queryByLabelText('Caricamento')).toBeNull();
+});
+
+test('a page already seen is asked again when a refresh has forgotten it', async () => {
+  const { app, api } = await renderApp();
+  await scrollTo(1000 * rowHeight());
+  const slow = deferred<void>();
+  const all = createMock();
+  api.listInvoices.mockImplementationOnce(async (filter, offset, limit) => {
+    await slow.promise;
+    return all.listInvoices(filter, offset, limit);
+  });
+  const refreshed = app.refresh();
+  await scrollTo(0);
+  slow.resolve();
+  await refreshed;
+  await settle();
+  expect(app.rowAt(0)).toBeDefined();
+});
+
+test('the checkbox always tells what is selected', async () => {
+  const { app } = await renderApp();
+  await fireEvent.click(rows()[2]!);
+  await fireEvent.click(rows()[5]!, { shiftKey: true });
+  await fireEvent.click(within(rows()[4]!).getByRole('checkbox'), { shiftKey: true });
+  expect(app.isSelected(app.rowAt(4)!.id)).toBe(true);
+  await settle();
+  expect(isTicked(rows()[4]!)).toBe(true);
+  const chosen = rows().map((row) => row.getAttribute('aria-selected') === 'true');
+  expect(rows().map(isTicked)).toEqual(chosen);
+});
+
+test('a row that leaves the filter with its star leaves the selection', async () => {
+  const { app, api } = await renderApp();
+  app.setFilter({ flagged: true });
+  await settle();
+  await fireEvent.click(rows()[0]!);
+  await fireEvent.click(rows()[3]!, { ctrlKey: true });
+  const [gone, kept] = app.selection;
+  await fireEvent.click(within(rows()[0]!).getByRole('button', { name: 'Togli il contrassegno' }));
+  await settle();
+  expect(app.selection).toEqual([kept]);
+  // Until the next refresh it is still in view: it can be read, not selected.
+  await fireEvent.click(rows()[0]!, { ctrlKey: true });
+  expect(app.current?.id).toEqual(gone);
+  expect(app.selection).toEqual([kept]);
+
+  // One that cannot be changed stays.
+  api.setFlag.mockRejectedValueOnce({ code: 'interno', message: 'Non riuscito.' });
+  await fireEvent.click(within(rows()[3]!).getByRole('button', { name: 'Togli il contrassegno' }));
+  await settle();
+  expect(app.selection).toEqual([kept]);
+});
+
+test('outside of a scan a refresh leaves selected only what the filter lists', async () => {
+  const { api, events } = scriptedApi();
+  const { app } = await renderApp(api);
+  app.setFilter({ flagged: true });
+  await settle();
+  await fireEvent.click(rows()[0]!);
+  await fireEvent.click(rows()[1]!, { ctrlKey: true });
+  const [gone, kept] = app.selection;
+  const all = createMock();
+  await all.setFlag(gone!.hash, false);
+  api.listInvoices.mockImplementation(all.listInvoices);
+
+  events.progress({ done: 1, total: 9 });
+  await app.refresh();
+  expect(app.selection).toEqual([gone, kept]);
+  events.finished(scanReport());
+  events.changed();
+  await settle();
+  expect(app.selection).toEqual([kept]);
+});
+
+test('a page is not asked twice at the same time', async () => {
+  const { app, api } = await renderApp();
+  api.listInvoices.mockClear();
+  await fireEvent.keyDown(grid(), { key: 'End' });
+  await settle();
+  expect(app.current).not.toBeNull();
+  expect(pages(api)).toEqual([[1800, 200]]);
+});
+
+test('a key pressed before a refresh is not lost', async () => {
+  const { app, api } = await renderApp();
+  const slow = deferred<InvoicePage>();
+  api.listInvoices.mockReturnValueOnce(slow.promise);
+  await fireEvent.keyDown(grid(), { key: 'End' });
+  await app.refresh();
+  slow.resolve({ total: 2000, rows: [] });
+  await settle();
+  expect(app.current).not.toBeNull();
+  expect(app.current?.id).toEqual(app.rowAt(1999)!.id);
+});
+
+test('a long range is completed also during a scan', async () => {
+  const { api, events } = scriptedApi();
+  const { app } = await renderApp(api);
+  await fireEvent.click(rows()[0]!);
+  const now = vi.spyOn(performance, 'now');
+  const all = createMock();
+  let time = 1e9;
+  api.listInvoices.mockImplementation(async (filter, offset, limit) => {
+    // Each answer takes longer than the time between two updates of the list.
+    now.mockReturnValue((time += 5000));
+    events.progress({ done: 1, total: 9 });
+    return all.listInvoices(filter, offset, limit);
+  });
+  void app.select(1500, 'range');
+  await settle();
+  await settle();
+  expect(app.selection).toHaveLength(1501);
+});
+
+test('a change in the library is not lost with a flag that fails', async () => {
+  const { api, events } = scriptedApi();
+  const { app } = await renderApp(api);
+  const failure = deferred<void>();
+  api.setFlag.mockImplementationOnce(async () => {
+    await failure.promise;
+    throw { code: 'interno', message: 'Non riuscito.' };
+  });
+  const toggled = app.toggleFlag(app.rowAt(0)!);
+  api.listInvoices.mockClear();
+  events.changed();
+  failure.resolve();
+  await toggled;
+  await settle();
+  expect(api.listInvoices).toHaveBeenCalledOnce();
+  // The next flag is not counted wrong.
+  api.listInvoices.mockClear();
+  await app.toggleFlag(app.rowAt(0)!);
+  events.changed();
+  await settle();
+  expect(api.listInvoices).not.toHaveBeenCalled();
+});
+
+test('the parties have their identifier under the name', async () => {
+  const api = spyApi();
+  const row = (await api.listInvoices({}, 0, 1)).rows[0]!;
+  const supplier = { name: 'Alfa', vatId: 'IT00000009990', taxCode: 'XXXXXX00X00X000X' };
+  const customer = { name: 'Beta', taxCode: 'YYYYYY00Y00Y000Y' };
+  api.listInvoices.mockResolvedValue({ total: 1, rows: [{ ...row, supplier, customer }] });
+  await renderApp(api);
+  for (const id of [supplier.vatId, customer.taxCode]) {
+    expect(within(rows()[0]!).getByText(id).classList).toContain('truncate');
+  }
+  // The VAT id comes first; the other is in the tooltip.
+  expect(within(rows()[0]!).queryByText(supplier.taxCode)).toBeNull();
+  expect(within(rows()[0]!).getByText('Alfa').title).toContain(supplier.taxCode);
+});
+
+test('the focus is seen also when the current row is not drawn', async () => {
+  const { app } = await renderApp();
+  // `outline-none` hides the outline of the other classes too.
+  const seen = () =>
+    grid().className.includes('focus-visible:outline-primary') && !grid().classList.contains('outline-none');
+  expect(seen()).toBe(true);
+  await app.select(1, 'only');
+  await settle();
+  // Now it is on the row.
+  expect(seen()).toBe(false);
+  await scrollTo(1000 * rowHeight());
+  expect(seen()).toBe(true);
 });

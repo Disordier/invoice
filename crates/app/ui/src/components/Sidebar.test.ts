@@ -113,3 +113,35 @@ test('the arrows go through the parties', async () => {
   await fireEvent.keyDown(buttons[1]!, { key: 'ArrowUp' });
   expect(document.activeElement).toBe(buttons[0]);
 });
+
+test('a party chosen far down the list stays in view, with the focus', async () => {
+  const { app } = await renderApp();
+  const list = screen.getByRole('group', { name: 'Cedenti' });
+  list.scrollTop = 28 * 30;
+  await fireEvent.scroll(list);
+  await settle();
+  const chosen = app.parties.supplier.facets[34]!;
+  const target = group('Cedenti').getByTitle(`${chosen.label.trim()} ${chosen.id}`);
+  target.focus();
+  await fireEvent.click(target);
+  await settle();
+  expect(app.filter).toEqual({ supplierId: chosen.id });
+  expect(list.scrollTop).toBe(28 * 30);
+  expect(document.activeElement?.textContent).toContain(chosen.label.trim());
+  expect(document.activeElement?.getAttribute('aria-pressed')).toBe('true');
+});
+
+test('the choice is brought into view when another filter moves it', async () => {
+  const { app, api } = await renderApp();
+  const facets = await api.facets('supplier', {});
+  const chosen = facets[2]!;
+  app.chooseParty('supplier', chosen);
+  await settle();
+  const others = Array.from({ length: 60 }, (_, i) => ({ id: `x${i}`, label: `A ${i}`, count: 1 }));
+  api.facets.mockResolvedValue([...others, chosen]);
+  app.setFilter({ year: 2025 });
+  await settle();
+  const list = screen.getByRole('group', { name: 'Cedenti' });
+  expect(list.scrollTop).toBe(28 * 62 - 600);
+  expect(group('Cedenti').getByTitle(`${chosen.label.trim()} ${chosen.id}`)).toBeTruthy();
+});
