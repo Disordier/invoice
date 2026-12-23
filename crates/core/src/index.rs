@@ -6,7 +6,7 @@ use std::collections::HashMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use chrono::Datelike;
 use rusqlite::config::DbConfig;
@@ -22,6 +22,9 @@ use crate::model::{Container, DocFormat, InvoiceSummary, Party};
 /// differently: files that have not changed, including those in error, are not
 /// read again. A database of another version is rebuilt by the next scan.
 const SCHEMA_VERSION: i64 = 4;
+
+/// How long to wait for another process that is using the database.
+const BUSY_TIMEOUT: Duration = Duration::from_secs(5);
 
 /// Marks a database as an index of ours ("FPAi"); never to be changed.
 const APPLICATION_ID: i64 = 0x4650_4169;
@@ -207,7 +210,7 @@ impl Index {
     /// is something else is refused and not modified.
     pub fn open(db_path: &Path) -> Result<Index, IndexError> {
         let connection = Connection::open(db_path)?;
-        connection.busy_timeout(Duration::from_secs(5))?;
+        connection.busy_timeout(BUSY_TIMEOUT)?;
         if let Err(error) = prepare(&connection) {
             // Closing would write to the database the changes that its program
             // left in the log, if it was killed. With none, let it clean up.
@@ -222,7 +225,7 @@ impl Index {
             });
         }
         // Not before: this too writes to the file.
-        connection.pragma_update(None, "journal_mode", "WAL")?;
+        use_write_ahead_log(&connection)?;
         Ok(Index { connection })
     }
 
@@ -608,6 +611,23 @@ fn prepare(connection: &Connection) -> Result<(), IndexError> {
     transaction.pragma_update(None, "application_id", APPLICATION_ID)?;
     transaction.pragma_update(None, "user_version", SCHEMA_VERSION)?;
     Ok(transaction.commit()?)
+}
+
+/// SQLite does not wait on its own for the lock that the change of mode takes,
+/// which another process opening a new index at the same time may hold.
+fn use_write_ahead_log(connection: &Connection) -> rusqlite::Result<()> {
+    let start = Instant::now();
+    loop {
+        match connection.pragma_update(None, "journal_mode", "WAL") {
+            Err(error)
+                if error.sqlite_error_code() == Some(ErrorCode::DatabaseBusy)
+                    && start.elapsed() < BUSY_TIMEOUT =>
+            {
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            result => return result,
+        }
+    }
 }
 
 /// SQLite notices only when reading that a file is not a database.

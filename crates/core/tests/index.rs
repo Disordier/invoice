@@ -214,11 +214,11 @@ fn un_indice_vale_per_una_sola_cartella() {
 /// Processes started together must all find a complete index.
 #[test]
 fn aperture_contemporanee() {
-    for _ in 0..20 {
+    for _ in 0..50 {
         let env = Env::new();
         std::thread::scope(|scope| {
             let open = || Index::open(&env.db).map(|_| ());
-            let threads: Vec<_> = (0..4).map(|_| scope.spawn(open)).collect();
+            let threads: Vec<_> = (0..8).map(|_| scope.spawn(open)).collect();
             for thread in threads {
                 thread.join().unwrap().unwrap();
             }
