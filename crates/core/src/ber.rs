@@ -2,6 +2,9 @@
 //! indefinite lengths and split `OCTET STRING`s into chunks, which the DER
 //! decoder refuses.
 
+use chrono::{DateTime, NaiveDateTime, Utc};
+use der::asn1::ObjectIdentifier;
+
 /// Maximum depth of constructed elements one inside the other; CMS envelopes,
 /// with their certificates and timestamps, stay well below.
 const MAX_DEPTH: usize = 64;
@@ -147,6 +150,80 @@ pub(crate) fn push_element(tag: &[u8], content: &[u8], output: &mut Vec<u8>) {
     output.extend_from_slice(content);
 }
 
+/// First byte of the tags met in CMS structures and certificates.
+pub(crate) mod tag {
+    pub const INTEGER: u8 = 0x02;
+    pub const OCTET_STRING: u8 = 0x04;
+    pub const OID: u8 = 0x06;
+    pub const T61_STRING: u8 = 0x14;
+    pub const UTC_TIME: u8 = 0x17;
+    pub const GENERALIZED_TIME: u8 = 0x18;
+    pub const BMP_STRING: u8 = 0x1E;
+    pub const SEQUENCE: u8 = 0x30;
+    pub const SET: u8 = 0x31;
+    /// `[0]`, primitive.
+    pub const CONTEXT_0_PRIMITIVE: u8 = 0x80;
+    /// `[0]` to `[4]`, constructed.
+    pub const CONTEXT_0: u8 = 0xA0;
+    pub const CONTEXT_1: u8 = 0xA1;
+    pub const CONTEXT_2: u8 = 0xA2;
+    pub const CONTEXT_3: u8 = 0xA3;
+    pub const CONTEXT_4: u8 = 0xA4;
+}
+
+pub(crate) fn expect(element: Option<Element>, tag: u8) -> Option<Element> {
+    element.filter(|element| element.tag == tag)
+}
+
+pub(crate) fn children_of(element: Element<'_>, tag: u8) -> Option<Vec<Element<'_>>> {
+    elements(expect(Some(element), tag)?.content)
+}
+
+pub(crate) fn only_child(element: Element<'_>) -> Option<Element<'_>> {
+    single(&elements(element.content)?)
+}
+
+pub(crate) fn single<'a>(elements: &[Element<'a>]) -> Option<Element<'a>> {
+    match elements {
+        [element] => Some(*element),
+        _ => None,
+    }
+}
+
+pub(crate) fn read_oid(element: &Element) -> Option<ObjectIdentifier> {
+    let element = expect(Some(*element), tag::OID)?;
+    ObjectIdentifier::from_bytes(element.content).ok()
+}
+
+/// An `INTEGER` between 0 and 32767, enough for lengths and versions.
+pub(crate) fn read_small_integer(element: Element) -> Option<usize> {
+    match *expect(Some(element), tag::INTEGER)?.content {
+        [low @ 0..0x80] => Some(usize::from(low)),
+        [high @ 0..0x80, low] => Some(usize::from(high) << 8 | usize::from(low)),
+        _ => None,
+    }
+}
+
+/// `UTCTime` or `GeneralizedTime`, in UTC and with the seconds as the standards
+/// for CMS and timestamps require; the latter may carry a fraction.
+pub(crate) fn read_time(element: Element) -> Option<DateTime<Utc>> {
+    let text = std::str::from_utf8(element.content).ok()?;
+    let text = text.strip_suffix('Z')?;
+    let text = match element.tag {
+        tag::GENERALIZED_TIME => text.to_owned(),
+        // RFC 5652 §11.3: two-digit years from 50 on belong to the 1900s.
+        tag::UTC_TIME if text >= "50" => format!("19{text}"),
+        tag::UTC_TIME => format!("20{text}"),
+        _ => return None,
+    };
+    let seconds = text.split('.').next()?;
+    if seconds.len() != 14 || !seconds.bytes().all(|byte| byte.is_ascii_digit()) {
+        return None;
+    }
+    let time = NaiveDateTime::parse_from_str(&text, "%Y%m%d%H%M%S%.f").ok()?;
+    Some(time.and_utc())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -219,5 +296,56 @@ mod tests {
         let nested = |levels| [[0x30, 0x80].repeat(levels), [0, 0].repeat(levels)].concat();
         assert!(to_der(&nested(MAX_DEPTH)).is_some());
         assert_eq!(to_der(&nested(MAX_DEPTH + 1)), None);
+    }
+
+    fn time(tag: u8, text: &str) -> Option<String> {
+        let content = text.as_bytes();
+        let time = read_time(Element {
+            tag,
+            content,
+            raw: content,
+        })?;
+        Some(time.to_rfc3339())
+    }
+
+    #[test]
+    fn times() {
+        let cases = [
+            (tag::UTC_TIME, "260316100000Z", "2026-03-16T10:00:00+00:00"),
+            (tag::UTC_TIME, "491231235959Z", "2049-12-31T23:59:59+00:00"),
+            (tag::UTC_TIME, "500101000000Z", "1950-01-01T00:00:00+00:00"),
+            (
+                tag::GENERALIZED_TIME,
+                "20260316100000Z",
+                "2026-03-16T10:00:00+00:00",
+            ),
+            (
+                tag::GENERALIZED_TIME,
+                "20260316100000.25Z",
+                "2026-03-16T10:00:00.250+00:00",
+            ),
+        ];
+        for (tag, text, expected) in cases {
+            assert_eq!(time(tag, text).as_deref(), Some(expected), "{text}");
+        }
+    }
+
+    #[test]
+    fn unreadable_times() {
+        let cases = [
+            (tag::UTC_TIME, ""),
+            (tag::UTC_TIME, "Z"),
+            // No seconds, no time zone, a month that does not exist.
+            (tag::UTC_TIME, "2603161000Z"),
+            (tag::UTC_TIME, "260316100000"),
+            (tag::UTC_TIME, "261316100000Z"),
+            (tag::UTC_TIME, "26031610000\u{e0}Z"),
+            (tag::GENERALIZED_TIME, "+0260316100000Z"),
+            (tag::GENERALIZED_TIME, "20260316100000.Z"),
+            (tag::OCTET_STRING, "260316100000Z"),
+        ];
+        for (tag, text) in cases {
+            assert_eq!(time(tag, text), None, "{text}");
+        }
     }
 }
