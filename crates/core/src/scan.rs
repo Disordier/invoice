@@ -270,7 +270,7 @@ fn analyse(path: &Path, read: Reader, record: &mut FileRecord) -> Result<(), Str
         }
         error.to_string()
     })?;
-    record.content_hash = Some(sha256_hex(&bytes));
+    record.content_hash = Some(content_hash(&bytes));
 
     let unwrapped = match unwrap_file(&record.path, &bytes) {
         Ok(unwrapped) => unwrapped,
@@ -313,7 +313,9 @@ fn nanoseconds(time: SystemTime) -> Option<i64> {
     }
 }
 
-fn sha256_hex(bytes: &[u8]) -> String {
+/// What identifies the content of a file in the index: its SHA-256, in lower
+/// case hexadecimal digits.
+pub fn content_hash(bytes: &[u8]) -> String {
     Sha256::digest(bytes)
         .iter()
         .map(|byte| format!("{byte:02x}"))

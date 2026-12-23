@@ -294,6 +294,26 @@ impl Index {
         Ok(())
     }
 
+    /// Adds the flags of the index at `from`, whatever version it is of, to
+    /// those that are here already, and returns how many were missing. A file
+    /// that is something else is refused and not modified, like by `open`.
+    /// Others may be using the index at `from`, in this process too.
+    pub fn import_flags(&self, from: &Path) -> Result<u64, IndexError> {
+        let flags = read_flags(from)?;
+        if flags.is_empty() {
+            return Ok(0);
+        }
+        let transaction = self.begin()?;
+        let mut added = 0;
+        for hash in flags {
+            added += transaction
+                .prepare_cached("INSERT OR IGNORE INTO flags (content_hash) VALUES (?1)")?
+                .execute([hash])?;
+        }
+        transaction.commit()?;
+        Ok(added as u64)
+    }
+
     /// Number of invoices selected by the filter.
     pub fn count(&self, f: &Filter) -> Result<u64, IndexError> {
         let (condition, values) = where_clause(f);
@@ -710,6 +730,36 @@ fn identify(db_path: &Path, logged: bool) -> Result<(), IndexError> {
         Contents::Current | Contents::ToBuild => Ok(()),
         Contents::Foreign => Err(IndexError::NotAnIndex),
     }
+}
+
+/// The flags of an index that may be of another version, or not an index.
+fn read_flags(db_path: &Path) -> Result<Vec<String>, IndexError> {
+    // Held until the connection is closed, so that it needs no place in the
+    // list: nobody can be reading the header meanwhile.
+    let open = open_databases();
+    let known = fs::canonicalize(db_path).is_ok_and(|path| open.contains(&path));
+    let logged = if known {
+        true
+    } else {
+        match look_at(db_path, APPLICATION_ID)? {
+            Found::Nothing => return Err(IndexError::NotAnIndex),
+            Found::Ours => true,
+            Found::Unknown { logged } => logged,
+        }
+    };
+    let connection = open_to_identify(db_path, logged)?;
+    let transaction = connection.unchecked_transaction()?;
+    // Also when it is in the list, where there are databases of other kinds.
+    if let Contents::Foreign = contents(&transaction)? {
+        return Err(IndexError::NotAnIndex);
+    }
+    let sql = "SELECT count(*) FROM sqlite_master WHERE type = 'table' AND name = 'flags'";
+    if transaction.query_row(sql, [], |row| row.get::<_, i64>(0))? == 0 {
+        return Err(IndexError::NotAnIndex);
+    }
+    let mut statement = transaction.prepare("SELECT content_hash FROM flags")?;
+    let flags = statement.query_map([], |row| row.get(0))?;
+    Ok(flags.collect::<Result<_, _>>()?)
 }
 
 /// Opens a database that may not be ours, only to read what it holds.

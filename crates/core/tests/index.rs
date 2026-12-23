@@ -390,3 +390,100 @@ fn seconda_apertura_nello_stesso_processo() {
     drop(first);
     assert_locked(false);
 }
+
+fn flags_of(db: &Path) -> Vec<String> {
+    let connection = Connection::open(db).unwrap();
+    let mut statement = connection
+        .prepare("SELECT content_hash FROM flags ORDER BY content_hash")
+        .unwrap();
+    let flags = statement.query_map([], |row| row.get(0)).unwrap();
+    flags.collect::<Result<_, _>>().unwrap()
+}
+
+#[test]
+fn contrassegni_importati_da_un_altro_indice() {
+    let env = Env::new();
+    let source_path = env.temp.path().join("altro.sqlite");
+    let source = Index::open(&source_path).unwrap();
+    let index = Index::open(&env.db).unwrap();
+    for hash in ["a", "b"] {
+        source.set_flag(hash, true).unwrap();
+    }
+    for hash in ["b", "c"] {
+        index.set_flag(hash, true).unwrap();
+    }
+    // The source is open, and its flags are still in its log.
+    assert!(fs::metadata(side(&source_path, "-wal")).unwrap().len() > 0);
+    assert_eq!(index.import_flags(&source_path).unwrap(), 1);
+    assert_eq!(index.import_flags(&source_path).unwrap(), 0);
+    assert_eq!(index.import_flags(&env.db).unwrap(), 0);
+    assert_eq!(flags_of(&env.db), ["a", "b", "c"]);
+    assert_eq!(flags_of(&source_path), ["a", "b"]);
+    // Both can still be written to.
+    source.set_flag("d", true).unwrap();
+    drop(source);
+    assert_eq!(index.import_flags(&source_path).unwrap(), 1);
+}
+
+#[test]
+fn contrassegni_importati_da_indici_di_altre_versioni() {
+    let env = Env::new();
+    env.database(OLD_SCHEMA);
+    env.database("INSERT INTO flags VALUES ('a');");
+    let index = Index::open(&env.temp.path().join("nuovo.sqlite")).unwrap();
+    assert_eq!(index.import_flags(&env.db).unwrap(), 1);
+    // Only read: it was not adopted.
+    assert_eq!(env.number("PRAGMA application_id"), 0);
+
+    drop(Index::open(&env.db).unwrap());
+    env.database("PRAGMA user_version = 99; DROP TABLE invoices; INSERT INTO flags VALUES ('b');");
+    assert_eq!(index.import_flags(&env.db).unwrap(), 1);
+    assert_eq!(env.number("PRAGMA user_version"), 99);
+
+    env.database("DROP TABLE flags;");
+    let result = index.import_flags(&env.db);
+    assert!(matches!(result, Err(IndexError::NotAnIndex)));
+}
+
+#[test]
+fn contrassegni_non_importati_da_altri_file() {
+    let elsewhere = tempfile::tempdir().unwrap();
+    let index = Index::open(&elsewhere.path().join("index.sqlite")).unwrap();
+    let refused = |path: &Path| {
+        let result = index.import_flags(path);
+        assert!(matches!(result, Err(IndexError::NotAnIndex)), "{result:?}");
+    };
+    let flags = "CREATE TABLE flags (content_hash TEXT); INSERT INTO flags VALUES ('x');";
+    for sql in [
+        flags.to_owned(),
+        format!("{flags} PRAGMA application_id = 42;"),
+        format!("PRAGMA journal_mode = WAL; {flags}"),
+    ] {
+        let env = Env::new();
+        env.database(&sql);
+        let before = fs::read(&env.db).unwrap();
+        refused(&env.db);
+        assert!(fs::read(&env.db).unwrap() == before);
+        assert_eq!(fs::read_dir(env.temp.path()).unwrap().count(), 1);
+    }
+
+    let env = Env::new();
+    refused(&env.db);
+    assert!(!env.db.exists());
+    fs::write(&env.db, "appunti di lavoro\n".repeat(1000)).unwrap();
+    refused(&env.db);
+
+    // One of ours, open, but not an index.
+    let store_path = env.temp.path().join("app.sqlite");
+    let _store = invoice_core::Store::open(&store_path).unwrap();
+    refused(&store_path);
+
+    // Left half done by a program that was killed.
+    let env = Env::new();
+    killed(&env.db, WITH_LOG, "-wal");
+    let before = fs::read(&env.db).unwrap();
+    let result = index.import_flags(&env.db);
+    assert!(matches!(result, Err(IndexError::InUse)));
+    assert!(fs::read(&env.db).unwrap() == before);
+    assert!(flags_of(&elsewhere.path().join("index.sqlite")).is_empty());
+}
