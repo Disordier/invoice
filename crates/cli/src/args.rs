@@ -129,8 +129,8 @@ pub struct ListArgs {
     pub json: bool,
     #[arg(
         long,
-        help = "Elenca i file saltati per errori: solo quelli incontrati leggendo, \
-                in questa esecuzione, file nuovi o modificati"
+        help = "Elenca tutti i file saltati per errori, con il motivo: restano \
+                nell'elenco finché non vengono corretti o tolti"
     )]
     pub errors: bool,
 }

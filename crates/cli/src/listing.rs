@@ -1,8 +1,10 @@
 //! The `scan` and `list` commands.
 
+use std::collections::HashSet;
 use std::fs;
 use std::io::Write;
 use std::ops::ControlFlow;
+use std::path::Path;
 
 use invoice_core::{
     DocFormat, Filter, Index, Party, Row, ScanReport, default_index_path, doc_type_label, scan,
@@ -16,17 +18,32 @@ use crate::terminal::{self, clean, clean_path, warn};
 const GONE: &str = "(file non più presente)";
 
 pub fn scan_command(args: &ScanArgs, out: &mut dyn Write) -> Result<u8, Failure> {
-    let (_, report) = scanned_index(args)?;
+    let (index, report) = scanned_index(args)?;
     writeln!(out, "{}", summary(&report))?;
-    warn_errors(&report);
+    for (path, message) in &report.errors {
+        warn_error(path, message);
+    }
+    warn(&total_in_error(indexed_errors(&index)?.len(), true));
     Ok(0)
 }
 
 pub fn list_command(args: &ListArgs, out: &mut dyn Write) -> Result<u8, Failure> {
     let (index, report) = scanned_index(&args.scan)?;
     warn(&summary(&report));
+    let errors = indexed_errors(&index)?;
+    warn(&total_in_error(errors.len(), !args.errors));
     if args.errors {
-        warn_errors(&report);
+        for (path, message) in &errors {
+            warn_error(Path::new(path), message);
+        }
+        // Folders that cannot be listed and names that are not valid text have
+        // no place in the index, but every scan meets them again.
+        let indexed: HashSet<&Path> = errors.iter().map(|(path, _)| Path::new(path)).collect();
+        for (path, message) in &report.errors {
+            if !indexed.contains(path.as_path()) {
+                warn_error(path, message);
+            }
+        }
     }
 
     let filter = Filter {
@@ -108,10 +125,28 @@ fn summary(report: &ScanReport) -> String {
     format!("Scansione: {}.", counters.join(", "))
 }
 
-fn warn_errors(report: &ScanReport) {
-    for (path, message) in &report.errors {
-        warn(&format!("  {}: {}", clean_path(path), clean(message)));
-    }
+/// Every file in error, not only those met by the last scan.
+fn indexed_errors(index: &Index) -> Result<Vec<(String, String)>, Failure> {
+    index.errors().map_err(|e| Failure::runtime(e.to_string()))
+}
+
+/// `with_hint` tells how to list the files, if there are any.
+fn total_in_error(count: usize, with_hint: bool) -> String {
+    let what = if count == 1 {
+        "file saltato per errore"
+    } else {
+        "file saltati per errori"
+    };
+    let hint = if with_hint && count > 0 {
+        " (per l'elenco: list --errors)"
+    } else {
+        ""
+    };
+    format!("Nell'indice: {count} {what}{hint}.")
+}
+
+fn warn_error(path: &Path, message: &str) {
+    warn(&format!("  {}: {}", clean_path(path), clean(message)));
 }
 
 /// `data  tipo  numero  cedente  cessionario  segni  file`

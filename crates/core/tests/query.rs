@@ -430,19 +430,21 @@ fn versione_diversa_ricrea_indice_e_conserva_i_contrassegni() {
         db.query_row(&sql, [], |r| r.get(0)).unwrap()
     };
     let db = env.db();
-    assert_eq!(version(&db), 2);
+    let current = version(&db);
     let path = env.db.path().join("index.sqlite");
 
     // The same version keeps everything.
     Index::open(&path).unwrap();
     assert_eq!(size(&db, "invoices"), 6);
 
-    db.pragma_update(None, "user_version", 1).unwrap();
+    // The version before files that used to be refused were accepted.
+    assert!(current > 2);
+    db.pragma_update(None, "user_version", 2).unwrap();
     let ix = Index::open(&path).unwrap();
     assert_eq!(size(&db, "files"), 0);
     assert_eq!(size(&db, "invoices"), 0);
     assert_eq!(size(&db, "flags"), 1);
-    assert_eq!(version(&db), 2);
+    assert_eq!(version(&db), current);
     drop(ix);
 
     env.scan();

@@ -459,3 +459,30 @@ fn nome_lungo_troncato_e_ancora_trovato() {
     assert!(stored.ends_with("x…"));
     assert_eq!(env.text("seconda prima"), 1);
 }
+
+#[test]
+fn elenco_degli_errori() {
+    let env = Env::new();
+    env.add("z/rotto.xml", "rotto.xml");
+    env.add("a.xml", "rotto.xml");
+    env.add("buono.xml", "ordinaria.xml");
+    env.add("ricevuta.xml", "metadati_MT.xml");
+    assert!(env.ix.errors().unwrap().is_empty());
+    let r = env.scan();
+    let errors = env.ix.errors().unwrap();
+    let paths: Vec<_> = errors.iter().map(|(path, _)| path.as_str()).collect();
+    assert_eq!(paths, ["a.xml", "z/rotto.xml"]);
+    assert_eq!(errors[0].1, r.errors[0].1);
+    assert!(errors[0].1.starts_with("fattura non leggibile: "));
+
+    // Not read again, but not forgotten.
+    assert!(env.scan().errors.is_empty());
+    assert_eq!(env.ix.errors().unwrap(), errors);
+
+    env.add("a.xml", "ordinaria.xml");
+    env.scan();
+    assert_eq!(env.ix.errors().unwrap(), errors[1..]);
+    env.remove("z/rotto.xml");
+    env.scan();
+    assert!(env.ix.errors().unwrap().is_empty());
+}

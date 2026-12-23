@@ -15,8 +15,10 @@ use rusqlite::{
 
 use crate::model::{Container, DocFormat, InvoiceSummary, Party};
 
-/// Bump when `files` or `invoices` change: an older database is rebuilt.
-const SCHEMA_VERSION: i64 = 2;
+/// Bump when tables change or when parsing/unwrapping accepts more or reads
+/// differently: files that have not changed, including those in error, are not
+/// read again. A database of another version is rebuilt by the next scan.
+const SCHEMA_VERSION: i64 = 3;
 
 const SCHEMA: &str = "
     CREATE TABLE IF NOT EXISTS files (
@@ -208,6 +210,17 @@ impl Index {
         let rows = statement.query_map([content_hash], |row| {
             row.get::<_, String>(0).map(PathBuf::from)
         })?;
+        Ok(rows.collect::<Result<_, _>>()?)
+    }
+
+    /// The files that could not be read as invoices when they were last looked
+    /// at, whichever scan that was: the path relative to the working folder,
+    /// `/` separated, and a message for the user. In alphabetical order.
+    pub fn errors(&self) -> Result<Vec<(String, String)>, IndexError> {
+        let mut statement = self.connection.prepare(
+            "SELECT path, ifnull(error, '') FROM files WHERE status = 'error' ORDER BY path",
+        )?;
+        let rows = statement.query_map([], |row| Ok((row.get(0)?, row.get(1)?)))?;
         Ok(rows.collect::<Result<_, _>>()?)
     }
 

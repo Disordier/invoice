@@ -177,22 +177,62 @@ fn list_as_json() {
 }
 
 #[test]
-fn list_counts_the_files_skipped_and_lists_them_on_request() {
+fn files_in_error_stay_listed_until_they_change() {
     let folder = Folder::new(&["ordinaria.xml", "rotto.xml", "metadati_MT.xml"]);
-    let output = folder.run("list", &[]);
+    let output = folder.run("scan", &[]);
+    assert_eq!(code(&output), 0);
+    assert!(out(&output).contains("1 saltato per errore"));
+    let broken = "  rotto.xml: fattura non leggibile: ";
+    assert!(err(&output).contains(broken), "{}", err(&output));
+    let total = |output: &Output| {
+        let text = err(output);
+        let line = text.lines().find(|l| l.starts_with("Nell'indice: "));
+        line.expect("no total").to_owned()
+    };
+    let one = "Nell'indice: 1 file saltato per errore";
+    assert!(total(&output).starts_with(one), "{}", total(&output));
+
+    // The next runs do not read the file again, but still know about it.
+    let output = folder.run("list", &["--errors"]);
     assert_eq!(code(&output), 0);
     assert_eq!(out(&output).lines().count(), 1);
-    assert!(
-        err(&output).contains("1 saltato per errore"),
-        "{}",
-        err(&output)
+    assert!(err(&output).contains("0 saltati per errori"));
+    assert!(total(&output).starts_with(one));
+    assert_eq!(err(&output).matches(broken).count(), 1);
+    // Without the option, how many and how to see them.
+    let output = folder.run("list", &[]);
+    assert_eq!(
+        total(&output),
+        "Nell'indice: 1 file saltato per errore (per l'elenco: list --errors)."
     );
     assert!(!err(&output).contains("rotto.xml"));
 
-    // A file that has not changed is not read again, so a fresh folder.
-    let output = Folder::new(&["rotto.xml"]).run("list", &["--errors"]);
-    assert_eq!(code(&output), 0);
-    assert!(err(&output).contains("rotto.xml: "), "{}", err(&output));
+    fs::copy(fixture("rotto.xml"), folder.path().join("altro.xml")).unwrap();
+    let output = folder.run("list", &["--errors"]);
+    assert_eq!(total(&output), "Nell'indice: 2 file saltati per errori.");
+    // Met in this run too, listed once.
+    assert_eq!(err(&output).matches("  altro.xml: ").count(), 1);
+    fs::remove_file(folder.path().join("altro.xml")).unwrap();
+
+    fs::copy(fixture("lotto.xml"), folder.path().join("rotto.xml")).unwrap();
+    let output = folder.run("list", &["--errors"]);
+    assert_eq!(total(&output), "Nell'indice: 0 file saltati per errori.");
+    assert!(!err(&output).contains("  rotto.xml"));
+}
+
+/// These are not in the index, but every run meets them again.
+#[cfg(target_os = "linux")]
+#[test]
+fn files_that_cannot_be_indexed_are_listed_too() {
+    use std::os::unix::ffi::OsStrExt;
+    let folder = Folder::new(&["rotto.xml"]);
+    let name = std::ffi::OsStr::from_bytes(b"\xFF.xml");
+    fs::write(folder.path().join(name), "x").unwrap();
+    for _ in 0..2 {
+        let text = err(&folder.run("list", &["--errors"]));
+        assert_eq!(text.matches("  rotto.xml: ").count(), 1, "{text}");
+        assert_eq!(text.matches("caratteri non validi").count(), 1, "{text}");
+    }
 }
 
 #[test]
@@ -599,7 +639,7 @@ fn help_is_in_italian() {
     assert!(root.contains("Codici di uscita:"), "{root}");
     assert!(root.contains("70"));
     let list = out(&invoice(&["list", "--help"]));
-    assert!(list.contains("file nuovi o modificati"), "{list}");
+    assert!(list.contains("finché non vengono corretti"), "{list}");
     let render = out(&invoice(&["render", "--help"]));
     assert!(render.contains("non esegua script"), "{render}");
 }

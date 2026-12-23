@@ -20,7 +20,7 @@ invoice attachments <file> [--body N] [--extract <cartella>] [--json]
 - `scan` aggiorna l'indice della cartella (sottocartelle comprese).
 - `list` fa la stessa scansione, scrive il riepilogo su stderr e le fatture su stdout, dalla più recente, al massimo 100 (`--limit`).
   Ogni riga riporta data, tipo, numero, cedente, cessionario, segni e file; i segni sono `[F]` firmata, `[M]` marcata, `[P]` da PEC, `[L n/m]` lotto, `[*]` contrassegnata.
-  I file con errori sono segnalati dalla scansione che li legge (con `--errors`, percorso e motivo); finché non cambiano non vengono riletti.
+  Su stderr c'è anche il totale dei file saltati per errori; con `--errors` sono elencati tutti, con percorso e motivo, anche se letti da una scansione precedente. Restano nell'elenco finché non vengono corretti o tolti dalla cartella.
   Se `--limit` taglia il risultato, stderr dice quante righe sono mostrate su quante corrispondono.
 - `--supplier` e `--customer` vogliono la partita IVA con il paese (es. `IT01234567890`), in mancanza il codice fiscale, in mancanza il nome in minuscolo.
 - L'indice, se non si usa `--db`, sta nella cartella dei dati dell'utente (`invoice/index-….sqlite`), uno per cartella di lavoro. Su Windows è la cartella locale (non roaming); su Linux e macOS la cartella `invoice`, se viene creata, è leggibile dal solo utente.
