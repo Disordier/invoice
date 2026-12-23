@@ -40,10 +40,13 @@ pub fn list_command(args: &ListArgs, out: &mut dyn Write) -> Result<u8, Failure>
         // Folders that cannot be listed and names that are not valid text have
         // no place in the index, but every scan meets them again.
         let indexed: HashSet<&Path> = errors.iter().map(|(path, _)| Path::new(path)).collect();
-        for (path, message) in &report.errors {
-            if !indexed.contains(path.as_path()) {
-                warn_error(path, message);
-            }
+        let mut others = report.errors.clone();
+        others.retain(|(path, _)| !indexed.contains(path.as_path()));
+        if !others.is_empty() {
+            warn(&total_not_accessible(others.len()));
+        }
+        for (path, message) in &others {
+            warn_error(path, message);
         }
     }
 
@@ -160,6 +163,14 @@ fn total_in_error(count: usize, with_hint: bool) -> String {
         ""
     };
     format!("Nell'indice: {count} {what}{hint}.")
+}
+
+fn total_not_accessible(count: usize) -> String {
+    if count == 1 {
+        "Non accessibile in questa scansione: 1 cartella o nome di file.".to_owned()
+    } else {
+        format!("Non accessibili in questa scansione: {count} cartelle o nomi di file.")
+    }
 }
 
 fn warn_error(path: &Path, message: &str) {

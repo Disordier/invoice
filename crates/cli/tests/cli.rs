@@ -220,18 +220,68 @@ fn files_in_error_stay_listed_until_they_change() {
     assert!(!err(&output).contains("  rotto.xml"));
 }
 
+/// The lines of stderr from the total of the index on.
+fn errors_listed(output: &Output) -> Vec<String> {
+    let text = err(output);
+    let lines = text.lines().skip_while(|l| !l.starts_with("Nell'indice: "));
+    lines.map(str::to_owned).collect()
+}
+
 /// These are not in the index, but every run meets them again.
+#[cfg(unix)]
+#[test]
+fn what_could_not_be_read_is_listed_apart() {
+    use std::os::unix::fs::PermissionsExt;
+    let folder = Folder::new(&["rotto.xml"]);
+    let closed = |name: &str, mode| {
+        let path = folder.path().join(name);
+        let _ = fs::create_dir(&path);
+        fs::set_permissions(&path, fs::Permissions::from_mode(mode)).unwrap();
+    };
+    closed("chiusa", 0o000);
+    let one = folder.run("list", &["--errors"]);
+    closed("vietata", 0o000);
+    let two = folder.run("list", &["--errors"]);
+    closed("chiusa", 0o755);
+    closed("vietata", 0o755);
+    let none = folder.run("list", &["--errors"]);
+
+    let lines = errors_listed(&one);
+    assert_eq!(lines.len(), 4, "{lines:?}");
+    assert_eq!(lines[0], "Nell'indice: 1 file saltato per errore.");
+    assert!(lines[1].starts_with("  rotto.xml: "));
+    assert_eq!(
+        lines[2..],
+        [
+            "Non accessibile in questa scansione: 1 cartella o nome di file.",
+            "  chiusa: Impossibile leggere il file."
+        ]
+    );
+    // Not read again, but still in the index.
+    let lines = errors_listed(&two);
+    assert_eq!(lines.len(), 5, "{lines:?}");
+    assert_eq!(
+        lines[2],
+        "Non accessibili in questa scansione: 2 cartelle o nomi di file."
+    );
+    assert_eq!(errors_listed(&none).len(), 2);
+}
+
 #[cfg(target_os = "linux")]
 #[test]
-fn files_that_cannot_be_indexed_are_listed_too() {
+fn names_that_are_not_text_are_listed_apart() {
     use std::os::unix::ffi::OsStrExt;
     let folder = Folder::new(&["rotto.xml"]);
     let name = std::ffi::OsStr::from_bytes(b"\xFF.xml");
     fs::write(folder.path().join(name), "x").unwrap();
     for _ in 0..2 {
-        let text = err(&folder.run("list", &["--errors"]));
-        assert_eq!(text.matches("  rotto.xml: ").count(), 1, "{text}");
-        assert_eq!(text.matches("caratteri non validi").count(), 1, "{text}");
+        let lines = errors_listed(&folder.run("list", &["--errors"]));
+        assert_eq!(lines.len(), 4, "{lines:?}");
+        assert!(
+            lines[2].ends_with(": 1 cartella o nome di file."),
+            "{lines:?}"
+        );
+        assert!(lines[3].contains("caratteri non validi"), "{lines:?}");
     }
 }
 
