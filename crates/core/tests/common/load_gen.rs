@@ -110,12 +110,29 @@ pub fn write(root: &Path, files: usize) -> io::Result<Expected> {
             expected.by_month[(body.year - FIRST_YEAR) as usize][body.month as usize - 1] += 1;
             expected.text_matches += u64::from(body.topic == 0);
             let date = body.date();
-            if (&date, &body.number) > (&expected.newest.0, &expected.newest.1) {
+            let (newest_date, newest_number, _) = &expected.newest;
+            if (&date, natural(&body.number)) > (newest_date, natural(newest_number)) {
                 expected.newest = (date, body.number.clone(), supplier_name(invoice.supplier));
             }
         }
     }
     Ok(expected)
+}
+
+/// Sorts the numbers made here as the list does: each part is a text, ignoring
+/// case, and the digits after it.
+fn natural(number: &str) -> Vec<(String, u64)> {
+    let mut parts = Vec::new();
+    let mut rest = number;
+    while !rest.is_empty() {
+        let digits = rest.find(|c: char| c.is_ascii_digit());
+        let (text, after) = rest.split_at(digits.unwrap_or(rest.len()));
+        let end = after.find(|c: char| !c.is_ascii_digit());
+        let (digits, after) = after.split_at(end.unwrap_or(after.len()));
+        parts.push((text.to_lowercase(), digits.parse().unwrap_or(0)));
+        rest = after;
+    }
+    parts
 }
 
 /// What one file holds.

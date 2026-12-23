@@ -3,7 +3,8 @@
 use std::fs;
 use std::ops::ControlFlow;
 use std::path::{Path, PathBuf};
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::thread;
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use sha2::{Digest, Sha256};
 use walkdir::WalkDir;
@@ -13,8 +14,13 @@ use crate::input::{ReadError, read_invoice_file};
 use crate::parse::{ParseError, parse_summaries};
 use crate::unwrap::{UnwrapError, unwrap_file};
 
-/// Files written in one transaction.
-const BATCH: usize = 500;
+/// Rows, of files and of invoices, that are put aside before writing them.
+const BATCH: usize = 1000;
+
+/// A transaction is closed after the file that takes it past this time, which
+/// leaves as much again for that file and for the commit: others that want to
+/// write wait 200 ms at most, unless a single file takes longer.
+const WRITE_TIME: Duration = Duration::from_millis(100);
 
 const EXTENSIONS: [&str; 3] = ["xml", "p7m", "tsd"];
 
@@ -53,8 +59,10 @@ struct Candidate {
 
 /// Brings the index up to date with the content of `root`.
 ///
-/// `on_progress` is called after each file; returning `Break` stops the scan,
-/// keeping what was done so far.
+/// `on_progress` is called after each file is read; returning `Break` stops the
+/// scan, keeping what was done so far. Files are written in groups: at any time
+/// other users of the index see, for each file, what it held before or what it
+/// holds now, and can write in turn.
 ///
 /// An index belongs to the first folder scanned into it: for any other this
 /// fails with [`IndexError::OtherFolder`], changing nothing.
@@ -84,34 +92,87 @@ fn scan_with(
     let mut known = index.files()?;
     let total = candidates.len() as u64;
 
-    let mut transaction = index.begin()?;
+    let mut writer = Writer::new(index);
+    let mut pending = Vec::new();
+    let mut rows = 0;
     for (position, candidate) in candidates.iter().enumerate() {
         let previous = known.remove(&candidate.relative);
-        index_file(index, candidate, previous, read, &mut report)?;
+        if let Some(record) = read_file(candidate, previous, read, &mut report) {
+            rows += 1 + record.invoices.len();
+            pending.push(record);
+        }
 
         let done = position as u64 + 1;
         if on_progress(ScanProgress { done, total }).is_break() {
             report.interrupted = true;
             break;
         }
-        if (position + 1).is_multiple_of(BATCH) {
-            transaction.commit()?;
-            transaction = index.begin()?;
+        if rows >= BATCH {
+            writer.write(&pending, |record| index.save(record))?;
+            pending.clear();
+            rows = 0;
         }
     }
+    writer.write(&pending, |record| index.save(record))?;
 
     if !report.interrupted {
         // What is left was not found, unless its folder could not be listed.
-        for path in known.keys() {
-            if !unlisted.iter().any(|dir| Path::new(path).starts_with(dir)) {
-                index.remove_file(path)?;
-                report.removed += 1;
-            }
+        let removed: Vec<&String> = known
+            .keys()
+            .filter(|path| !unlisted.iter().any(|dir| Path::new(path).starts_with(dir)))
+            .collect();
+        writer.write(&removed, |path| index.remove(path))?;
+        report.removed = removed.len() as u64;
+    }
+    Ok(report)
+}
+
+/// Writes in short transactions, leaving room between them for other users of
+/// the index.
+struct Writer<'a> {
+    index: &'a Index,
+    /// When the last transaction ended and how long it had lasted.
+    released: Instant,
+    held: Duration,
+}
+
+impl Writer<'_> {
+    fn new(index: &Index) -> Writer<'_> {
+        Writer {
+            index,
+            released: Instant::now(),
+            held: Duration::ZERO,
         }
     }
-    index.prune()?;
-    transaction.commit()?;
-    Ok(report)
+
+    /// Calls `write` for each item. What it does for one is never split.
+    fn write<T>(
+        &mut self,
+        items: &[T],
+        write: impl Fn(&T) -> Result<(), IndexError>,
+    ) -> Result<(), IndexError> {
+        let mut items = items.iter();
+        while !items.as_slice().is_empty() {
+            // SQLite has no queue: who waits looks from time to time, at least
+            // every 100 ms, whether the database is free. It must be so for as
+            // long as it was not, or they could wait until they give up.
+            let pause = self.held.min(WRITE_TIME);
+            thread::sleep(pause.saturating_sub(self.released.elapsed()));
+
+            let transaction = self.index.begin()?;
+            let start = Instant::now();
+            for item in items.by_ref() {
+                write(item)?;
+                if start.elapsed() >= WRITE_TIME {
+                    break;
+                }
+            }
+            transaction.commit()?;
+            self.released = Instant::now();
+            self.held = self.released - start;
+        }
+        Ok(())
+    }
 }
 
 /// The files to index, in a stable order, and the entries that could not be
@@ -157,114 +218,82 @@ fn slash_separated(path: &Path) -> Option<String> {
     Some(parts?.join("/"))
 }
 
-/// Indexes one file, unless it has not changed since it was last read.
+/// Reads one file; `None` if it has not changed since it was last read.
 /// `previous` is `None` for a new path.
-fn index_file(
-    index: &Index,
+fn read_file(
     candidate: &Candidate,
     previous: Option<Option<Stamp>>,
     read: Reader,
     report: &mut ScanReport,
-) -> Result<(), IndexError> {
-    let relative = candidate.relative.as_str();
+) -> Option<FileRecord> {
     // Taken before reading: a later change is then seen by the next scan.
     let stamp = stamp(&candidate.path);
     if stamp.is_some() && previous == Some(stamp) {
         report.unchanged += 1;
-        return Ok(());
+        return None;
     }
 
-    let bytes = match read(&candidate.path) {
-        Ok(bytes) => bytes,
-        Err(error) => return save_unread(index, relative, stamp, &error, report),
-    };
-
-    let content_hash = sha256_hex(&bytes);
     let mut record = FileRecord {
-        path: relative,
+        path: candidate.relative.clone(),
         stamp,
-        content_hash: Some(&content_hash),
-        container: None,
-        status: FileStatus::Error,
-        error: None,
-    };
-
-    let message = match unwrap_file(relative, &bytes) {
-        Err(UnwrapError::NotAnInvoice) => {
-            return save_not_invoice(index, record, report);
-        }
-        Err(error) => error.to_string(),
-        Ok(unwrapped) => {
-            record.container = Some(unwrapped.container);
-            match parse_summaries(&unwrapped.xml) {
-                Ok(invoices) if !index::fits(&invoices) => TOO_MUCH_TEXT.to_owned(),
-                Ok(invoices) => {
-                    record.status = FileStatus::Ok;
-                    index.save_file(&record)?;
-                    for invoice in &invoices {
-                        let signed = unwrapped.signed || invoice.has_xmldsig;
-                        index.save_invoice(
-                            &content_hash,
-                            invoice,
-                            signed,
-                            unwrapped.timestamped,
-                        )?;
-                    }
-                    match previous {
-                        Some(_) => report.updated += 1,
-                        None => report.added += 1,
-                    }
-                    return Ok(());
-                }
-                Err(ParseError::NotAnInvoice) => {
-                    return save_not_invoice(index, record, report);
-                }
-                // These messages are ours and carry no file content.
-                Err(error) => error.to_string(),
-            }
-        }
-    };
-    record.error = Some(&message);
-    index.save_file(&record)?;
-    report.errors.push((relative.into(), message));
-    Ok(())
-}
-
-/// Records a readable file, signed or not, that is something else.
-fn save_not_invoice(
-    index: &Index,
-    record: FileRecord,
-    report: &mut ScanReport,
-) -> Result<(), IndexError> {
-    report.skipped_not_invoice += 1;
-    index.save_file(&FileRecord {
-        status: FileStatus::NotInvoice,
-        ..record
-    })
-}
-
-/// Records a file whose content is not available.
-fn save_unread(
-    index: &Index,
-    relative: &str,
-    stamp: Option<Stamp>,
-    error: &ReadError,
-    report: &mut ScanReport,
-) -> Result<(), IndexError> {
-    let message = error.to_string();
-    index.save_file(&FileRecord {
-        path: relative,
-        stamp: match error {
-            ReadError::TooLarge => stamp,
-            // Permissions and locks can change without touching the stamp.
-            ReadError::Io(_) => None,
-        },
         content_hash: None,
         container: None,
         status: FileStatus::Error,
-        error: Some(&message),
+        error: None,
+        signed: false,
+        timestamped: false,
+        invoices: Vec::new(),
+    };
+    match analyse(&candidate.path, read, &mut record) {
+        Ok(()) => match (record.status, previous) {
+            (FileStatus::NotInvoice, _) => report.skipped_not_invoice += 1,
+            (_, Some(_)) => report.updated += 1,
+            (_, None) => report.added += 1,
+        },
+        Err(message) => {
+            report
+                .errors
+                .push((candidate.relative.as_str().into(), message.clone()));
+            record.error = Some(message);
+        }
+    }
+    Some(record)
+}
+
+/// Fills the record with the content of the file, or returns the message for
+/// the user that says why it is in error.
+fn analyse(path: &Path, read: Reader, record: &mut FileRecord) -> Result<(), String> {
+    let bytes = read(path).map_err(|error| {
+        // Permissions and locks can change without touching the stamp.
+        if let ReadError::Io(_) = error {
+            record.stamp = None;
+        }
+        error.to_string()
     })?;
-    report.errors.push((relative.into(), message));
+    record.content_hash = Some(sha256_hex(&bytes));
+
+    let unwrapped = match unwrap_file(&record.path, &bytes) {
+        Ok(unwrapped) => unwrapped,
+        Err(UnwrapError::NotAnInvoice) => {
+            record.status = FileStatus::NotInvoice;
+            return Ok(());
+        }
+        Err(error) => return Err(error.to_string()),
+    };
+    record.container = Some(unwrapped.container);
+    match parse_summaries(&unwrapped.xml) {
+        Ok(invoices) if !index::fits(&invoices) => return Err(TOO_MUCH_TEXT.to_owned()),
+        Ok(invoices) => {
+            record.status = FileStatus::Ok;
+            record.signed = unwrapped.signed;
+            record.timestamped = unwrapped.timestamped;
+            record.invoices = invoices;
+        }
+        // Signed or not, it is something else.
+        Err(ParseError::NotAnInvoice) => record.status = FileStatus::NotInvoice,
+        // These messages are ours and carry no file content.
+        Err(error) => return Err(error.to_string()),
+    }
     Ok(())
 }
 

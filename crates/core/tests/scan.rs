@@ -2,10 +2,15 @@ mod common;
 
 use std::fs;
 use std::ops::ControlFlow::{Break, Continue};
+use std::panic::{AssertUnwindSafe, catch_unwind, resume_unwind};
 use std::path::{Path, PathBuf};
+use std::sync::mpsc;
+use std::thread;
+use std::time::{Duration, Instant};
 
 use common::tsd::{signed, timestamped};
 use invoice_core::{Filter, Index, ScanReport, scan};
+use sha2::{Digest, Sha256};
 use tempfile::TempDir;
 
 fn fx(name: &str) -> Vec<u8> {
@@ -42,6 +47,11 @@ impl Env {
             env.add(name, name);
         }
         env
+    }
+
+    /// Another connection to the same database.
+    fn second(&self) -> Index {
+        Index::open(&self.db.path().join("index.sqlite")).unwrap()
     }
 
     fn path(&self, relative: &str) -> PathBuf {
@@ -228,6 +238,113 @@ fn progresso_oltre_una_transazione() {
     assert_eq!(env.count(), 1001);
 }
 
+/// The app lists and flags invoices from one thread while another scans.
+#[test]
+fn contrassegno_durante_la_scansione() {
+    const FILES: u64 = 2_000;
+    const CALLS: u64 = 50;
+    let env = Env::new();
+    let mut hashes = Vec::new();
+    for i in 0..FILES {
+        let bytes = ordinaria_numbered(&i.to_string());
+        env.write(&format!("{i:04}.xml"), &bytes);
+        let hash = Sha256::digest(&bytes);
+        hashes.push(hash.iter().map(|b| format!("{b:02x}")).collect::<String>());
+    }
+
+    let scanning = env.second();
+    let (ask, asked) = mpsc::channel();
+    let (finish, finished) = mpsc::channel::<()>();
+    let root = env.root.path();
+    let report = thread::scope(|scope| {
+        let scanner = scope.spawn(move || {
+            scan(root, &scanning, &mut |p| {
+                // As slow as a disk that is not local: a lock held while the
+                // files are read would last more than a second.
+                thread::sleep(Duration::from_millis(2));
+                if p.done % (FILES / CALLS) == 0 {
+                    // Fails if the assertions below did.
+                    let _ = ask.send(());
+                }
+                if p.done == FILES {
+                    // All the calls are made before the scan ends.
+                    let _ = finished.recv();
+                }
+                Continue(())
+            })
+            .unwrap()
+        });
+        // Dropped on failure too, so that the scan can end.
+        let finish = finish;
+        let mut calls = 0;
+        for hash in hashes.iter().step_by((FILES / CALLS) as usize) {
+            asked.recv().unwrap();
+            let start = Instant::now();
+            env.ix.set_flag(hash, true).unwrap();
+            let flagging = start.elapsed();
+            let start = Instant::now();
+            env.ix.query(&Filter::default(), 100, 0).unwrap();
+            let querying = start.elapsed();
+            let limit = Duration::from_secs(1);
+            assert!(flagging < limit, "set_flag: {flagging:?}");
+            assert!(querying < limit, "query: {querying:?}");
+            calls += 1;
+        }
+        assert_eq!(calls, CALLS);
+        drop(finish);
+        scanner.join().unwrap()
+    });
+    assert_eq!((report.added, report.errors.len()), (FILES, 0));
+    assert_eq!(env.count(), FILES);
+    assert_eq!(env.flagged(), CALLS);
+}
+
+#[test]
+fn scansione_interrotta_non_lascia_doppioni() {
+    const FILES: u64 = 600;
+    let env = Env::new();
+    for i in 0..FILES {
+        env.write(&format!("{i:04}.xml"), &ordinaria_numbered(&i.to_string()));
+    }
+    env.scan();
+    // Enough changes that some are written before the scan stops.
+    for i in 0..FILES {
+        let number = format!("{i}/BIS");
+        env.write(&format!("{i:04}.xml"), &ordinaria_numbered(&number));
+    }
+
+    // Stopped as if the program had been closed: nothing runs afterwards.
+    let reader = env.second();
+    let stopped = catch_unwind(AssertUnwindSafe(|| {
+        scan(env.root.path(), &env.ix, &mut |p| {
+            if p.done % 50 == 0 {
+                assert_eq!(reader.count(&Filter::default()).unwrap(), FILES);
+            }
+            if p.done == FILES {
+                resume_unwind(Box::new("stopped"));
+            }
+            Continue(())
+        })
+    }));
+    let reason = stopped.unwrap_err();
+    assert_eq!(reason.downcast_ref(), Some(&"stopped"));
+
+    assert!(env.text("/bis") > 0, "nothing was written");
+    assert!(env.text("/bis") < FILES, "everything was written");
+    let rows = reader.query(&Filter::default(), 1_000, 0).unwrap();
+    let mut paths: Vec<_> = rows.iter().map(|row| &row.path).collect();
+    paths.sort();
+    paths.dedup();
+    assert_eq!((rows.len() as u64, paths.len() as u64), (FILES, FILES));
+
+    // Stopped by the caller, then completed.
+    let r = scan(env.root.path(), &env.ix, &mut |_| Break(())).unwrap();
+    assert!(r.interrupted);
+    assert_eq!(env.count(), FILES);
+    env.scan();
+    assert_eq!((env.count(), env.text("/bis")), (FILES, FILES));
+}
+
 #[test]
 fn flag_sopravvive() {
     let env = Env::new();
@@ -275,6 +392,32 @@ fn pec_con_piu_copie() {
     env.remove("PEC/casella/x.xml");
     env.scan();
     assert!(env.column(from_pec).is_empty());
+}
+
+#[test]
+fn contenuti_scambiati_tra_due_file() {
+    let env = Env::new();
+    env.add("PEC/casella/x.xml", "ordinaria.xml");
+    env.add("z.xml", "lotto.xml");
+    env.scan();
+    env.add("PEC/casella/x.xml", "lotto.xml");
+    env.add("z.xml", "ordinaria.xml");
+    assert_eq!(env.scan().updated, 2);
+    assert_eq!(env.count(), 4);
+    let other = env.column("SELECT number FROM invoices WHERE NOT from_pec");
+    assert_eq!(other, ["42/A"]);
+}
+
+#[test]
+fn copia_modificata_una_resta() {
+    let env = Env::new();
+    env.add("PEC/casella/x.xml", "ordinaria.xml");
+    env.add("z.xml", "ordinaria.xml");
+    env.scan();
+    env.write("PEC/casella/x.xml", &ordinaria_numbered("999"));
+    env.scan();
+    let from_pec = "SELECT number || ' ' || from_pec FROM invoices ORDER BY number";
+    assert_eq!(env.column(from_pec), ["42/A 0", "999 1"]);
 }
 
 #[test]

@@ -21,7 +21,7 @@ use crate::model::{Container, DocFormat, InvoiceSummary, Party};
 /// Bump when tables change or when parsing/unwrapping accepts more or reads
 /// differently: files that have not changed, including those in error, are not
 /// read again. A database of another version is rebuilt by the next scan.
-const SCHEMA_VERSION: i64 = 5;
+const SCHEMA_VERSION: i64 = 6;
 
 /// How long to wait for another process that is using the database.
 const BUSY_TIMEOUT: Duration = Duration::from_secs(5);
@@ -91,14 +91,14 @@ const SCHEMA: &str = "
     CREATE INDEX IF NOT EXISTS files_hash ON files (content_hash, path);
     CREATE TABLE IF NOT EXISTS invoices (
         content_hash TEXT, body_index INTEGER, body_count INTEGER, format TEXT,
-        doc_type TEXT, number TEXT, date TEXT, year INTEGER, month INTEGER,
+        doc_type TEXT, number TEXT, number_key TEXT, date TEXT, year INTEGER, month INTEGER,
         supplier_name TEXT, supplier_id TEXT, supplier_vat_id TEXT, supplier_tax_code TEXT,
         customer_name TEXT, customer_id TEXT, customer_vat_id TEXT, customer_tax_code TEXT,
         causale TEXT, attachment_count INTEGER, has_xmldsig INTEGER NOT NULL,
         signed INTEGER, timestamped INTEGER, from_pec INTEGER, search TEXT,
         PRIMARY KEY (content_hash, body_index));
     CREATE INDEX IF NOT EXISTS invoices_order
-        ON invoices (date DESC, number DESC, content_hash, body_index);
+        ON invoices (date DESC, number_key DESC, content_hash, body_index);
     CREATE INDEX IF NOT EXISTS invoices_period ON invoices (year, month);
     CREATE INDEX IF NOT EXISTS invoices_supplier ON invoices (supplier_id);
     CREATE INDEX IF NOT EXISTS invoices_customer ON invoices (customer_id);
@@ -172,7 +172,7 @@ pub struct Filter {
 pub struct Row {
     pub content_hash: String,
     /// The first copy in alphabetical order, relative to the working folder
-    /// and `/` separated. Empty if a running scan has just dropped the file.
+    /// and `/` separated. Empty if there is none, which a scan never leaves.
     pub path: PathBuf,
     pub summary: InvoiceSummary,
     pub signed: bool,
@@ -206,16 +206,20 @@ pub(crate) enum FileStatus {
     Error,
 }
 
-/// A row of the `files` table.
-pub(crate) struct FileRecord<'a> {
+/// What was found in a file: its row of the `files` table and its invoices.
+pub(crate) struct FileRecord {
     /// Relative to the working folder, `/` separated.
-    pub path: &'a str,
+    pub path: String,
     /// `None` makes the next scan read the file again.
     pub stamp: Option<Stamp>,
-    pub content_hash: Option<&'a str>,
+    pub content_hash: Option<String>,
     pub container: Option<Container>,
     pub status: FileStatus,
-    pub error: Option<&'a str>,
+    pub error: Option<String>,
+    /// Whether the container is signed.
+    pub signed: bool,
+    pub timestamped: bool,
+    pub invoices: Vec<InvoiceSummary>,
 }
 
 pub struct Index {
@@ -301,7 +305,8 @@ impl Index {
     }
 
     /// A page of the invoices selected by the filter, newest first; those
-    /// without a date come last.
+    /// without a date come last. On the same day the highest number comes first,
+    /// comparing the digits in it as numbers.
     pub fn query(&self, f: &Filter, limit: u32, offset: u32) -> Result<Vec<Row>, IndexError> {
         let (condition, mut values) = where_clause(f);
         values.push(limit.into());
@@ -309,7 +314,7 @@ impl Index {
         // The last two columns make the pages stable.
         let sql = format!(
             "SELECT {ROW_COLUMNS} FROM invoices i WHERE {condition}
-             ORDER BY i.date DESC, i.number DESC, i.content_hash, i.body_index
+             ORDER BY i.date DESC, i.number_key DESC, i.content_hash, i.body_index
              LIMIT ? OFFSET ?"
         );
         let mut statement = self.connection.prepare(&sql)?;
@@ -475,8 +480,11 @@ impl Index {
     }
 
     /// Starts a transaction covering the writes made until it is committed.
+    /// Waits for its turn here: SQLite does not wait for one that has already
+    /// read when it comes to write.
     pub(crate) fn begin(&self) -> Result<Transaction<'_>, IndexError> {
-        Ok(self.connection.unchecked_transaction()?)
+        let behavior = TransactionBehavior::Immediate;
+        Ok(Transaction::new_unchecked(&self.connection, behavior)?)
     }
 
     /// Every known path with the stamp it had when it was last read.
@@ -495,7 +503,68 @@ impl Index {
         Ok(rows.collect::<Result<_, _>>()?)
     }
 
-    pub(crate) fn save_file(&self, file: &FileRecord) -> Result<(), IndexError> {
+    /// Writes a file and its invoices in place of what was known of its path.
+    /// To be called in a transaction.
+    pub(crate) fn save(&self, file: &FileRecord) -> Result<(), IndexError> {
+        let previous = self.hash_of(&file.path)?;
+        self.save_file(file)?;
+        if let Some(hash) = &file.content_hash {
+            for invoice in &file.invoices {
+                let signed = file.signed || invoice.has_xmldsig;
+                self.save_invoice(hash, invoice, signed, file.timestamped)?;
+            }
+        }
+        if previous != file.content_hash
+            && let Some(hash) = &previous
+        {
+            self.settle(hash)?;
+        }
+        Ok(())
+    }
+
+    /// Forgets a file, with its invoices if there is no other copy. To be called
+    /// in a transaction.
+    pub(crate) fn remove(&self, path: &str) -> Result<(), IndexError> {
+        let hash = self.hash_of(path)?;
+        self.connection
+            .prepare_cached("DELETE FROM files WHERE path = ?1")?
+            .execute([path])?;
+        match hash {
+            Some(hash) => self.settle(&hash),
+            None => Ok(()),
+        }
+    }
+
+    fn hash_of(&self, path: &str) -> Result<Option<String>, IndexError> {
+        let hash = self
+            .connection
+            .prepare_cached("SELECT content_hash FROM files WHERE path = ?1")?
+            .query_row([path], |row| row.get(0))
+            .optional()?;
+        Ok(hash.flatten())
+    }
+
+    /// Brings the invoices of a content in line with the files after one of them
+    /// ceased to hold it: drops them if it was the last, otherwise updates their
+    /// PEC origin.
+    fn settle(&self, content_hash: &str) -> Result<(), IndexError> {
+        self.connection
+            .prepare_cached(
+                "DELETE FROM invoices WHERE content_hash = ?1
+                 AND NOT EXISTS (SELECT 1 FROM files f WHERE f.content_hash = ?1)",
+            )?
+            .execute([content_hash])?;
+        self.connection
+            .prepare_cached(concat!(
+                "UPDATE invoices SET from_pec = NOT from_pec
+                 WHERE content_hash = ?1 AND from_pec <> ",
+                from_pec!("?1")
+            ))?
+            .execute([content_hash])?;
+        Ok(())
+    }
+
+    fn save_file(&self, file: &FileRecord) -> Result<(), IndexError> {
         let container = file.container.map(|c| match c {
             Container::Xml => "xml",
             Container::P7m => "p7m",
@@ -525,7 +594,7 @@ impl Index {
     }
 
     /// Writes one invoice body; the file holding it must be saved first.
-    pub(crate) fn save_invoice(
+    fn save_invoice(
         &self,
         content_hash: &str,
         invoice: &InvoiceSummary,
@@ -536,15 +605,15 @@ impl Index {
         self.connection
             .prepare_cached(concat!(
                 "INSERT OR REPLACE INTO invoices
-                 (content_hash, body_index, body_count, format, doc_type, number, date,
-                  year, month, supplier_name, supplier_id, supplier_vat_id,
+                 (content_hash, body_index, body_count, format, doc_type, number,
+                  number_key, date, year, month, supplier_name, supplier_id, supplier_vat_id,
                   supplier_tax_code, customer_name, customer_id, customer_vat_id,
                   customer_tax_code, causale, attachment_count, has_xmldsig, signed,
                   timestamped, from_pec, search)
                  VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14,
-                  ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22, ",
+                  ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23, ",
                 from_pec!("?1"),
-                ", ?23)"
+                ", ?24)"
             ))?
             .execute(params![
                 content_hash,
@@ -553,6 +622,7 @@ impl Index {
                 format_name(invoice.format),
                 invoice.doc_type,
                 invoice.number,
+                number_key(&invoice.number),
                 invoice.date.map(|d| d.to_string()),
                 invoice.date.map(|d| d.year()),
                 invoice.date.map(|d| d.month()),
@@ -571,26 +641,6 @@ impl Index {
                 timestamped,
                 search_text(invoice),
             ])?;
-        Ok(())
-    }
-
-    pub(crate) fn remove_file(&self, path: &str) -> Result<(), IndexError> {
-        self.connection
-            .prepare_cached("DELETE FROM files WHERE path = ?1")?
-            .execute([path])?;
-        Ok(())
-    }
-
-    /// Brings the invoices in line with the files: drops those left without
-    /// any file and updates the PEC origin of the others.
-    pub(crate) fn prune(&self) -> Result<(), IndexError> {
-        self.connection.execute_batch(concat!(
-            "DELETE FROM invoices WHERE NOT EXISTS
-                 (SELECT 1 FROM files f WHERE f.content_hash = invoices.content_hash);
-             UPDATE invoices SET from_pec = NOT from_pec WHERE from_pec <> ",
-            from_pec!("invoices.content_hash"),
-            ";"
-        ))?;
         Ok(())
     }
 }
@@ -855,7 +905,8 @@ pub(crate) fn fits(invoices: &[InvoiceSummary]) -> bool {
     })
 }
 
-/// Bytes of all the texts that `save_invoice` writes, without making them.
+/// Bytes of all the texts that `save_invoice` writes, without making the long
+/// ones.
 fn stored_text(invoice: &InvoiceSummary) -> usize {
     let lower = |text: &str| -> usize {
         let chars = text.chars().flat_map(char::to_lowercase);
@@ -879,6 +930,7 @@ fn stored_text(invoice: &InvoiceSummary) -> usize {
         // The first text of `search`, without separator.
         + invoice.number.len()
         + lower(&invoice.number)
+        + number_key(&invoice.number).len()
         + party(&invoice.supplier)
         + party(&invoice.customer)
         + invoice.causale.as_deref().map_or(0, twice)
@@ -900,6 +952,31 @@ fn party_id(party: &Party) -> String {
         .unwrap_or_else(|| party.name.to_lowercase())
 }
 
+/// Text that sorts as the number does when its digits are read as numbers and
+/// case is ignored: "FT 2" before "ft 10".
+fn number_key(number: &str) -> String {
+    /// Digits a run is padded to: the longest number allowed by the format.
+    const WIDTH: usize = 20;
+    let mut key = String::new();
+    let mut rest = number;
+    while !rest.is_empty() {
+        let digits = rest.len() - rest.trim_start_matches(|c: char| c.is_ascii_digit()).len();
+        let (run, after) = rest.split_at(digits);
+        if !run.is_empty() {
+            key.extend(std::iter::repeat_n('0', WIDTH.saturating_sub(run.len())));
+            key.push_str(run);
+        }
+        let (text, after) = after.split_at(
+            after
+                .find(|c: char| c.is_ascii_digit())
+                .unwrap_or(after.len()),
+        );
+        key.push_str(&text.to_lowercase());
+        rest = after;
+    }
+    key
+}
+
 /// What the text filter looks into, in lower case.
 fn search_text(invoice: &InvoiceSummary) -> String {
     let parties = [&*invoice.supplier, &*invoice.customer];
@@ -918,6 +995,19 @@ mod tests {
     use std::sync::Arc;
 
     use super::*;
+
+    #[test]
+    fn number_keys() {
+        let zeros = |n| "0".repeat(n);
+        assert_eq!(number_key(""), "");
+        assert_eq!(number_key("Ft È"), "ft è");
+        assert_eq!(
+            number_key("FT 07/B2"),
+            format!("ft {}7/b{}2", zeros(19), zeros(19))
+        );
+        // Longer than allowed: kept whole.
+        assert_eq!(number_key(&"9".repeat(30)), "9".repeat(30));
+    }
 
     #[test]
     fn the_size_of_the_stored_text_is_exact() {
@@ -967,6 +1057,7 @@ mod tests {
             "format",
             "doc_type",
             "number",
+            "number_key",
             "date",
             "supplier_name",
             "supplier_id",

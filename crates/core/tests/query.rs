@@ -179,6 +179,32 @@ fn ordinamento() {
 }
 
 #[test]
+fn numeri_in_ordine_naturale() {
+    let env = Env::new();
+    let add = |numbers: &[&str]| {
+        for number in numbers {
+            let path = format!("{}.xml", number.replace(['/', ' '], "-"));
+            env.write(&path, invoice(ALFA, ROSSI, number, "2026-01-01").as_bytes());
+        }
+        env.scan();
+    };
+    add(&["9", "10", "FT 2", "FT 10", "A/100", "A/20"]);
+    assert_eq!(
+        env.numbers(Filter::default()),
+        ["FT 10", "FT 2", "A/100", "A/20", "10", "9"]
+    );
+
+    // Ignoring case and leading zeros.
+    add(&["ft 3", "a/0050"]);
+    assert_eq!(
+        env.numbers(Filter::default()),
+        [
+            "FT 10", "ft 3", "FT 2", "A/100", "a/0050", "A/20", "10", "9"
+        ]
+    );
+}
+
+#[test]
 fn filtri() {
     let env = Env::dataset();
     assert_eq!(env.numbers(year(2026)), ["7", "43/A", "42/A"]);
@@ -393,8 +419,7 @@ fn riga_con_tutti_i_dati() {
     assert!(xmldsig.summary.has_xmldsig && xmldsig.signed && !xmldsig.from_pec);
 }
 
-/// A scan commits in batches and drops the replaced invoices only at the end,
-/// so a reader can see an invoice whose file is already gone.
+/// A scan never leaves such an invoice, but the list must survive one.
 #[test]
 fn riga_senza_file_non_e_un_errore() {
     let env = Env::dataset();
