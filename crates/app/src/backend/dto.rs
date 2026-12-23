@@ -290,11 +290,11 @@ pub enum AttachmentPreview {
 #[serde(rename_all = "camelCase")]
 pub struct Attachment {
     pub index: u32,
-    /// As written by the sender, without what would disguise it.
+    /// The name that an export gives to its file, unless it is taken.
     pub name: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub format: Option<String>,
-    /// Bytes as stored in the invoice, which are those that are exported.
+    /// Bytes of the content, expanded if it was compressed; 0 if it cannot be read.
     pub size: u64,
     pub preview: AttachmentPreview,
 }

@@ -5,8 +5,8 @@ use std::path::Path;
 use chrono::{DateTime, SecondsFormat, Utc};
 use invoice_core::{
     Integrity, SIGNATURE_NOTES, SignatureInfo, SignatureKind, TimestampInfo, View,
-    inspect_attachments, is_control_or_bidi, read_attachment_within, render, safe_file_name,
-    stored_attachments, unwrap_file, verify, write_new_file,
+    inspect_attachments, is_control_or_bidi, list_attachments, read_attachment,
+    read_attachment_within, render, safe_file_name, unwrap_file, verify, write_new_file,
 };
 
 use super::dto::{
@@ -79,17 +79,12 @@ impl Backend {
         Ok(found
             .into_iter()
             .map(|attachment| {
-                let info = attachment.info;
-                let format = info.format.map(|format| clean(&format));
-                let mut name = clean(&info.name);
-                if name.is_empty() {
-                    name = safe_file_name("", format.as_deref(), info.index);
-                }
+                let format = attachment.format.map(|format| clean(&format));
                 Attachment {
-                    index: info.index,
-                    name,
+                    index: attachment.index,
+                    name: attachment.file_name,
                     format,
-                    size: info.size,
+                    size: attachment.size,
                     preview: match recognised(&attachment.head) {
                         Some("application/pdf") => AttachmentPreview::Pdf,
                         Some(_) => AttachmentPreview::Image,
@@ -112,7 +107,7 @@ impl Backend {
     }
 
     /// Writes new files in `folder`, which the user chose: all the attachments
-    /// or those of `indexes`, as they are stored in the invoice.
+    /// or those of `indexes`, each as it is listed and shown.
     pub fn export_attachments(
         &self,
         id: &InvoiceId,
@@ -124,28 +119,25 @@ impl Backend {
             return Err(AppError::new("cartella", "La cartella scelta non c'è più."));
         }
         let xml = self.xml(&id.hash)?;
-        let stored = stored_attachments(&xml, id.body)?;
-        let listed = inspect_attachments(&xml, id.body, 0)?;
+        let listed = list_attachments(&xml, id.body)?;
 
         let mut report = AttachmentExport {
             written: Vec::new(),
             failed: Vec::new(),
         };
         let wanted = |index: u32| indexes.is_none_or(|wanted| wanted.contains(&index));
-        for ((attachment, listed), index) in stored.into_iter().zip(&listed).zip(0..) {
-            if !wanted(index) {
-                continue;
-            }
-            let written = match attachment {
+        // One at a time: a ZIP can expand to much more than the invoice.
+        for info in listed.iter().filter(|info| wanted(info.index)) {
+            let written = match read_attachment(&xml, id.body, info.index) {
                 Ok(attachment) => write_new_file(folder, &attachment.file_name, &attachment.bytes)
                     .map_err(|_| "Impossibile scrivere il file."),
-                Err(_) => Err("Il contenuto dell'allegato non è leggibile."),
+                Err(_) => Err("Il contenuto dell'allegato non è leggibile o è troppo grande."),
             };
             match written {
                 Ok(path) => report.written.push(path.to_string_lossy().into_owned()),
                 Err(message) => report.failed.push(FailedAttachment {
-                    index,
-                    name: clean(&listed.info.name),
+                    index: info.index,
+                    name: safe_file_name(&info.name, info.format.as_deref(), info.index),
                     message: message.into(),
                 }),
             }

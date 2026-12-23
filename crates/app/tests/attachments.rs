@@ -116,7 +116,7 @@ fn l_elenco_dice_nome_formato_e_dimensione() {
     assert_eq!(
         listed(&app, &id),
         json!([
-            { "index": 0, "name": "fatt?fdp.exe", "format": "PDF", "size": 8, "preview": "pdf" },
+            { "index": 0, "name": "fattfdp.exe", "format": "PDF", "size": 8, "preview": "pdf" },
             { "index": 1, "name": "rotto", "size": 0, "preview": "none" },
         ])
     );
@@ -191,12 +191,10 @@ fn oltre_50_mb_non_si_mostra_ma_si_esporta() {
 }
 
 #[test]
-fn l_esportazione_non_sovrascrive_e_non_scompatta() {
-    let zip = zip_of("x", PDF);
+fn l_esportazione_non_sovrascrive() {
     let all = [
         attachment("nome.pdf", None, PDF),
         attachment("nome.pdf", None, PNG),
-        attachment("compresso.pdf", Some("ZIP"), &zip),
     ];
     let (lab, app, id) = open(&all.concat());
     let folder = chosen(&lab);
@@ -206,17 +204,59 @@ fn l_esportazione_non_sovrascrive_e_non_scompatta() {
         .backend
         .export_attachments(&id, None, folder.to_str().unwrap())
         .unwrap();
-    assert_eq!(report.written.len(), 3);
+    assert_eq!(report.written.len(), 2);
     assert_eq!(report.failed.len(), 0);
-    assert_eq!(
-        names(&folder),
-        ["compresso.zip", "nome (2).pdf", "nome (3).pdf", "nome.pdf"]
-    );
+    assert_eq!(names(&folder), ["nome (2).pdf", "nome (3).pdf", "nome.pdf"]);
     let read = |name: &str| fs::read(folder.join(name)).unwrap();
     assert_eq!(read("nome.pdf"), b"dell'utente");
     assert_eq!(read("nome (2).pdf"), PDF);
     assert_eq!(read("nome (3).pdf"), PNG);
-    assert_eq!(read("compresso.zip"), zip);
+}
+
+#[test]
+fn elenco_anteprima_ed_esportazione_dicono_la_stessa_cosa() {
+    let two = {
+        let options = SimpleFileOptions::default();
+        let mut writer = ZipWriter::new(Cursor::new(Vec::new()));
+        for name in ["a", "b"] {
+            writer.start_file(name, options).unwrap();
+            writer.write_all(PDF).unwrap();
+        }
+        writer.finish().unwrap().into_inner()
+    };
+    let with_format = |name: &str, format: &str, data: &[u8]| {
+        attachment(name, Some("ZIP"), data).replace(
+            "<AlgoritmoCompressione>",
+            &format!("<FormatoAttachment>{format}</FormatoAttachment><AlgoritmoCompressione>"),
+        )
+    };
+    let all = [
+        with_format("fattura", "PDF", &zip_of("x", PDF)),
+        with_format("foto.zip", "ZIP", &zip_of("x", PNG)),
+        with_format("due.pdf", "PDF", &two),
+    ];
+    let (lab, app, id) = open(&all.concat());
+    assert_eq!(
+        listed(&app, &id),
+        json!([
+            { "index": 0, "name": "fattura.pdf", "format": "PDF", "size": PDF.len(), "preview": "pdf" },
+            { "index": 1, "name": "foto", "size": PNG.len(), "preview": "image" },
+            { "index": 2, "name": "due.zip", "format": "ZIP", "size": two.len(), "preview": "none" },
+        ])
+    );
+    let folder = chosen(&lab);
+    let report = app
+        .backend
+        .export_attachments(&id, None, folder.to_str().unwrap())
+        .unwrap();
+    assert_eq!(report.failed.len(), 0);
+    for (index, (name, content)) in
+        (0..).zip([("fattura.pdf", PDF), ("foto", PNG), ("due.zip", &two[..])])
+    {
+        assert_eq!(fs::read(folder.join(name)).unwrap(), content, "{name}");
+        let shown = app.backend.attachment_data(&id, index).unwrap();
+        assert_eq!((shown.name.as_str(), &shown.bytes[..]), (name, content));
+    }
 }
 
 #[test]
@@ -272,22 +312,30 @@ fn un_nome_ostile_resta_nella_cartella_scelta() {
 }
 
 #[test]
-fn quelli_che_non_si_possono_scrivere_sono_detti() {
-    let xml = format!(
-        "<Allegati><NomeAttachment>rotto</NomeAttachment><Attachment>%%</Attachment></Allegati>{}",
-        attachment("buono", None, b"1")
-    );
-    let (lab, app, id) = open(&xml);
+fn quelli_che_non_si_possono_estrarre_sono_detti_e_gli_altri_scritti() {
+    let bomb = zip_of("x", &vec![0; 200 * 1024 * 1024 + 1]);
+    let all = [
+        "<Allegati><NomeAttachment>rotto</NomeAttachment><Attachment>%%</Attachment></Allegati>"
+            .to_string(),
+        attachment("finto.pdf", Some("ZIP"), b"non e uno zip"),
+        attachment("bomba", Some("ZIP"), &bomb),
+        attachment("buono", None, b"1"),
+    ];
+    let (lab, app, id) = open(&all.concat());
     let folder = chosen(&lab);
     let report = app
         .backend
-        .export_attachments(&id, Some(&[0, 1, 9]), folder.to_str().unwrap())
+        .export_attachments(&id, Some(&[0, 1, 2, 3, 9]), folder.to_str().unwrap())
         .unwrap();
+    assert_eq!(names(&folder), ["buono"]);
     assert_eq!(report.written.len(), 1);
+    let unreadable = "Il contenuto dell'allegato non è leggibile o è troppo grande.";
     assert_eq!(
         json!(report.failed),
         json!([
-            { "index": 0, "name": "rotto", "message": "Il contenuto dell'allegato non è leggibile." },
+            { "index": 0, "name": "rotto", "message": unreadable },
+            { "index": 1, "name": "finto.pdf", "message": unreadable },
+            { "index": 2, "name": "bomba", "message": unreadable },
             { "index": 9, "name": "", "message": "L'allegato non esiste." },
         ])
     );

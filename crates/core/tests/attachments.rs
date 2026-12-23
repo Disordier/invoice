@@ -4,7 +4,7 @@ use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
 use invoice_core::{
     AttachmentError, AttachmentInfo, ParseError, inspect_attachments, list_attachments,
-    read_attachment, read_attachment_within, safe_file_name, stored_attachments,
+    read_attachment, read_attachment_within, safe_file_name,
 };
 use zip::write::SimpleFileOptions;
 use zip::{CompressionMethod, ZipWriter};
@@ -421,51 +421,53 @@ fn the_less_known_device_names_of_windows_are_escaped() {
 }
 
 #[test]
-fn inspecting_gives_the_first_bytes_of_what_reading_would_give() {
-    let zip = zip_of(&[("a.pdf", b"%PDF-1.4 rest")]);
+fn inspecting_tells_what_reading_would_give() {
+    let zip = zip_of(&[("x", b"%PDF-1.4 rest")]);
     let two = zip_of(&[("a.pdf", b"%PDF-1.4"), ("b.pdf", b"%PDF-1.4")]);
     let xml = invoice_of(&[
         ("uno", None, b"%PDF-1.7 rest"),
-        ("due.zip", Some("ZIP"), &zip),
-        ("tre.zip", Some("ZIP"), &two),
-        ("rotto.zip", Some("ZIP"), b"not a zip"),
+        ("due.pdf", Some("ZIP"), &zip),
+        ("tre.zip", Some("ZIP"), &zip),
+        ("quattro.pdf", Some("ZIP"), &two),
         ("corto", None, b"ab"),
     ]);
     let found = inspect_attachments(&xml, 0, 5).unwrap();
-    let heads: Vec<_> = found.iter().map(|a| a.head.as_slice()).collect();
-    assert_eq!(
-        heads,
-        [&b"%PDF-"[..], b"%PDF-", b"PK\x03\x04\x14", b"", b"ab"]
-    );
-    let infos: Vec<_> = found.into_iter().map(|a| a.info).collect();
-    assert_eq!(infos, list_attachments(&xml, 0).unwrap());
+    for (index, seen) in (0..).zip(&found) {
+        let read = read_attachment(&xml, 0, index).unwrap();
+        assert_eq!(seen.index, index);
+        assert_eq!(seen.file_name, read.file_name, "{index}");
+        assert_eq!(seen.size, read.bytes.len() as u64, "{index}");
+        assert_eq!(seen.head, read.bytes[..read.bytes.len().min(5)], "{index}");
+    }
+    assert_eq!(found.len(), 5);
 }
 
 #[test]
-fn what_is_stored_is_not_expanded() {
-    let zip = zip_of(&[("a.pdf", b"%PDF-1.4 rest")]);
-    let mut xml = invoice_of(&[("fattura.pdf", Some("ZIP"), &zip), ("nota", None, b"ciao")]);
-    let broken =
-        "<Allegati><NomeAttachment>x</NomeAttachment><Attachment>%</Attachment></Allegati>";
-    let at = xml
-        .windows(29)
-        .position(|w| w == b"</FatturaElettronicaBody></Fa")
-        .unwrap();
-    xml.splice(at..at, broken.bytes());
+fn the_format_told_is_that_of_what_reading_would_give() {
+    let zip = zip_of(&[("x", b"ciao")]);
+    let two = zip_of(&[("a", b"1"), ("b", b"2")]);
+    let with_format = |algorithm: &str, format: &str, data: &[u8]| {
+        let xml = invoice(&format!(
+            "<NomeAttachment>n</NomeAttachment><FormatoAttachment>{format}</FormatoAttachment>\
+             <AlgoritmoCompressione>{algorithm}</AlgoritmoCompressione>\
+             <Attachment>{}</Attachment>",
+            STANDARD.encode(data)
+        ));
+        inspect_attachments(&xml, 0, 0).unwrap().remove(0).format
+    };
+    assert_eq!(with_format("ZIP", "PDF", &zip).as_deref(), Some("PDF"));
+    // The format of the envelope is not that of its content.
+    assert_eq!(with_format("ZIP", "zip", &zip), None);
+    assert_eq!(with_format("ZIP", "PDF", &two).as_deref(), Some("ZIP"));
+    assert_eq!(with_format("RAR", "PDF", b"x").as_deref(), Some("PDF"));
+}
 
-    let stored = stored_attachments(&xml, 0).unwrap();
-    assert_eq!(stored.len(), 3);
-    let first = stored[0].as_ref().unwrap();
-    assert_eq!(
-        (first.file_name.as_str(), &first.bytes),
-        ("fattura.zip", &zip)
-    );
-    let second = stored[1].as_ref().unwrap();
-    assert_eq!(
-        (second.file_name.as_str(), &second.bytes[..]),
-        ("nota", &b"ciao"[..])
-    );
-    assert!(matches!(stored[2], Err(AttachmentError::Decode(_))));
+#[test]
+fn inspecting_what_cannot_be_read_gives_nothing_of_it() {
+    let xml = invoice_of(&[("rotto.pdf", Some("ZIP"), b"not a zip")]);
+    let found = inspect_attachments(&xml, 0, 5).unwrap().remove(0);
+    assert_eq!((found.file_name.as_str(), found.size), ("rotto.pdf", 0));
+    assert!(found.head.is_empty());
 }
 
 #[test]

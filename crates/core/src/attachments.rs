@@ -2,7 +2,7 @@
 //! from the sender and are treated as hostile: nothing here touches the disk,
 //! and names inside a ZIP are never used.
 
-use std::io::{Cursor, Read};
+use std::io::{self, Cursor, Read, Write};
 
 use roxmltree::Node;
 use zip::{CompressionMethod, ZipArchive};
@@ -75,74 +75,107 @@ pub fn list_attachments(
     })
 }
 
-/// What can be told of an attachment without taking all of it out.
+/// What [`read_attachment`] would give for an attachment, without holding it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct InspectedAttachment {
-    pub info: AttachmentInfo,
+    /// Zero-based position within the body.
+    pub index: u32,
+    /// Safe to use as the name of a new file.
+    pub file_name: String,
+    /// As declared by the sender, unless it is not that of the content.
+    pub format: Option<String>,
+    /// Length of the content; 0 if it cannot be read.
+    pub size: u64,
+    /// The first bytes of the content; empty if it cannot be read.
     pub head: Vec<u8>,
 }
 
-/// Like [`list_attachments`], with the first `head_len` bytes of what
-/// [`read_attachment`] would give, to tell what each one holds. Of a ZIP only
-/// that much is expanded. The head is empty if the content cannot be read.
+/// Tells of each attachment of a body what [`read_attachment`] would give, with
+/// the first `head_len` bytes of it, to see what it holds. A ZIP is expanded to
+/// count its content, which is not kept.
 pub fn inspect_attachments(
     xml: &[u8],
     body_index: u32,
     head_len: usize,
 ) -> Result<Vec<InspectedAttachment>, AttachmentError> {
-    with_attachments(xml, body_index, |nodes| {
-        Ok(nodes
-            .iter()
-            .zip(0..)
-            .map(|(&node, index)| {
-                let bytes = data(node).ok();
-                let size = bytes.as_ref().map_or(0, |bytes| bytes.len() as u64);
-                let head = bytes.and_then(|bytes| head_of(node, bytes, head_len));
-                InspectedAttachment {
-                    info: info(node, index, size),
-                    head: head.unwrap_or_default(),
-                }
-            })
-            .collect())
-    })
+    inspect_with_limit(xml, body_index, head_len, MAX_DECOMPRESSED)
 }
 
-fn head_of(node: Node, mut bytes: Vec<u8>, len: usize) -> Option<Vec<u8>> {
-    if zipped(node) {
-        let mut archive = ZipArchive::new(Cursor::new(bytes.as_slice())).ok()?;
-        if let [only] = files_of(&mut archive).ok()?[..] {
-            let mut head = Vec::new();
-            let entry = archive.by_index(only).ok()?;
-            entry.take(len as u64).read_to_end(&mut head).ok()?;
-            return Some(head);
-        }
-    }
-    bytes.truncate(len);
-    Some(bytes)
-}
-
-/// The attachments as they are in the invoice, in order: what is compressed
-/// stays so. One that cannot be decoded does not stop the others.
-pub fn stored_attachments(
+fn inspect_with_limit(
     xml: &[u8],
     body_index: u32,
-) -> Result<Vec<Result<Attachment, AttachmentError>>, AttachmentError> {
+    head_len: usize,
+    limit: u64,
+) -> Result<Vec<InspectedAttachment>, AttachmentError> {
     with_attachments(xml, body_index, |nodes| {
         Ok(nodes
             .iter()
             .zip(0..)
-            .map(|(&node, index)| {
-                let name = field(node, "NomeAttachment").unwrap_or_default();
-                let format = field(node, "FormatoAttachment");
-                let mut file_name = safe_file_name(&name, format.as_deref(), index);
-                if zipped(node) {
-                    file_name = with_zip_extension(file_name);
-                }
-                let bytes = data(node)?;
-                Ok(Attachment { file_name, bytes })
-            })
+            .map(|(&node, index)| inspect(node, index, head_len, limit))
             .collect())
     })
+}
+
+fn inspect(node: Node, index: u32, head_len: usize, limit: u64) -> InspectedAttachment {
+    let name = field(node, "NomeAttachment").unwrap_or_default();
+    let mut format = field(node, "FormatoAttachment");
+    let mut file_name = safe_file_name(&name, format.as_deref(), index);
+    let mut content = Head {
+        first: Vec::new(),
+        wanted: head_len,
+    };
+    let mut size = 0;
+    if let Ok(bytes) = data(node) {
+        // What a file that is handed over as it is holds.
+        let mut as_it_is = false;
+        if !zipped(node) {
+            as_it_is = true;
+        } else {
+            match single_file(&bytes, limit, &mut content) {
+                Ok(Some(expanded)) => {
+                    size = expanded;
+                    file_name = expanded_name(&name, format.as_deref(), index);
+                    format = format.filter(|format| !format.eq_ignore_ascii_case("zip"));
+                }
+                Ok(None) => {
+                    as_it_is = true;
+                    file_name = with_zip_extension(file_name);
+                    format = Some("ZIP".into());
+                }
+                Err(_) => content.first.clear(),
+            }
+        }
+        if as_it_is {
+            content.first = bytes[..bytes.len().min(head_len)].to_vec();
+            size = bytes.len() as u64;
+        }
+    }
+    InspectedAttachment {
+        index,
+        file_name,
+        format,
+        size,
+        head: content.first,
+    }
+}
+
+/// Keeps the first bytes of what is written to it.
+struct Head {
+    first: Vec<u8>,
+    wanted: usize,
+}
+
+impl Write for Head {
+    fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+        let room = self.wanted - self.first.len();
+        self.first
+            .extend_from_slice(&bytes[..bytes.len().min(room)]);
+        Ok(bytes.len())
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        Ok(())
+    }
 }
 
 /// Like [`read_attachment`], refusing what is larger than `limit` bytes before
@@ -206,8 +239,9 @@ fn extract(node: Node, index: u32, limit: u64) -> Result<Attachment, AttachmentE
     if !zipped(node) {
         return Ok(Attachment { file_name, bytes });
     }
-    Ok(match single_file(&bytes, limit)? {
-        Some(content) => Attachment {
+    let mut content = Vec::new();
+    Ok(match single_file(&bytes, limit, &mut content)? {
+        Some(_) => Attachment {
             file_name: expanded_name(&name, format, index),
             bytes: content,
         },
@@ -259,9 +293,14 @@ fn data(node: Node) -> Result<Vec<u8>, AttachmentError> {
     b64::decode(encoded.as_bytes()).ok_or_else(broken)
 }
 
-/// The content of the only file in the ZIP, or `None` if it holds several.
-/// Every file must be readable, even when the ZIP is handed over as it is.
-fn single_file(zip: &[u8], limit: u64) -> Result<Option<Vec<u8>>, AttachmentError> {
+/// Writes to `out` the content of the only file in the ZIP and returns its
+/// length, or `None` if the ZIP holds several. Every file must be readable,
+/// even when the ZIP is handed over as it is.
+fn single_file(
+    zip: &[u8],
+    limit: u64,
+    out: &mut impl Write,
+) -> Result<Option<u64>, AttachmentError> {
     let broken = || AttachmentError::Decode(BAD_ZIP.into());
     let mut archive = ZipArchive::new(Cursor::new(zip)).map_err(|_| broken())?;
 
@@ -272,17 +311,15 @@ fn single_file(zip: &[u8], limit: u64) -> Result<Option<Vec<u8>>, AttachmentErro
         return Ok(None);
     }
     // The size in the header is the sender's claim: count what comes out.
-    let mut content = Vec::new();
-    archive
+    let mut entry = archive
         .by_index(first)
         .map_err(|_| broken())?
-        .take(limit + 1)
-        .read_to_end(&mut content)
-        .map_err(|_| broken())?;
-    if content.len() as u64 > limit {
+        .take(limit + 1);
+    let length = io::copy(&mut entry, out).map_err(|_| broken())?;
+    if length > limit {
         return Err(AttachmentError::Decode(TOO_LARGE.into()));
     }
-    Ok(Some(content))
+    Ok(Some(length))
 }
 
 /// The files of a ZIP, which must all be readable.
@@ -504,6 +541,19 @@ mod tests {
         let xml = zeros(1000, None);
         assert_eq!(read_with_limit(&xml, 0, 0, 1000).unwrap().bytes.len(), 1000);
         assert!(too_large(read_with_limit(&xml, 0, 0, 999)));
+    }
+
+    #[test]
+    fn inspects_up_to_the_limit_and_not_beyond() {
+        let xml = zeros(1000, None);
+        let size = |limit| {
+            inspect_with_limit(&xml, 0, 4, limit)
+                .unwrap()
+                .remove(0)
+                .size
+        };
+        assert_eq!(size(1000), 1000);
+        assert_eq!(size(999), 0);
     }
 
     #[test]
