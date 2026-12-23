@@ -172,6 +172,7 @@ test('the reset is asked, and says what is not touched', async () => {
   for (const kept of ['fogli di stile importati', 'indice', 'contrassegni', 'file delle fatture']) {
     expect(text).toContain(kept);
   }
+  expect(text).toContain("La posizione dell'ultima cartella resta memorizzata solo fino all'apertura di un'altra");
   await click(answer('Annulla'));
   expect(api.resetSettings).not.toHaveBeenCalled();
   expect(document.activeElement).toBe(inDialog('Ripristina impostazioni predefinite'));
@@ -266,4 +267,66 @@ test('a message of before is not repeated inside the settings', async () => {
   api.openFolder.mockRejectedValue({ code: 'cartella', message: 'Di prima.' });
   await click(inDialog('Cambia…'));
   expect(within(dialog()).getByRole('alert').textContent).toContain('Di prima.');
+});
+
+test('while the reset waits nothing else is asked, and after a failure the button has the focus', async () => {
+  const api = spyApi();
+  const reset = deferred<void>();
+  api.resetSettings.mockReturnValue(reset.promise);
+  await openSettings(api);
+  await click(inDialog('Ripristina impostazioni predefinite'));
+  await click(answer('Ripristina'));
+
+  expect(within(dialog()).getByRole('status').textContent).toContain('Ripristino in corso');
+  for (const name of ['Cambia…', 'Importa…', 'Rimuovi «Foglio di prova»', 'Ripristina impostazioni predefinite']) {
+    expect(inDialog(name).matches(':disabled')).toBe(true);
+  }
+  expect(theme().matches(':disabled')).toBe(true);
+
+  reset.reject({ code: 'impostazioni', message: "Errore nell'archivio." });
+  await settle();
+  expect(within(dialog()).queryByRole('status')).toBeNull();
+  expect(theme().matches(':disabled')).toBe(false);
+  expect(document.activeElement).toBe(inDialog('Ripristina impostazioni predefinite'));
+});
+
+test('a print that was being prepared says nothing after a reset', async () => {
+  for (const outcome of ['fails', 'leaves one out'] as const) {
+    const api = spyApi();
+    const print = deferred<{ leftOut: number }>();
+    api.printInvoices.mockReturnValue(print.promise);
+    const { app, unmount } = await renderApp(api);
+    await click(good()[0]!);
+    void app.askPrint([app.current!.id]);
+    await settle();
+    await click(screen.getByRole('button', { name: 'Impostazioni' }));
+    await click(inDialog('Ripristina impostazioni predefinite'));
+    await click(answer('Ripristina'));
+
+    if (outcome === 'fails') print.reject({ code: 'nessuna_cartella', message: 'Nessuna cartella aperta.' });
+    else print.resolve({ leftOut: 1 });
+    await settle();
+    expect(screen.queryByRole('alert'), outcome).toBeNull();
+    unmount();
+  }
+});
+
+test('a removed stylesheet goes also if the list cannot be read again', async () => {
+  const api = await withSheetInUse();
+  api.stylesheets.mockRejectedValue({ code: 'impostazioni', message: "Errore nell'archivio." });
+  await click(inDialog('Rimuovi «Foglio di prova»'));
+  await click(answer('Rimuovi'));
+  expect(sheets()).toEqual([]);
+  expect(view().value).toBe('semplificata');
+  expect(api.renderInvoice).toHaveBeenLastCalledWith(expect.anything(), { kind: 'semplificata' });
+  expect(within(dialog()).getByRole('alert').textContent).toContain("Errore nell'archivio.");
+});
+
+test('an imported stylesheet is there also if the list cannot be read again', async () => {
+  const api = spyApi();
+  await openSettings(api);
+  api.stylesheets.mockRejectedValue({ code: 'impostazioni', message: "Errore nell'archivio." });
+  await click(inDialog('Importa…'));
+  expect(sheets()).toEqual(['Foglio di prova', 'Ministeriale']);
+  expect(within(dialog()).getByRole('alert').textContent).toContain("Errore nell'archivio.");
 });

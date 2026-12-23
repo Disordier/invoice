@@ -1,4 +1,5 @@
 <script lang="ts">
+  import DialogButton from './components/DialogButton.svelte';
   import Icon from './components/Icon.svelte';
   import InvoiceList from './components/InvoiceList.svelte';
   import Preview from './components/Preview.svelte';
@@ -33,6 +34,11 @@
       <div class="m-auto"><span class="loading loading-spinner loading-lg" aria-label="Caricamento"></span></div>
     {/if}
   {:else if app.library.folder === undefined && !folderProblem}
+    <!-- There is no bar yet: what does not need a folder is reached from here. -->
+    <div class="flex justify-end gap-1 px-2 py-1.5">
+      <DialogButton {app} dialog="settings" />
+      <DialogButton {app} dialog="about" />
+    </div>
     <main class="m-auto flex max-w-md flex-col items-center gap-6 p-6 text-center">
       <Icon name="folder" class="size-16 text-primary" />
       <h1 class="text-2xl font-semibold">Scegli la cartella delle fatture</h1>

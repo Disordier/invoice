@@ -18,22 +18,29 @@
     asked = true;
     return action();
   }
-  let resetButton: HTMLButtonElement;
+  let resetButton: HTMLButtonElement | undefined = $state();
+  /** While the reset waits for the scan to stop. */
+  let busy = $state(false);
 
   async function cancel() {
     resetting = false;
     await tick();
-    resetButton.focus();
+    resetButton?.focus();
   }
 
   async function reset() {
     resetting = false;
+    busy = true;
     await ask(() => app.resetSettings());
+    busy = false;
+    // If it failed, and also if this dialog is still here.
+    await tick();
+    resetButton?.focus();
   }
 </script>
 
 <Dialog title="Impostazioni" {onclose}>
-  <div class="flex flex-col gap-5">
+  <fieldset class="flex min-w-0 flex-col gap-5" disabled={busy}>
     <!-- The message of the window is behind this one. -->
     {#if asked && app.problem}
       <p role="alert" class="alert alert-error wrap-anywhere">{app.problem}</p>
@@ -66,8 +73,13 @@
       <button bind:this={resetButton} type="button" class="btn btn-sm" onclick={() => (resetting = true)}
         >Ripristina impostazioni predefinite</button
       >
+      {#if busy}
+        <span role="status" class="ml-2 inline-flex items-center gap-2">
+          <span class="loading loading-spinner loading-xs" aria-hidden="true"></span>Ripristino in corso…
+        </span>
+      {/if}
     </div>
-  </div>
+  </fieldset>
 </Dialog>
 
 {#if resetting}
@@ -81,6 +93,10 @@
     <p>
       Restano i fogli di stile importati, l'indice delle fatture e i contrassegni. I file delle fatture non
       vengono toccati.
+    </p>
+    <p>
+      La posizione dell'ultima cartella resta memorizzata solo fino all'apertura di un'altra, per portare con
+      sé i contrassegni se è stata spostata.
     </p>
   </ConfirmDialog>
 {/if}

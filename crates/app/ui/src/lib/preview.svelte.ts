@@ -65,11 +65,14 @@ export class PreviewState {
 
   async loadStylesheets(): Promise<void> {
     try {
-      this.stylesheets = await this.#api.stylesheets();
+      await this.#readStylesheets();
     } catch {
       // The own views are there all the same.
-      return;
     }
+  }
+
+  async #readStylesheets(): Promise<void> {
+    this.stylesheets = await this.#api.stylesheets();
     const { view } = this;
     // The stylesheet of the last time was removed.
     if (view.kind === 'custom' && !this.stylesheets.some(({ id }) => id === view.id)) {
@@ -81,14 +84,19 @@ export class PreviewState {
   async importStylesheet(): Promise<void> {
     const path = await this.#api.pickStylesheet();
     if (path === undefined) return;
-    await this.#api.importStylesheet(path);
-    await this.loadStylesheets();
+    const imported = await this.#api.importStylesheet(path);
+    // It is there, also if the list cannot be read.
+    this.stylesheets = [...this.stylesheets, imported];
+    await this.#readStylesheets();
   }
 
   /** If it was in use, the invoices are shown with the Semplificata. */
   async removeStylesheet(id: number): Promise<void> {
     await this.#api.removeStylesheet(id);
-    await this.loadStylesheets();
+    // It is gone, also if the list cannot be read.
+    this.stylesheets = this.stylesheets.filter((stylesheet) => stylesheet.id !== id);
+    if (this.view.kind === 'custom' && this.view.id === id) this.view = { kind: 'semplificata' };
+    await this.#readStylesheets();
   }
 
   /** As before any setting. The stylesheets stay. */

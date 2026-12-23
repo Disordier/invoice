@@ -1,4 +1,4 @@
-import { fireEvent, screen } from '@testing-library/svelte';
+import { fireEvent, screen, within } from '@testing-library/svelte';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 
 import { createControl } from './lib/mock';
@@ -20,16 +20,17 @@ test('the window has a toolbar and three columns', async () => {
   expect(screen.queryByRole('button', { name: /PEC/ })).toBeNull();
 });
 
-test('without a folder there is the invitation to choose one, and nothing else', async () => {
+test('without a folder there is the invitation to choose one, and nothing of a list', async () => {
   const { api } = await renderApp(spyApi(createControl('?folder=')));
   expect(screen.getByRole('heading').textContent).toBe('Scegli la cartella delle fatture');
-  expect(screen.getAllByRole('button')).toHaveLength(1);
+  const names = screen.getAllByRole('button').map((button) => button.getAttribute('aria-label') ?? button.textContent);
+  expect(names).toEqual(['Impostazioni', 'Informazioni', 'Scegli cartella…']);
   expect(screen.queryAllByRole('region')).toEqual([]);
   expect(screen.queryByRole('grid')).toBeNull();
   expect(screen.queryByRole('banner')).toBeNull();
   expect(api.listInvoices).not.toHaveBeenCalled();
 
-  await fireEvent.click(screen.getByRole('button'));
+  await fireEvent.click(screen.getByRole('button', { name: 'Scegli cartella…' }));
   await settle();
   expect(api.openFolder).toHaveBeenCalledWith('/home/prova/Altre fatture');
   expect(rows().length).toBeGreaterThan(5);
@@ -39,7 +40,7 @@ test('giving up the choice of a folder changes nothing', async () => {
   const api = spyApi(createControl('?folder='));
   api.pickFolder.mockResolvedValue(undefined);
   await renderApp(api);
-  await fireEvent.click(screen.getByRole('button'));
+  await fireEvent.click(screen.getByRole('button', { name: 'Scegli cartella…' }));
   await settle();
   expect(api.openFolder).not.toHaveBeenCalled();
   expect(screen.getByRole('heading').textContent).toBe('Scegli la cartella delle fatture');
@@ -112,4 +113,16 @@ test('the preview tells which invoice is shown', async () => {
   expect(preview.textContent).toContain("Seleziona una fattura dall'elenco");
   await fireEvent.click(rows()[2]!);
   expect(preview.textContent).toContain(app.current!.fileName);
+});
+
+test('without a folder the settings and the information can be reached', async () => {
+  await renderApp(spyApi(createControl('?folder=')));
+  for (const name of ['Impostazioni', 'Informazioni']) {
+    await fireEvent.click(screen.getByRole('button', { name }));
+    await settle();
+    const dialog = screen.getByRole('dialog', { name });
+    await fireEvent.click(within(dialog).getByRole('button', { name: 'Chiudi' }));
+    await settle();
+    expect(screen.queryByRole('dialog')).toBeNull();
+  }
 });

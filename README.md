@@ -87,10 +87,10 @@ Al primo avvio l'app chiede la cartella delle fatture, sottocartelle comprese; l
 
 ### Impostazioni
 
-Dal pulsante in alto a sinistra: cartella di lavoro, tema (chiaro, scuro, come il sistema), fogli di stile importati e ripristino delle impostazioni predefinite. In alto a destra la legenda delle icone dell'elenco e le informazioni (versione, licenza, percorso del registro).
+Dal pulsante in alto a sinistra (nella schermata iniziale, senza una cartella, in alto a destra): cartella di lavoro, tema (chiaro, scuro, come il sistema), fogli di stile importati e ripristino delle impostazioni predefinite. In alto a destra la legenda delle icone dell'elenco e le informazioni (versione, licenza, percorso del registro).
 
 - Un foglio di stile importato (`.xsl` o `.xslt`, al più 1 MB) viene copiato nei dati dell'app: il file di origine non serve più. La sua pagina viene ripulita come descritto in [Foglio di stile proprio](#foglio-di-stile-proprio). Lo stesso contenuto non si importa due volte; due fogli con lo stesso nome diventano `nome` e `nome (2)`.
-- Il ripristino fa dimenticare la cartella di lavoro e le preferenze (vista, zoom, tema, larghezza dei riquadri). Restano i fogli importati, l'indice e i contrassegni; i file delle fatture non vengono toccati.
+- Il ripristino fa dimenticare la cartella di lavoro e le preferenze (vista, zoom, tema, larghezza dei riquadri). La posizione dell'ultima cartella resta memorizzata solo fino all'apertura di un'altra, per portare con sé i contrassegni se è stata spostata. Restano i fogli importati, l'indice e i contrassegni; i file delle fatture non vengono toccati.
 
 ### Limiti noti
 

@@ -4,11 +4,12 @@ use std::collections::BTreeMap;
 use std::fs;
 use std::path::Path;
 use std::thread;
+use std::time::Instant;
 
 use invoice_app::backend::{Filter, InvoiceId, ViewRef};
 use serde_json::json;
 
-use common::{App, Lab, code, index_path};
+use common::{App, Lab, PATIENCE, code, index_path};
 
 /// A stylesheet that writes `text` and the number of the invoice.
 fn sheet(text: &str) -> String {
@@ -275,10 +276,16 @@ fn il_ripristino_ferma_la_scansione() {
     app.open(&lab.root());
     app.wait_progress();
     let gate = app.gate.take().unwrap();
+    let store = lab.store();
     thread::scope(|scope| {
         let reset = scope.spawn(|| app.backend.reset_settings());
-        // The scan waits for the gate, and the reset for the scan.
-        thread::sleep(std::time::Duration::from_millis(100));
+        // The scan waits for the gate, and the reset for the scan. The settings
+        // are gone just before it asks the scan to stop.
+        let deadline = Instant::now() + PATIENCE;
+        while store.get("folder").unwrap().is_some() {
+            assert!(Instant::now() < deadline, "no reset");
+            thread::yield_now();
+        }
         drop(gate);
         reset.join().unwrap().unwrap();
     });
@@ -339,4 +346,22 @@ fn il_ripristino_non_perde_i_contrassegni_ancora_da_importare() {
     app.open(&moved);
     app.wait_finished();
     assert_eq!(app.flagged(), 1);
+}
+
+/// The path of a forgotten folder is of use only until another one is opened.
+#[test]
+fn la_cartella_dimenticata_non_resta_dopo_l_apertura_di_un_altra() {
+    let lab = Lab::with_fixtures();
+    let app = opened(&lab);
+    app.backend.reset_settings().unwrap();
+    let kept = || lab.store().get("index:forgotten").unwrap();
+    assert_eq!(kept().as_deref(), lab.root().to_str());
+
+    let other = lab.temp.path().join("altra");
+    fs::create_dir(&other).unwrap();
+    // Not by one that cannot be opened.
+    assert!(app.backend.open_folder("/no/such").is_err());
+    assert!(kept().is_some());
+    app.open(&other);
+    assert_eq!(kept(), None);
 }

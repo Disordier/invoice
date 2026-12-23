@@ -10,7 +10,7 @@ use std::sync::Arc;
 
 use rusqlite::{Connection, OptionalExtension, Transaction, TransactionBehavior, params};
 
-use crate::attachments::{is_control_or_bidi, safe_file_name};
+use crate::attachments::{safe_file_name, seen};
 use crate::index::{
     BUSY_TIMEOUT, Found, IndexError, Registration, look_at, open_databases, open_to_identify,
     use_write_ahead_log,
@@ -139,9 +139,20 @@ impl Store {
         Ok(())
     }
 
-    /// Removes the settings; the stylesheets stay.
-    pub fn reset(&self) -> Result<(), StoreError> {
-        self.connection.execute("DELETE FROM settings", [])?;
+    /// Puts in place of the settings what `change` makes of them, all of it or
+    /// nothing; the stylesheets stay.
+    pub fn reset(
+        &self,
+        change: impl FnOnce(BTreeMap<String, String>) -> BTreeMap<String, String>,
+    ) -> Result<(), StoreError> {
+        let behavior = TransactionBehavior::Immediate;
+        let transaction = Transaction::new_unchecked(&self.connection, behavior)?;
+        let settings = change(self.all()?);
+        transaction.execute("DELETE FROM settings", [])?;
+        for (key, value) in &settings {
+            self.set(key, value)?;
+        }
+        transaction.commit()?;
         Ok(())
     }
 
@@ -264,10 +275,7 @@ fn visible_name(file_name: &str) -> String {
     };
     // What cannot be seen goes first: it would hide where the extension is, or
     // that nothing is left without it.
-    let seen: String = file_name
-        .chars()
-        .filter(|&c| !is_control_or_bidi(c))
-        .collect();
+    let seen = seen(file_name);
     let seen = seen.trim_end();
     let stem = seen.rsplit_once('.').filter(|(_, extension)| {
         extension.eq_ignore_ascii_case("xsl") || extension.eq_ignore_ascii_case("xslt")

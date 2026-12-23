@@ -60,7 +60,7 @@ fn reset_lascia_i_fogli() {
     store.set("theme", "dark").unwrap();
     let added = store.add_stylesheet("mio", sheet("x").as_bytes()).unwrap();
 
-    store.reset().unwrap();
+    store.reset(|_| Default::default()).unwrap();
     assert!(store.all().unwrap().is_empty());
     assert_eq!(store.stylesheets().unwrap(), [added]);
     drop(store);
@@ -266,4 +266,48 @@ fn due_volte_lo_stesso_archivio() {
     first.set("zoom", "80").unwrap();
     let second = Store::open(&path).unwrap();
     assert_eq!(second.get("zoom").unwrap().as_deref(), Some("80"));
+}
+
+#[test]
+fn le_impostazioni_si_riscrivono_tutte_o_nessuna() {
+    let (_dir, path, store) = new_store();
+    for (key, value) in [("theme", "dark"), ("zoom", "150"), ("index", "i")] {
+        store.set(key, value).unwrap();
+    }
+    let before = store.all().unwrap();
+    // A write that fails after the others.
+    rusqlite::Connection::open(&path)
+        .unwrap()
+        .execute_batch(
+            "CREATE TRIGGER no BEFORE INSERT ON settings WHEN NEW.key = 'zzz'
+             BEGIN SELECT RAISE(ABORT, 'no'); END",
+        )
+        .unwrap();
+    let change = |mut settings: std::collections::BTreeMap<String, String>| {
+        settings.remove("theme");
+        settings.insert("zzz".into(), "z".into());
+        settings
+    };
+    assert!(store.reset(change).is_err());
+    assert_eq!(store.all().unwrap(), before);
+}
+
+#[test]
+fn i_nomi_non_nascondono_differenze() {
+    let (_dir, _path, store) = new_store();
+    let mut number = 0;
+    let mut add = |name: &str| {
+        number += 1;
+        let xsl = sheet(&format!("foglio {number}"));
+        store.add_stylesheet(name, xsl.as_bytes()).unwrap().name
+    };
+    // Every kind of space is a space.
+    assert_eq!(add("Foglio\u{202f}uno.xsl"), "Foglio uno");
+    assert_eq!(add("Foglio\u{3164}uno.xsl"), "Foglio uno (2)");
+    assert_eq!(
+        add("Foglio\u{2003}\u{205f}\u{3000}uno.xsl"),
+        "Foglio uno (3)"
+    );
+    // What is not seen goes.
+    assert_eq!(add("Fo\u{ad}glio\u{e0041}\u{e007f} due.xsl"), "Foglio due");
 }

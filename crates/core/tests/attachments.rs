@@ -587,3 +587,17 @@ fn invoice_of(attachments: &[(&str, Option<&str>, &[u8])]) -> Vec<u8> {
         .collect();
     invoice(&all.join("</Allegati><Allegati>"))
 }
+
+#[test]
+fn nomi_con_spazi_insoliti_o_caratteri_invisibili() {
+    let name = |name: &str| safe_file_name(name, None, 0);
+    for space in [
+        '\u{202f}', '\u{2000}', '\u{200a}', '\u{205f}', '\u{3000}', '\u{3164}',
+    ] {
+        assert_eq!(name(&format!("a{space}b.pdf")), "a b.pdf", "{space:?}");
+    }
+    assert_eq!(
+        name("fat\u{ad}tura\u{e0001}\u{e0041}\u{e007f}.p\u{ad}df"),
+        "fattura.pdf"
+    );
+}

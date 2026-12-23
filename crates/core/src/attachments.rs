@@ -396,7 +396,7 @@ fn files_of(archive: &mut ZipArchive<Cursor<&[u8]>>) -> Result<Vec<usize>, Attac
 /// Turns the sender's name into one that is safe for a new file on Windows,
 /// Linux and macOS. `format` supplies a missing extension.
 pub fn safe_file_name(name: &str, format: Option<&str>, index: u32) -> String {
-    let mut clean: String = name.chars().filter(|&c| !is_forbidden(c)).collect();
+    let mut clean: String = seen(name).chars().filter(|&c| !is_forbidden(c)).collect();
     while clean.contains("..") {
         clean = clean.replace("..", "");
     }
@@ -465,6 +465,19 @@ fn without_zip_extension(name: &str) -> Option<&str> {
     extension.eq_ignore_ascii_case(".zip").then_some(stem)
 }
 
+/// `name` as it can be seen: every kind of space is a plain one, and what is not
+/// seen is gone. Two names that look the same are then the same.
+pub(crate) fn seen(name: &str) -> String {
+    name.chars()
+        .map(|c| match c {
+            // The last one is a letter that shows nothing.
+            '\u{2000}'..='\u{200a}' | '\u{202f}' | '\u{205f}' | '\u{3000}' | '\u{3164}' => ' ',
+            _ => c,
+        })
+        .filter(|&c| !is_control_or_bidi(c))
+        .collect()
+}
+
 /// Separators, characters Windows refuses, control characters and the
 /// bidirectional controls that can disguise an extension.
 fn is_forbidden(c: char) -> bool {
@@ -474,17 +487,20 @@ fn is_forbidden(c: char) -> bool {
 /// Whether a character changes how the text around it is shown instead of being
 /// shown itself, or is not seen at all: the Unicode control characters (C0, DEL,
 /// C1), the bidirectional marks, embeddings, overrides and isolates, the
-/// characters of no width and the separators of lines and paragraphs. Text
+/// characters of no width, the soft hyphen, the tags and the separators of
+/// lines and paragraphs. Text
 /// written by others must have them removed or replaced before it is displayed.
 pub fn is_control_or_bidi(c: char) -> bool {
     c.is_control()
         || matches!(
             c,
-            '\u{61c}'
+            '\u{ad}'
+                | '\u{61c}'
                 | '\u{200b}'..='\u{200f}'
                 | '\u{2028}'..='\u{202f}'
                 | '\u{2060}'..='\u{2069}'
                 | '\u{feff}'
+                | '\u{e0000}'..='\u{e007f}'
         )
 }
 

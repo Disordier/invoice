@@ -119,6 +119,7 @@ export class AppState {
     supplier: new Latest(),
     customer: new Latest(),
     select: new Latest(),
+    print: new Latest(),
   };
   #typing: ReturnType<typeof setTimeout> | undefined;
   #searching: Partial<Record<FacetKind, ReturnType<typeof setTimeout>>> = {};
@@ -689,12 +690,17 @@ export class AppState {
 
   /** The answer comes when the window that prints is open. */
   async #print(ids: InvoiceId[]): Promise<void> {
-    this.printing = { step: 'preparing' };
+    const preparing: Printing = { step: 'preparing' };
+    this.printing = preparing;
     // Those of now, whatever changes while the list is read.
     const { view, filter } = this;
-    const report = await this.#guard(async () =>
-      this.#api.printInvoices(await this.#inListOrder(ids, filter), view),
+    const report = await this.#guard(() =>
+      this.#questions.print.ask(async () =>
+        this.#api.printInvoices(await this.#inListOrder(ids, filter), view),
+      ),
     );
+    // A reset has forgotten it.
+    if (this.printing !== preparing) return;
     this.printing = undefined;
     const left = report?.leftOut ?? 0;
     if (left === 1) {

@@ -215,6 +215,8 @@ impl Backend {
             let store = self.store();
             store.set(INDEX, &session.db_path.to_string_lossy())?;
             store.set(FOLDER, path)?;
+            // Its flags have been looked for.
+            store.remove(FORGOTTEN)?;
         }
 
         library.stop(scan);
@@ -418,16 +420,14 @@ impl Backend {
 
     /// Removes every setting but the internal ones.
     fn forget_settings(&self) -> Result<(), AppError> {
-        let store = self.store();
-        let settings = store.all()?;
-        if let Some(folder) = settings.get(FOLDER) {
-            store.set(FORGOTTEN, folder)?;
-        }
         let internal = |key: &str| key == INDEX || key.starts_with(&flags_due(Path::new("")));
-        for key in settings.keys().filter(|key| !internal(key)) {
-            store.remove(key)?;
-        }
-        Ok(())
+        Ok(self.store().reset(|mut settings| {
+            if let Some(folder) = settings.remove(FOLDER) {
+                settings.insert(FORGOTTEN.into(), folder);
+            }
+            settings.retain(|key, _| internal(key));
+            settings
+        })?)
     }
 
     /// Tells the interface to ask again for what it shows.
