@@ -40,4 +40,7 @@ pub use save::write_new_file;
 pub use scan::{ScanProgress, ScanReport, content_hash, scan};
 pub use store::{Store, StoreError, StoredStylesheet};
 pub use unwrap::{UnwrapError, Unwrapped, unwrap_file};
-pub use verify::{Integrity, SignatureInfo, SignatureKind, SignatureReport, TimestampInfo, verify};
+pub use verify::{
+    Integrity, SIGNATURE_NOTES, SignatureInfo, SignatureKind, SignatureReport, TimestampInfo,
+    verify,
+};

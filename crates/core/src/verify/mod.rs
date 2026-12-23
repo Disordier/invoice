@@ -106,6 +106,13 @@ const WRONG_TYPE: &str = "la firma non riporta correttamente il tipo del contenu
 const UNSORTED: &str = "gli attributi firmati non sono codificati secondo lo standard";
 const UNREADABLE_XML: &str = "Il documento XML non è leggibile: impossibile cercarvi le firme.";
 
+/// What the user must be told wherever the outcome of [`verify`] is shown.
+pub const SIGNATURE_NOTES: [&str; 2] = [
+    "Nota: \"valida\" indica solo che il documento non è stato modificato dopo la firma. \
+     La catena di certificati, la revoca e la scadenza non vengono verificate.",
+    "Nota: il nome del firmatario è quello dichiarato nel certificato e non è stato verificato.",
+];
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SignatureKind {
     /// Signature in a CMS envelope (`.p7m`).

@@ -3,18 +3,12 @@
 use std::io::Write;
 
 use chrono::{DateTime, Utc};
-use invoice_core::{Integrity, SignatureKind, SignatureReport, verify};
+use invoice_core::{Integrity, SIGNATURE_NOTES, SignatureKind, SignatureReport, verify};
 use serde_json::{Value, json};
 
 use crate::args::VerifyArgs;
 use crate::terminal::{self, clean};
 use crate::{Failure, NOT_VALID, document};
-
-const NOTES: [&str; 2] = [
-    "Nota: \"valida\" indica solo che il documento non è stato modificato dopo la firma. \
-     La catena di certificati, la revoca e la scadenza non vengono verificate.",
-    "Nota: il nome del firmatario è quello dichiarato nel certificato e non è stato verificato.",
-];
 
 pub fn command(args: &VerifyArgs, out: &mut dyn Write) -> Result<u8, Failure> {
     let bytes = document::read(&args.file)?;
@@ -67,7 +61,7 @@ fn write_text(report: &SignatureReport, out: &mut dyn Write) -> std::io::Result<
         let tsa = timestamp.tsa.as_deref().unwrap_or("non indicata");
         writeln!(out, "    TSA: {}", clean(tsa))?;
     }
-    for note in NOTES {
+    for note in SIGNATURE_NOTES {
         writeln!(out, "{note}")?;
     }
     Ok(())
@@ -123,7 +117,7 @@ fn report_json(report: &SignatureReport) -> Value {
             })
         })
         .collect();
-    json!({ "signatures": signatures, "timestamps": timestamps, "notes": NOTES })
+    json!({ "signatures": signatures, "timestamps": timestamps, "notes": SIGNATURE_NOTES })
 }
 
 #[cfg(test)]
@@ -156,6 +150,9 @@ mod tests {
                         Data: non indicata\n  Esito: NON valida\n\
                         Marche temporali (non verificate)\n  Data: 01/01/1970 00:00:00 UTC\n    \
                         Policy: 1.2.3\n    TSA: TSA?\n";
-        assert_eq!(text, format!("{expected}{}\n{}\n", NOTES[0], NOTES[1]));
+        assert_eq!(
+            text,
+            format!("{expected}{}\n{}\n", SIGNATURE_NOTES[0], SIGNATURE_NOTES[1])
+        );
     }
 }
