@@ -4,6 +4,7 @@
 import type { RenderTask } from 'pdfjs-dist/legacy/build/pdf.mjs';
 // The build for older web views, as those of the systems that do not update them.
 import workerUrl from 'pdfjs-dist/legacy/build/pdf.worker.min.mjs?url';
+import { LocalFonts } from './pdfFonts';
 
 export type PdfDocument = {
   pages: number;
@@ -23,6 +24,9 @@ const OPTIONS = {
   // The policy of the application does not allow WebAssembly.
   useWasm: false,
   useWorkerFetch: false,
+  // The fonts not in the document are those of the application, not those of the system.
+  useSystemFonts: false,
+  BinaryDataFactory: LocalFonts,
   // All the bytes are there already.
   disableAutoFetch: true,
   disableRange: true,
@@ -42,7 +46,9 @@ function decoders(): string {
 export async function openPdf(data: Uint8Array): Promise<PdfDocument> {
   const { getDocument, GlobalWorkerOptions } = await import('pdfjs-dist/legacy/build/pdf.mjs');
   GlobalWorkerOptions.workerSrc = workerUrl;
-  const task = getDocument({ ...OPTIONS, wasmUrl: decoders(), data });
+  // Never fetched, but pdf.js asks for no font without it.
+  const standardFontDataUrl = new URL('standard_fonts/', document.baseURI).href;
+  const task = getDocument({ ...OPTIONS, wasmUrl: decoders(), standardFontDataUrl, data });
   let loaded: Awaited<typeof task.promise>;
   try {
     loaded = await task.promise;

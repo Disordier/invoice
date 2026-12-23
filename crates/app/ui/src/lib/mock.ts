@@ -229,13 +229,13 @@ function pdf(): string {
   const stream = (dictionary: string, content: string) =>
     `<< ${dictionary}/Length ${content.length} >>\nstream\n${content}\nendstream`;
   const page = (content: number) =>
-    `<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Contents ${content} 0 R /Resources << /Font << /F1 7 0 R >> /XObject << /Q 8 0 R >> >> >>`;
+    `<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Contents ${content} 0 R /Resources << /Font << /F1 7 0 R /F2 9 0 R >> /XObject << /Q 8 0 R >> >> >>`;
   const objects = [
     '<< /Type /Catalog /Pages 2 0 R >>',
     '<< /Type /Pages /Kids [3 0 R 4 0 R] /Count 2 >>',
     page(5),
     page(6),
-    stream('', text('Allegato di prova, pagina 1')),
+    stream('', `${text('Allegato di prova, pagina 1')} BT /F2 24 Tf 72 670 Td (Un carattere con le grazie) Tj ET`),
     stream('', `${text('Allegato di prova, pagina 2')} q 300 0 0 300 147 300 cm /Q Do Q`),
     '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>',
     stream(
@@ -243,6 +243,8 @@ function pdf(): string {
         '/Filter /CCITTFaxDecode /DecodeParms << /K -1 /Columns 64 /Rows 64 >> ',
       black,
     ),
+    // Like the other, not in the document: whoever draws it must have it.
+    '<< /Type /Font /Subtype /Type1 /BaseFont /Times-Roman >>',
   ];
   let file = '%PDF-1.4\n';
   const offsets = objects.map((object, i) => {

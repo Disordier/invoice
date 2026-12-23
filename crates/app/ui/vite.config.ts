@@ -9,32 +9,36 @@ import { defineConfig } from 'vitest/config';
 import tauri from '../tauri.conf.json' with { type: 'json' };
 
 /**
- * The decoders of pdf.js in plain JavaScript, with their licences: the policy of the application
- * does not allow those in WebAssembly. They are asked by name, so they keep it.
+ * What the build takes as it is for pdf.js: its decoders in plain JavaScript, as the policy of the
+ * application does not allow those in WebAssembly, and the licences of them and of the fonts of
+ * `pdfFonts.ts`. The decoders are asked by name, so they keep it.
  */
-function pdfDecoders(): Plugin {
+function pdfFiles(): Plugin {
+  const wasm = (name: string) => [`pdfjs/${name}`, `pdfjs-dist/wasm/${name}`] as const;
   const files = [
-    'jbig2_nowasm_fallback.js',
-    'openjpeg_nowasm_fallback.js',
-    'LICENSE_JBIG2',
-    'LICENSE_OPENJPEG',
-    'LICENSE_PDFJS_JBIG2',
-    'LICENSE_PDFJS_OPENJPEG',
-  ];
+    wasm('jbig2_nowasm_fallback.js'),
+    wasm('openjpeg_nowasm_fallback.js'),
+    wasm('LICENSE_JBIG2'),
+    wasm('LICENSE_OPENJPEG'),
+    wasm('LICENSE_PDFJS_JBIG2'),
+    wasm('LICENSE_PDFJS_OPENJPEG'),
+    ['licenses/LICENSE_FOXIT', 'pdfjs-dist/standard_fonts/LICENSE_FOXIT'],
+    ['licenses/LICENSE_ARIMO', '@expo-google-fonts/arimo/LICENSE_FONT'],
+  ] as const;
   return {
-    name: 'pdf-decoders',
+    name: 'pdf-files',
     apply: 'build',
     generateBundle() {
-      for (const name of files) {
-        const source = readFileSync(new URL(`./node_modules/pdfjs-dist/wasm/${name}`, import.meta.url));
-        this.emitFile({ type: 'asset', fileName: `pdfjs/${name}`, source });
+      for (const [fileName, path] of files) {
+        const source = readFileSync(new URL(`./node_modules/${path}`, import.meta.url));
+        this.emitFile({ type: 'asset', fileName, source });
       }
     },
   };
 }
 
 export default defineConfig(({ mode }) => ({
-  plugins: [tailwindcss(), svelte(), svelteTesting(), pdfDecoders()],
+  plugins: [tailwindcss(), svelte(), svelteTesting(), pdfFiles()],
   // Tauri expects the server at this address.
   server: { port: 5173, strictPort: true },
   // The application embeds `dist`: the invented invoices must not get there.
