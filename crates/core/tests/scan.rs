@@ -1,0 +1,421 @@
+use std::fs;
+use std::ops::ControlFlow::{Break, Continue};
+use std::path::{Path, PathBuf};
+
+use invoice_core::{Filter, Index, ScanReport, scan};
+use tempfile::TempDir;
+
+fn fx(name: &str) -> Vec<u8> {
+    let path = format!("{}/tests/fixtures/{name}", env!("CARGO_MANIFEST_DIR"));
+    fs::read(path).unwrap()
+}
+
+/// A working folder and, outside it, the index database.
+struct Env {
+    // Dropped first: Windows cannot delete a database that is still open.
+    ix: Index,
+    root: TempDir,
+    db: TempDir,
+}
+
+impl Env {
+    fn new() -> Env {
+        let root = tempfile::tempdir().unwrap();
+        let db = tempfile::tempdir().unwrap();
+        let ix = Index::open(&db.path().join("index.sqlite")).unwrap();
+        Env { root, db, ix }
+    }
+
+    /// The five files of the first scan.
+    fn populated() -> Env {
+        let env = Env::new();
+        for name in [
+            "ordinaria.xml",
+            "lotto.xml",
+            "ordinaria.xml.p7m",
+            "metadati_MT.xml",
+            "rotto.xml",
+        ] {
+            env.add(name, name);
+        }
+        env
+    }
+
+    fn path(&self, relative: &str) -> PathBuf {
+        self.root.path().join(relative)
+    }
+
+    fn write(&self, relative: &str, bytes: &[u8]) {
+        let path = self.path(relative);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, bytes).unwrap();
+    }
+
+    fn add(&self, relative: &str, fixture: &str) {
+        self.write(relative, &fx(fixture));
+    }
+
+    fn remove(&self, relative: &str) {
+        fs::remove_file(self.path(relative)).unwrap();
+    }
+
+    fn scan(&self) -> ScanReport {
+        scan(self.root.path(), &self.ix, &mut |_| Continue(())).unwrap()
+    }
+
+    fn count(&self) -> u64 {
+        self.ix.count(&Filter::default()).unwrap()
+    }
+
+    fn matching(&self, filter: Filter) -> u64 {
+        self.ix.count(&filter).unwrap()
+    }
+
+    fn flagged(&self) -> u64 {
+        self.matching(Filter {
+            flagged: Some(true),
+            ..Filter::default()
+        })
+    }
+
+    fn text(&self, words: &str) -> u64 {
+        self.matching(Filter {
+            text: Some(words.into()),
+            ..Filter::default()
+        })
+    }
+
+    /// First column of every row, read straight from the database.
+    fn column(&self, sql: &str) -> Vec<String> {
+        let db = rusqlite::Connection::open(self.db.path().join("index.sqlite")).unwrap();
+        let mut statement = db.prepare(sql).unwrap();
+        let rows = statement.query_map([], |row| row.get(0)).unwrap();
+        rows.map(Result::unwrap).collect()
+    }
+}
+
+fn ordinaria_numbered(number: &str) -> Vec<u8> {
+    let text = String::from_utf8(fx("ordinaria.xml")).unwrap();
+    let from = "<Numero>42/A</Numero>";
+    assert!(text.contains(from));
+    text.replace(from, &format!("<Numero>{number}</Numero>"))
+        .into_bytes()
+}
+
+#[test]
+fn prima_scansione() {
+    let env = Env::populated();
+    let r = env.scan();
+    assert_eq!((r.added, r.skipped_not_invoice, r.errors.len()), (3, 1, 1));
+    assert_eq!((r.updated, r.removed, r.unchanged), (0, 0, 0));
+    assert!(!r.interrupted);
+    assert_eq!(r.errors[0].0, Path::new("rotto.xml"));
+    assert!(r.errors[0].1.starts_with("fattura non leggibile: "));
+    // 1 + 3 + 1: the p7m has a different hash than the xml inside it
+    assert_eq!(env.count(), 5);
+}
+
+#[test]
+fn seconda_scansione_non_rilegge() {
+    let env = Env::populated();
+    env.scan();
+    let r = env.scan();
+    assert_eq!((r.unchanged, r.added, r.updated, r.removed), (5, 0, 0, 0));
+    assert_eq!((r.skipped_not_invoice, r.errors.len()), (0, 0));
+    assert_eq!(env.count(), 5);
+}
+
+#[test]
+fn copia_identica_non_duplica() {
+    let env = Env::new();
+    env.add("a/fattura.xml", "ordinaria.xml");
+    env.scan();
+    env.add("b/fattura.XML", "ordinaria.xml");
+    let r = env.scan();
+    assert_eq!((r.added, r.unchanged), (1, 1));
+    assert_eq!(env.count(), 1);
+}
+
+#[test]
+fn file_rimosso() {
+    let env = Env::populated();
+    env.scan();
+    env.remove("lotto.xml");
+    let r = env.scan();
+    assert_eq!((r.removed, r.unchanged), (1, 4));
+    assert_eq!(env.count(), 2);
+}
+
+#[test]
+fn copia_rimossa_una_resta() {
+    let env = Env::new();
+    env.add("a/fattura.xml", "ordinaria.xml");
+    env.add("b/fattura.xml", "ordinaria.xml");
+    env.scan();
+    env.remove("a/fattura.xml");
+    assert_eq!(env.scan().removed, 1);
+    assert_eq!(env.count(), 1);
+}
+
+#[test]
+fn file_modificato() {
+    let env = Env::new();
+    env.add("fattura.xml", "ordinaria.xml");
+    env.scan();
+    env.write("fattura.xml", &ordinaria_numbered("999/BIS"));
+    let r = env.scan();
+    assert_eq!((r.updated, r.added, r.removed), (1, 0, 0));
+    assert_eq!(env.count(), 1);
+    assert_eq!(env.text("999/bis"), 1);
+    assert_eq!(env.text("42/a"), 0);
+}
+
+#[test]
+fn interruzione() {
+    let env = Env::populated();
+    let mut calls = 0;
+    let r = scan(env.root.path(), &env.ix, &mut |p| {
+        calls += 1;
+        assert_eq!((p.done, p.total), (1, 5));
+        Break(())
+    })
+    .unwrap();
+    assert!(r.interrupted);
+    assert_eq!(calls, 1);
+    assert_eq!(r.added + r.skipped_not_invoice + r.errors.len() as u64, 1);
+
+    let r = env.scan();
+    assert!(!r.interrupted);
+    assert_eq!(r.unchanged, 1);
+    assert_eq!(env.count(), 5);
+}
+
+#[test]
+fn interruzione_non_rimuove() {
+    let env = Env::populated();
+    env.scan();
+    env.remove("lotto.xml");
+    let r = scan(env.root.path(), &env.ix, &mut |_| Break(())).unwrap();
+    assert_eq!((r.interrupted, r.removed), (true, 0));
+    assert_eq!(env.count(), 5);
+}
+
+#[test]
+fn progresso_oltre_una_transazione() {
+    let env = Env::new();
+    for i in 0..1001 {
+        env.write(&format!("{i:04}.xml"), &ordinaria_numbered(&i.to_string()));
+    }
+    let mut seen = Vec::new();
+    let r = scan(env.root.path(), &env.ix, &mut |p| {
+        seen.push((p.done, p.total));
+        if p.done == 700 {
+            Break(())
+        } else {
+            Continue(())
+        }
+    })
+    .unwrap();
+    assert_eq!((r.added, seen.len()), (700, 700));
+    assert_eq!(seen.last(), Some(&(700, 1001)));
+    assert_eq!(env.count(), 700);
+
+    let r = env.scan();
+    assert_eq!((r.unchanged, r.added), (700, 301));
+    assert_eq!(env.count(), 1001);
+}
+
+#[test]
+fn flag_sopravvive() {
+    let env = Env::new();
+    env.add("fattura.xml", "ordinaria.xml");
+    env.scan();
+    let hashes = env.column("SELECT content_hash FROM invoices");
+    env.ix.set_flag(&hashes[0], true).unwrap();
+    env.ix.set_flag(&hashes[0], true).unwrap();
+    assert_eq!(env.flagged(), 1);
+
+    env.remove("fattura.xml");
+    env.scan();
+    assert_eq!(env.count(), 0);
+    env.add("fattura.xml", "ordinaria.xml");
+    env.scan();
+    assert_eq!(env.flagged(), 1);
+
+    env.ix.set_flag(&hashes[0], false).unwrap();
+    assert_eq!(env.flagged(), 0);
+}
+
+#[test]
+fn pec() {
+    let env = Env::new();
+    env.add("PEC/casella/x.xml", "ordinaria.xml");
+    env.add("altro/lotto.xml", "lotto.xml");
+    env.scan();
+    assert_eq!(
+        env.column("SELECT path FROM files ORDER BY path"),
+        ["PEC/casella/x.xml", "altro/lotto.xml"]
+    );
+    let from_pec = "SELECT number FROM invoices WHERE from_pec ORDER BY number";
+    assert_eq!(env.column(from_pec), ["42/A"]);
+}
+
+#[test]
+fn pec_con_piu_copie() {
+    let env = Env::new();
+    let from_pec = "SELECT number FROM invoices WHERE from_pec";
+    env.add("PEC/casella/x.xml", "ordinaria.xml");
+    env.add("z.xml", "ordinaria.xml");
+    env.scan();
+    assert_eq!(env.column(from_pec), ["42/A"]);
+
+    env.remove("PEC/casella/x.xml");
+    env.scan();
+    assert!(env.column(from_pec).is_empty());
+}
+
+#[test]
+fn colonne() {
+    let env = Env::new();
+    env.add("a.xml.p7m", "ordinaria.xml.p7m");
+    env.scan();
+    let row = "SELECT format || '|' || doc_type || '|' || number || '|' || date || '|' || year
+         || '|' || month || '|' || supplier_name || '|' || supplier_id || '|' || customer_name
+         || '|' || customer_id || '|' || causale || '|' || attachment_count || '|' || signed
+         || '|' || timestamped || '|' || from_pec FROM invoices";
+    assert_eq!(
+        env.column(row),
+        [
+            "ordinaria|TD01|42/A|2026-03-15|2026|3|ALFA SRL|IT01234567890|ROSSI MARIO\
+             |RSSMRA80A01H501U|Prima Seconda|1|1|0|0"
+        ]
+    );
+    assert_eq!(env.column("SELECT container FROM files"), ["p7m"]);
+    let hash = env.column("SELECT content_hash FROM files");
+    assert_eq!(hash[0].len(), 64);
+}
+
+#[test]
+fn filtri_di_conteggio() {
+    let env = Env::new();
+    env.add("ordinaria.xml", "ordinaria.xml");
+    env.add("lotto.xml", "lotto.xml");
+    env.scan();
+    let with = |change: fn(&mut Filter)| {
+        let mut filter = Filter::default();
+        change(&mut filter);
+        env.matching(filter)
+    };
+    assert_eq!(with(|f| f.year = Some(2026)), 4);
+    assert_eq!(with(|f| f.year = Some(2025)), 0);
+    assert_eq!(with(|f| f.month = Some(5)), 3);
+    assert_eq!(with(|f| f.supplier_id = Some("IT01234567890".into())), 4);
+    assert_eq!(with(|f| f.supplier_id = Some("IT0".into())), 0);
+    assert_eq!(with(|f| f.customer_id = Some("RSSMRA80A01H501U".into())), 4);
+    assert_eq!(with(|f| f.customer_id = Some("X".into())), 0);
+    assert_eq!(with(|f| f.flagged = Some(false)), 4);
+    assert_eq!(with(|f| f.flagged = Some(true)), 0);
+    assert_eq!(env.text("Alfa 42"), 1);
+    assert_eq!(env.text("alfa rssmra80"), 4);
+    assert_eq!(env.text("alfa assente"), 0);
+    assert_eq!(env.text("%"), 0);
+    assert_eq!(env.text("  "), 4);
+}
+
+#[test]
+fn cartella_mancante_non_svuota_indice() {
+    let env = Env::new();
+    env.add("fattura.xml", "ordinaria.xml");
+    env.scan();
+    let missing = env.path("assente");
+    assert!(scan(&missing, &env.ix, &mut |_| Continue(())).is_err());
+    assert_eq!(env.count(), 1);
+}
+
+#[test]
+fn file_sparito_durante_la_scansione() {
+    let env = Env::new();
+    env.add("a.xml", "ordinaria.xml");
+    env.add("b.xml", "lotto.xml");
+    let b = env.path("b.xml");
+    let r = scan(env.root.path(), &env.ix, &mut |p| {
+        if p.done == 1 {
+            fs::remove_file(&b).unwrap();
+        }
+        Continue(())
+    })
+    .unwrap();
+    assert_eq!(r.added, 1);
+    assert_eq!(
+        r.errors,
+        [(
+            PathBuf::from("b.xml"),
+            "Impossibile leggere il file.".into()
+        )]
+    );
+    assert_eq!(env.scan().removed, 1);
+    assert_eq!(env.count(), 1);
+}
+
+#[cfg(unix)]
+fn set_mode(path: &Path, mode: u32) {
+    use std::os::unix::fs::PermissionsExt;
+    fs::set_permissions(path, fs::Permissions::from_mode(mode)).unwrap();
+}
+
+#[cfg(unix)]
+#[test]
+fn illeggibile() {
+    let env = Env::new();
+    env.add("a.xml", "ordinaria.xml");
+    env.add("b.xml", "lotto.xml");
+    set_mode(&env.path("a.xml"), 0o000);
+    let r = env.scan();
+    assert_eq!(r.added, 1);
+    assert_eq!(
+        r.errors,
+        [(
+            PathBuf::from("a.xml"),
+            "Impossibile leggere il file.".into()
+        )]
+    );
+    assert_eq!(env.count(), 3);
+
+    // Permissions do not change size or time: the file must be read again.
+    set_mode(&env.path("a.xml"), 0o644);
+    let r = env.scan();
+    assert_eq!((r.updated, r.unchanged, r.errors.len()), (1, 1, 0));
+    assert_eq!(env.count(), 4);
+}
+
+#[cfg(unix)]
+#[test]
+fn sottocartella_illeggibile_resta_indicizzata() {
+    let env = Env::new();
+    env.add("chiusa/a.xml", "ordinaria.xml");
+    env.scan();
+    set_mode(&env.path("chiusa"), 0o000);
+    let r = env.scan();
+    set_mode(&env.path("chiusa"), 0o755);
+    assert_eq!(r.removed, 0);
+    assert_eq!(
+        r.errors,
+        [(
+            PathBuf::from("chiusa"),
+            "Impossibile leggere il file.".into()
+        )]
+    );
+    assert_eq!(env.count(), 1);
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn nome_non_utf8() {
+    use std::os::unix::ffi::OsStrExt;
+    let env = Env::new();
+    let name = std::ffi::OsStr::from_bytes(b"\xFF.xml");
+    fs::write(env.root.path().join(name), fx("ordinaria.xml")).unwrap();
+    let r = env.scan();
+    assert_eq!((r.added, r.errors.len()), (0, 1));
+    assert_eq!(env.count(), 0);
+}

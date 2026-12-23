@@ -2,11 +2,15 @@
 
 mod ber;
 mod doctype;
+mod index;
 mod model;
 mod parse;
+mod scan;
 mod unwrap;
 
 pub use doctype::doc_type_label;
+pub use index::{Filter, Index, IndexError};
 pub use model::{Container, DocFormat, InvoiceSummary, Party};
 pub use parse::{ParseError, extract_body, parse_summaries};
+pub use scan::{ScanProgress, ScanReport, scan};
 pub use unwrap::{UnwrapError, Unwrapped, unwrap_file};
