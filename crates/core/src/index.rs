@@ -3,14 +3,19 @@
 //! All the SQL lives here; `scan` decides what to write.
 
 use std::collections::HashMap;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use chrono::Datelike;
 use rusqlite::types::Value;
-use rusqlite::{Connection, Transaction, params, params_from_iter};
+use rusqlite::{
+    Connection, OptionalExtension, Transaction, TransactionBehavior, params, params_from_iter,
+};
 
 use crate::model::{Container, DocFormat, InvoiceSummary, Party};
+
+/// Bump when `files` or `invoices` change: an older database is rebuilt.
+const SCHEMA_VERSION: i64 = 2;
 
 const SCHEMA: &str = "
     CREATE TABLE IF NOT EXISTS files (
@@ -20,10 +25,13 @@ const SCHEMA: &str = "
     CREATE TABLE IF NOT EXISTS invoices (
         content_hash TEXT, body_index INTEGER, body_count INTEGER, format TEXT,
         doc_type TEXT, number TEXT, date TEXT, year INTEGER, month INTEGER,
-        supplier_name TEXT, supplier_id TEXT, customer_name TEXT, customer_id TEXT,
-        causale TEXT, attachment_count INTEGER, signed INTEGER, timestamped INTEGER,
-        from_pec INTEGER, search TEXT,
+        supplier_name TEXT, supplier_id TEXT, supplier_vat_id TEXT, supplier_tax_code TEXT,
+        customer_name TEXT, customer_id TEXT, customer_vat_id TEXT, customer_tax_code TEXT,
+        causale TEXT, attachment_count INTEGER, has_xmldsig INTEGER NOT NULL,
+        signed INTEGER, timestamped INTEGER, from_pec INTEGER, search TEXT,
         PRIMARY KEY (content_hash, body_index));
+    CREATE INDEX IF NOT EXISTS invoices_order
+        ON invoices (date DESC, number DESC, content_hash, body_index);
     CREATE INDEX IF NOT EXISTS invoices_period ON invoices (year, month);
     CREATE INDEX IF NOT EXISTS invoices_supplier ON invoices (supplier_id);
     CREATE INDEX IF NOT EXISTS invoices_customer ON invoices (customer_id);
@@ -41,6 +49,16 @@ macro_rules! from_pec {
         )
     };
 }
+
+/// What `read_row` expects, from `invoices i`.
+const ROW_COLUMNS: &str = "
+    i.content_hash,
+    (SELECT min(f.path) FROM files f WHERE f.content_hash = i.content_hash),
+    i.body_index, i.body_count, i.format, i.doc_type, i.number, i.date,
+    i.supplier_name, i.supplier_vat_id, i.supplier_tax_code,
+    i.customer_name, i.customer_vat_id, i.customer_tax_code,
+    i.causale, i.attachment_count, i.has_xmldsig, i.signed, i.timestamped, i.from_pec,
+    EXISTS (SELECT 1 FROM flags g WHERE g.content_hash = i.content_hash)";
 
 #[derive(Debug, thiserror::Error)]
 pub enum IndexError {
@@ -61,6 +79,31 @@ pub struct Filter {
     pub flagged: Option<bool>,
     /// Words that must all appear, ignoring case.
     pub text: Option<String>,
+}
+
+/// One invoice of the list.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Row {
+    pub content_hash: String,
+    /// The first copy in alphabetical order, relative to the working folder
+    /// and `/` separated. Empty if a running scan has just dropped the file.
+    pub path: PathBuf,
+    pub summary: InvoiceSummary,
+    pub signed: bool,
+    pub timestamped: bool,
+    /// Whether any copy is in the PEC folder.
+    pub from_pec: bool,
+    pub flagged: bool,
+}
+
+/// A supplier or customer that can be filtered on.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Facet {
+    /// The value for `Filter::supplier_id` or `Filter::customer_id`.
+    pub id: String,
+    pub label: String,
+    /// Number of invoices.
+    pub count: u64,
 }
 
 /// Size and modification time: a file is read again only when they change.
@@ -99,7 +142,7 @@ impl Index {
         let connection = Connection::open(db_path)?;
         connection.busy_timeout(Duration::from_secs(5))?;
         connection.pragma_update(None, "journal_mode", "WAL")?;
-        connection.execute_batch(SCHEMA)?;
+        migrate(&connection)?;
         Ok(Index { connection })
     }
 
@@ -122,6 +165,125 @@ impl Index {
             .connection
             .query_row(&sql, params_from_iter(values), |row| row.get(0))?;
         Ok(count as u64)
+    }
+
+    /// A page of the invoices selected by the filter, newest first; those
+    /// without a date come last.
+    pub fn query(&self, f: &Filter, limit: u32, offset: u32) -> Result<Vec<Row>, IndexError> {
+        let (condition, mut values) = where_clause(f);
+        values.push(limit.into());
+        values.push(offset.into());
+        // The last two columns make the pages stable.
+        let sql = format!(
+            "SELECT {ROW_COLUMNS} FROM invoices i WHERE {condition}
+             ORDER BY i.date DESC, i.number DESC, i.content_hash, i.body_index
+             LIMIT ? OFFSET ?"
+        );
+        let mut statement = self.connection.prepare(&sql)?;
+        let rows = statement.query_map(params_from_iter(values), read_row)?;
+        Ok(rows.collect::<Result<_, _>>()?)
+    }
+
+    pub fn get(&self, content_hash: &str, body_index: u32) -> Result<Option<Row>, IndexError> {
+        let sql = format!(
+            "SELECT {ROW_COLUMNS} FROM invoices i
+             WHERE i.content_hash = ?1 AND i.body_index = ?2"
+        );
+        let row = self
+            .connection
+            .query_row(&sql, params![content_hash, body_index], read_row)
+            .optional()?;
+        Ok(row)
+    }
+
+    /// The paths of all the copies of a content, in alphabetical order.
+    pub fn paths(&self, content_hash: &str) -> Result<Vec<PathBuf>, IndexError> {
+        let mut statement = self
+            .connection
+            .prepare("SELECT path FROM files WHERE content_hash = ?1 ORDER BY path")?;
+        let rows = statement.query_map([content_hash], |row| {
+            row.get::<_, String>(0).map(PathBuf::from)
+        })?;
+        Ok(rows.collect::<Result<_, _>>()?)
+    }
+
+    /// The years with invoices, latest first.
+    pub fn years(&self) -> Result<Vec<i32>, IndexError> {
+        let mut statement = self.connection.prepare(
+            "SELECT DISTINCT year FROM invoices WHERE year IS NOT NULL ORDER BY year DESC",
+        )?;
+        let rows = statement.query_map([], |row| row.get(0))?;
+        Ok(rows.collect::<Result<_, _>>()?)
+    }
+
+    /// The months of a year with invoices, in calendar order.
+    pub fn months(&self, year: i32) -> Result<Vec<u32>, IndexError> {
+        let mut statement = self
+            .connection
+            .prepare("SELECT DISTINCT month FROM invoices WHERE year = ?1 ORDER BY month")?;
+        let rows = statement.query_map([year], |row| row.get(0))?;
+        Ok(rows.collect::<Result<_, _>>()?)
+    }
+
+    /// The suppliers of the invoices selected by the filter, whatever its
+    /// `supplier_id`, sorted by name. `search` narrows them by name or
+    /// identifier, as `Filter::text` does.
+    pub fn suppliers(&self, f: &Filter, search: Option<&str>) -> Result<Vec<Facet>, IndexError> {
+        let filter = Filter {
+            supplier_id: None,
+            ..f.clone()
+        };
+        self.facets("supplier_id", "supplier_name", &filter, search)
+    }
+
+    /// Like `suppliers`, for the customers.
+    pub fn customers(&self, f: &Filter, search: Option<&str>) -> Result<Vec<Facet>, IndexError> {
+        let filter = Filter {
+            customer_id: None,
+            ..f.clone()
+        };
+        self.facets("customer_id", "customer_name", &filter, search)
+    }
+
+    /// Groups by party. Names are matched and sorted here rather than in SQL,
+    /// which ignores the case of ASCII letters only.
+    fn facets(
+        &self,
+        id: &str,
+        name: &str,
+        filter: &Filter,
+        search: Option<&str>,
+    ) -> Result<Vec<Facet>, IndexError> {
+        let (condition, values) = where_clause(filter);
+        // The same party can be spelled in several ways: one of them is shown.
+        let sql = format!(
+            "SELECT i.{id}, min(i.{name}), count(*) FROM invoices i
+             WHERE {condition} GROUP BY i.{id}"
+        );
+        let mut statement = self.connection.prepare(&sql)?;
+        let rows = statement.query_map(params_from_iter(values), |row| {
+            Ok(Facet {
+                id: row.get(0)?,
+                label: row.get(1)?,
+                count: row.get::<_, i64>(2)? as u64,
+            })
+        })?;
+
+        let words: Vec<String> = search
+            .iter()
+            .flat_map(|text| text.split_whitespace())
+            .map(str::to_lowercase)
+            .collect();
+        let mut facets = Vec::new();
+        for facet in rows {
+            let facet = facet?;
+            let searched = format!("{}\n{}", facet.label, facet.id).to_lowercase();
+            if words.iter().all(|word| searched.contains(word)) {
+                facets.push(facet);
+            }
+        }
+        facets.sort_by_cached_key(|facet| (facet.label.to_lowercase(), facet.id.clone()));
+        Ok(facets)
     }
 
     /// Starts a transaction covering the writes made until it is committed.
@@ -191,12 +353,14 @@ impl Index {
             .prepare_cached(concat!(
                 "INSERT OR REPLACE INTO invoices
                  (content_hash, body_index, body_count, format, doc_type, number, date,
-                  year, month, supplier_name, supplier_id, customer_name, customer_id,
-                  causale, attachment_count, signed, timestamped, from_pec, search)
+                  year, month, supplier_name, supplier_id, supplier_vat_id,
+                  supplier_tax_code, customer_name, customer_id, customer_vat_id,
+                  customer_tax_code, causale, attachment_count, has_xmldsig, signed,
+                  timestamped, from_pec, search)
                  VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14,
-                  ?15, ?16, ?17, ",
+                  ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22, ",
                 from_pec!("?1"),
-                ", ?18)"
+                ", ?23)"
             ))?
             .execute(params![
                 content_hash,
@@ -210,10 +374,15 @@ impl Index {
                 invoice.date.map(|d| d.month()),
                 supplier.name,
                 party_id(supplier),
+                supplier.vat_id,
+                supplier.tax_code,
                 customer.name,
                 party_id(customer),
+                customer.vat_id,
+                customer.tax_code,
                 invoice.causale,
                 invoice.attachment_count,
+                invoice.has_xmldsig,
                 signed,
                 timestamped,
                 search_text(invoice),
@@ -240,6 +409,61 @@ impl Index {
         ))?;
         Ok(())
     }
+}
+
+/// Creates the tables. Those of another version are dropped first: they only
+/// cache what a scan reads again, unlike `flags`, which is the user's.
+fn migrate(connection: &Connection) -> rusqlite::Result<()> {
+    let version = |c: &Connection| c.query_row("PRAGMA user_version", [], |r| r.get::<_, i64>(0));
+    if version(connection)? == SCHEMA_VERSION {
+        return Ok(());
+    }
+    // Locked before looking again: another process may be doing the same.
+    let transaction = Transaction::new_unchecked(connection, TransactionBehavior::Immediate)?;
+    if version(&transaction)? != SCHEMA_VERSION {
+        transaction.execute_batch("DROP TABLE IF EXISTS files; DROP TABLE IF EXISTS invoices;")?;
+        transaction.execute_batch(SCHEMA)?;
+        transaction.pragma_update(None, "user_version", SCHEMA_VERSION)?;
+    }
+    transaction.commit()
+}
+
+/// A row made of `ROW_COLUMNS`.
+fn read_row(row: &rusqlite::Row) -> rusqlite::Result<Row> {
+    let party = |first: usize| -> rusqlite::Result<Party> {
+        Ok(Party {
+            name: row.get(first)?,
+            vat_id: row.get(first + 1)?,
+            tax_code: row.get(first + 2)?,
+        })
+    };
+    let path: Option<String> = row.get(1)?;
+    let format = match row.get::<_, String>(4)?.as_str() {
+        "semplificata" => DocFormat::Semplificata,
+        _ => DocFormat::Ordinaria,
+    };
+    let date: Option<String> = row.get(7)?;
+    Ok(Row {
+        content_hash: row.get(0)?,
+        path: path.unwrap_or_default().into(),
+        summary: InvoiceSummary {
+            body_index: row.get(2)?,
+            body_count: row.get(3)?,
+            format,
+            doc_type: row.get(5)?,
+            number: row.get(6)?,
+            date: date.and_then(|d| d.parse().ok()),
+            supplier: party(8)?,
+            customer: party(11)?,
+            causale: row.get(14)?,
+            attachment_count: row.get(15)?,
+            has_xmldsig: row.get(16)?,
+        },
+        signed: row.get(17)?,
+        timestamped: row.get(18)?,
+        from_pec: row.get(19)?,
+        flagged: row.get(20)?,
+    })
 }
 
 /// The condition on `invoices i` matching the filter, with its parameters.
