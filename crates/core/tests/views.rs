@@ -158,7 +158,10 @@ fn semplificata_righe() {
     assert!(lines.contains("<th>Codice articolo</th><th>Descrizione</th>"));
     assert!(lines.contains(r#"<span class="etichetta">EAN</span> <span>8001234567890</span>"#));
     assert!(lines.contains("ART-9"));
-    assert!(!lines.contains("N2.2"));
+    // Without VAT the cell holds the code of the reason, not its description.
+    assert!(lines.contains(r#"<td class="num">N2.2</td>"#));
+    assert!(lines.contains(r#"<td class="num">22,00%</td>"#));
+    assert!(!lines.contains("Non soggette"));
     assert!(h.contains("N2.2 – Non soggette - altri casi"));
 
     // No line has a code: no column.
@@ -166,6 +169,45 @@ fn semplificata_righe() {
     assert!(!h.contains("Codice articolo"));
     assert!(h.contains("<tr><th>Descrizione</th>"));
     assert!(r("ordinaria.xml", View::Completa).contains("<th>N.</th>"));
+}
+
+/// The sums of the VAT summary: never rounded, and absent when they are not numbers.
+#[test]
+fn totali_del_riepilogo() {
+    for view in OWN_VIEWS {
+        let h = show(&fixture("completa_tutti_i_campi.xml"), &view);
+        let totals = h.split_once(r#"class="totali""#).unwrap().1;
+        assert!(
+            totals.contains("<dt>Totale imponibile:</dt> <dd>35,88</dd>"),
+            "{totals}"
+        );
+        assert!(totals.contains("<dt>Totale imposta:</dt> <dd>4,92</dd>"));
+        assert!(totals.contains("<dt>Sconto sul totale:</dt> <dd>1,00</dd>"));
+
+        let xml = fixture("ordinaria.xml");
+        let odd = xml.replace("<Imposta>33.00</Imposta>", "<Imposta>33.005</Imposta>");
+        assert_ne!(odd, xml);
+        assert!(show(&odd, &view).contains("<dt>Totale imposta:</dt> <dd>33,005</dd>"));
+        let text = xml.replace("<Imposta>33.00</Imposta>", "<Imposta>abc</Imposta>");
+        assert!(!show(&text, &view).contains("Totale imposta"));
+        assert!(!r("semplificata.xml", view.clone()).contains("Totale imponibile"));
+    }
+}
+
+/// One row for each charge, and no reference to line numbers that are not shown.
+#[test]
+fn semplificata_oneri_e_riferimenti() {
+    let h = r("completa_tutti_i_campi.xml", View::Semplificata);
+    let charges = h.split_once(r#"class="oneri""#).unwrap().1;
+    let charges = charges.split_once("</section>").unwrap().0;
+    assert_eq!(charges.matches("<tr>").count(), 4);
+    assert!(charges.contains(
+        r#"<td>Ritenuta</td><td class="descrizione">RT02 – Ritenuta persone giuridiche"#
+    ));
+    assert!(charges.contains(r#"<td class="num">20,00%</td><td class="num">6,90</td>"#));
+    assert!(charges.contains("<td>Bollo virtuale</td>"));
+    assert!(!h.contains("Righe della fattura"));
+    assert!(r("completa_tutti_i_campi.xml", View::Completa).contains("Righe della fattura"));
 }
 
 #[test]
@@ -317,7 +359,7 @@ fn fattura_semplificata_completa() {
     // The representative's name is not taken for the supplier's.
     let short = show(&xml, &View::Semplificata);
     assert!(short.contains("ALFA SRL") && !short.contains("DELTA SNC"));
-    assert!(short.contains("Bollo virtuale:"));
+    assert!(short.contains("<td>Bollo virtuale</td>"));
 }
 
 #[test]
@@ -484,7 +526,8 @@ fn niente_risorse_esterne() {
 fn stampa_a4() {
     for view in OWN_VIEWS {
         let h = r("ordinaria.xml", view);
-        assert!(h.contains("@page { size: A4; margin: 12mm }"));
+        assert!(h.contains("@page { size: A4; margin: 12mm 12mm 16mm;"));
+        assert!(h.contains(r#"@bottom-right { content: counter(page) " / " counter(pages);"#));
         assert!(h.contains("thead { display: table-header-group }"));
     }
 }
@@ -743,13 +786,22 @@ fn importi_mai_arrotondati() {
             let count = |value: &str| {
                 let set = |xml: String, field: &&str| with_field(&xml, field, value);
                 let html = show(&fields.iter().fold(xml.clone(), set), &view);
-                html.matches(&format!(">{shown}<")).count()
+                // The sums of the summary are worked out, not copied.
+                let copied: String = html
+                    .split(r#"<div class="somma">"#)
+                    .enumerate()
+                    .map(|(i, part)| match part.split_once("</div>") {
+                        Some((_, rest)) if i > 0 => rest,
+                        _ => part,
+                    })
+                    .collect();
+                copied.matches(&format!(">{shown}<")).count()
             };
             assert_eq!(count(value), count("") + fields.len(), "{value}");
         }
     }
     for (field, value, shown) in [
-        ("Importo", "1.005", "Sconto 1,005<"),
+        ("Importo", "1.005", "<dd>1,005<"),
         ("Percentuale", "12.345", "Sconto 12,345%<"),
         ("AliquotaRitenuta", "11.505", ">11,505%<"),
     ] {

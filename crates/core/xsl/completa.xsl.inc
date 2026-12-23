@@ -138,6 +138,10 @@
     </xsl:for-each>
   </xsl:template>
 
+  <xsl:template name="line-vat">
+    <xsl:apply-templates select="*[local-name()='AliquotaIVA']" mode="value"/>
+  </xsl:template>
+
   <xsl:template name="line-lead-head">
     <th>N.</th>
   </xsl:template>

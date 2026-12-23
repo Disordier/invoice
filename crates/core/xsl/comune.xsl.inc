@@ -134,6 +134,8 @@
   <!-- Orders, delivery notes and the other documents this one refers to. -->
   <xsl:template name="references">
     <xsl:param name="nodes"/>
+    <!-- Whether to name the lines each document is about. -->
+    <xsl:param name="lines" select="true()"/>
     <xsl:variable name="filled" select="$nodes[normalize-space()]"/>
     <xsl:if test="$filled">
       <section class="riferimenti">
@@ -144,10 +146,10 @@
           </thead>
           <tbody>
             <xsl:for-each select="$filled">
-              <xsl:variable name="rows" select="*[local-name()='RiferimentoNumeroLinea'][normalize-space()]"/>
+              <xsl:variable name="rows" select="*[local-name()='RiferimentoNumeroLinea'][normalize-space()][$lines]"/>
               <tr>
                 <td><xsl:apply-templates select="." mode="label"/></td>
-                <td><xsl:apply-templates select="*[contains(' IdDocumento NumeroDDT NumeroFatturaPrincipale NumeroFR ', concat(' ', local-name(), ' '))]" mode="value"/></td>
+                <td class="data"><xsl:apply-templates select="*[contains(' IdDocumento NumeroDDT NumeroFatturaPrincipale NumeroFR ', concat(' ', local-name(), ' '))]" mode="value"/></td>
                 <td class="data"><xsl:apply-templates select="*[contains(' Data DataDDT DataFatturaPrincipale DataFR ', concat(' ', local-name(), ' '))]" mode="value"/></td>
                 <td>
                   <xsl:call-template name="inline">
@@ -215,7 +217,7 @@
                     </xsl:for-each>
                   </td>
                 </xsl:if>
-                <td class="num"><xsl:apply-templates select="*[local-name()='AliquotaIVA']" mode="value"/></td>
+                <td class="num"><xsl:call-template name="line-vat"/></td>
                 <td class="num"><xsl:apply-templates select="*[local-name()='PrezzoTotale']" mode="value"/></td>
               </tr>
             </xsl:for-each>
@@ -331,14 +333,32 @@
     <xsl:variable name="amounts" select="$goods/*[local-name()='Importo'][normalize-space()]"/>
     <xsl:variable name="sum" select="sum($summary | $amounts)"/>
     <xsl:variable name="computed" select="not($total) and ($summary or $amounts) and string($sum) != 'NaN'"/>
-    <xsl:if test="$discounts or $rounding or $total or $computed">
+    <!-- Shown only in the ordinary layout and when the sums are plain numbers. -->
+    <xsl:variable name="rates" select="$goods/*[local-name()='DatiRiepilogo'][normalize-space()]"/>
+    <xsl:variable name="taxable" select="sum($rates/*[local-name()='ImponibileImporto'][normalize-space()])"/>
+    <xsl:variable name="tax" select="sum($rates/*[local-name()='Imposta'][normalize-space()])"/>
+    <xsl:variable name="limit" select="1000000000000"/>
+    <xsl:variable name="sums" select="$rates and $taxable &lt; $limit and $taxable > -$limit and $tax &lt; $limit and $tax > -$limit"/>
+    <xsl:if test="$discounts or $rounding or $total or $computed or $sums">
       <section class="totali">
         <dl>
+          <xsl:if test="$sums">
+            <div class="somma">
+              <dt>Totale imponibile:</dt>
+              <xsl:text> </xsl:text>
+              <dd><xsl:value-of select="format-number($taxable, '#.##0,00######', 'it')"/></dd>
+            </div>
+            <div class="somma">
+              <dt>Totale imposta:</dt>
+              <xsl:text> </xsl:text>
+              <dd><xsl:value-of select="format-number($tax, '#.##0,00######', 'it')"/></dd>
+            </div>
+          </xsl:if>
           <xsl:for-each select="$discounts">
             <div>
-              <dt>Sul totale:</dt>
+              <dt><xsl:apply-templates select="." mode="discount-type"/> sul totale:</dt>
               <xsl:text> </xsl:text>
-              <dd><xsl:apply-templates select="." mode="discount"/></dd>
+              <dd><xsl:apply-templates select="." mode="discount-amount"/></dd>
             </div>
           </xsl:for-each>
           <xsl:apply-templates select="$rounding" mode="field"/>
@@ -503,21 +523,26 @@
   </xsl:template>
 
   <xsl:template match="*" mode="discount">
+    <xsl:apply-templates select="." mode="discount-type"/>
+    <xsl:text> </xsl:text>
+    <xsl:apply-templates select="." mode="discount-amount"/>
+  </xsl:template>
+
+  <xsl:template match="*" mode="discount-type">
     <xsl:variable name="type" select="normalize-space(*[local-name()='Tipo'])"/>
-    <xsl:variable name="rate" select="*[local-name()='Percentuale'][normalize-space()]"/>
-    <xsl:variable name="amount" select="*[local-name()='Importo'][normalize-space()]"/>
     <xsl:choose>
       <xsl:when test="$type='SC'">Sconto</xsl:when>
       <xsl:when test="$type='MG'">Maggiorazione</xsl:when>
       <xsl:otherwise><xsl:value-of select="$type"/></xsl:otherwise>
     </xsl:choose>
-    <xsl:if test="$rate">
-      <xsl:text> </xsl:text>
-      <xsl:apply-templates select="$rate" mode="value"/>
-    </xsl:if>
+  </xsl:template>
+
+  <xsl:template match="*" mode="discount-amount">
+    <xsl:variable name="rate" select="*[local-name()='Percentuale'][normalize-space()]"/>
+    <xsl:variable name="amount" select="*[local-name()='Importo'][normalize-space()]"/>
+    <xsl:apply-templates select="$rate" mode="value"/>
     <xsl:if test="$amount">
-      <xsl:if test="$rate"> /</xsl:if>
-      <xsl:text> </xsl:text>
+      <xsl:if test="$rate"> / </xsl:if>
       <xsl:apply-templates select="$amount" mode="value"/>
     </xsl:if>
   </xsl:template>
@@ -953,7 +978,7 @@
        no DOCTYPE, so tables are told to inherit the font. -->
   <xsl:template name="style">
     <style>
-@page { size: A4; margin: 12mm }
+@page { size: A4; margin: 12mm 12mm 16mm; @bottom-right { content: counter(page) " / " counter(pages); font: 10px Arial, sans-serif; color: #5a6470 } }
 html { background: #fff; color: #1c1f23 }
 body { margin: 0; font: 13px/1.45 "Segoe UI", "Helvetica Neue", Arial, sans-serif }
 .fattura { box-sizing: border-box; max-width: 210mm; margin: 0 auto; padding: 12mm; overflow-wrap: break-word }
@@ -961,7 +986,7 @@ h1, h2, h3, p, dl, dd { margin: 0 }
 h1 { font-size: 20px; line-height: 1.25 }
 h2 { margin-bottom: 5px; padding-bottom: 3px; border-bottom: 1px solid #b9c0c8; font-size: 12px; color: #48525e }
 h3 { margin: 7px 0 1px; font-size: 13px }
-section { margin-top: 18px }
+section { margin-top: 18px; overflow-x: auto }
 .testata { padding-bottom: 10px; border-bottom: 2px solid #1c1f23 }
 .estremi { margin-top: 3px; font-size: 16px }
 .parti, .gruppi { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0 28px }
@@ -981,16 +1006,22 @@ th:last-child, td:last-child { padding-right: 0 }
 .num { text-align: right; font-variant-numeric: tabular-nums }
 td.num, .data, .codici div { white-space: nowrap }
 .descrizione { width: 45% }
-.iban { font-variant-numeric: tabular-nums; word-break: break-all }
+.iban { font-variant-numeric: tabular-nums; white-space: nowrap }
 .altri-dati { margin-top: 3px; padding-left: 8px; border-left: 2px solid #e3e6ea }
 .totali { text-align: right }
 .totale { margin-top: 5px; font-size: 16px; font-weight: 600 }
 .totale dt { color: inherit }
+@media (max-width: 560px) {
+  .fattura { padding: 12px }
+  .parti, .gruppi { grid-template-columns: minmax(0, 1fr) }
+}
 @media print {
   .fattura { max-width: none; padding: 0 }
   .fattura + .fattura { break-before: page }
+  section { overflow: visible }
   h1, h2, h3 { break-after: avoid }
-  tr, .totali { break-inside: avoid }
+  tr, .totali, .parti > section, .gruppi > div { break-inside: avoid }
 }
     </style>
   </xsl:template>
+

@@ -21,10 +21,11 @@
       <xsl:call-template name="reasons"/>
       <xsl:call-template name="references">
         <xsl:with-param name="nodes" select="*[local-name()='DatiGenerali']/*[contains(' DatiOrdineAcquisto DatiDDT DatiFattureCollegate DatiFatturaRettificata ', concat(' ', local-name(), ' '))]"/>
+        <xsl:with-param name="lines" select="false()"/>
       </xsl:call-template>
       <xsl:call-template name="lines"/>
       <xsl:call-template name="vat"/>
-      <xsl:call-template name="charges"/>
+      <xsl:call-template name="charges-table"/>
       <xsl:call-template name="totals"/>
       <xsl:call-template name="payment"/>
       <xsl:call-template name="attachments"/>
@@ -64,6 +65,51 @@
   </xsl:template>
 
   <xsl:template name="line-details"/>
+
+  <!-- Without VAT the reason says more than a rate of zero. -->
+  <xsl:template name="line-vat">
+    <xsl:variable name="nature" select="normalize-space(*[local-name()='Natura'])"/>
+    <xsl:choose>
+      <xsl:when test="$nature and number(*[local-name()='AliquotaIVA']) = 0"><xsl:value-of select="$nature"/></xsl:when>
+      <xsl:otherwise><xsl:apply-templates select="*[local-name()='AliquotaIVA']" mode="value"/></xsl:otherwise>
+    </xsl:choose>
+  </xsl:template>
+
+  <!-- Withholding tax, stamp duty and social security fund, one row each. -->
+  <xsl:template name="charges-table">
+    <xsl:variable name="charges" select="*[local-name()='DatiGenerali']/*[local-name()='DatiGeneraliDocumento']/*[contains(' DatiRitenuta DatiBollo DatiCassaPrevidenziale BolloVirtuale ', concat(' ', local-name(), ' '))][normalize-space()]"/>
+    <xsl:if test="$charges">
+      <section class="oneri">
+        <h2>Ritenuta, bollo e cassa previdenziale</h2>
+        <table>
+          <thead>
+            <tr><th>Voce</th><th>Tipo</th><th class="num">Aliquota</th><th class="num">Importo</th></tr>
+          </thead>
+          <tbody>
+            <xsl:for-each select="$charges">
+              <xsl:variable name="name" select="local-name()"/>
+              <tr>
+                <td>
+                  <xsl:choose>
+                    <xsl:when test="$name='BolloVirtuale' or *[local-name()='BolloVirtuale'][normalize-space()]">Bollo virtuale</xsl:when>
+                    <xsl:otherwise><xsl:apply-templates select="." mode="label"/></xsl:otherwise>
+                  </xsl:choose>
+                </td>
+                <td class="descrizione">
+                  <xsl:apply-templates select="*[local-name()='TipoRitenuta' or local-name()='TipoCassa']" mode="value"/>
+                  <xsl:call-template name="inline">
+                    <xsl:with-param name="nodes" select="*[contains(' CausalePagamento ImponibileCassa AliquotaIVA Natura Ritenuta ', concat(' ', local-name(), ' '))]"/>
+                  </xsl:call-template>
+                </td>
+                <td class="num"><xsl:apply-templates select="*[local-name()='AliquotaRitenuta' or local-name()='AlCassa']" mode="value"/></td>
+                <td class="num"><xsl:apply-templates select="*[local-name()='ImportoRitenuta' or local-name()='ImportoContributoCassa' or local-name()='ImportoBollo']" mode="value"/></td>
+              </tr>
+            </xsl:for-each>
+          </tbody>
+        </table>
+      </section>
+    </xsl:if>
+  </xsl:template>
 
   <xsl:template name="vat-details">
     <xsl:call-template name="inline">
