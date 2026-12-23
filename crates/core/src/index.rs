@@ -67,6 +67,9 @@ pub enum IndexError {
     /// The working folder is missing or cannot be listed.
     #[error("la cartella di lavoro non è leggibile")]
     Folder(#[source] std::io::Error),
+    /// The folder for the default index cannot be found or created.
+    #[error("la cartella dei dati dell'utente non è disponibile")]
+    DataFolder(#[source] std::io::Error),
 }
 
 /// Which invoices to consider; the default selects all of them.

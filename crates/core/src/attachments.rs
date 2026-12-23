@@ -273,7 +273,7 @@ fn trim_name(name: &str) -> &str {
 }
 
 /// Position of the dot that starts the extension, if the name has one.
-fn extension_at(name: &str) -> Option<usize> {
+pub(crate) fn extension_at(name: &str) -> Option<usize> {
     let (stem, extension) = name.rsplit_once('.')?;
     let plausible = (1..=10).contains(&extension.chars().count())
         && extension.chars().all(char::is_alphanumeric);
@@ -282,19 +282,26 @@ fn extension_at(name: &str) -> Option<usize> {
 
 /// Shortens the stem of a name that is too long, keeping the extension.
 fn cap(name: &str) -> String {
-    if name.chars().count() <= MAX_NAME_CHARS && name.len() <= MAX_NAME_BYTES {
-        return name.to_string();
-    }
     let (stem, extension) = name.split_at(extension_at(name).unwrap_or(name.len()));
-    let room = MAX_NAME_CHARS - extension.chars().count();
+    fit(stem, extension)
+}
+
+/// `stem` followed by `tail`, shortening the stem as needed for the whole to be
+/// a name that file systems accept.
+pub(crate) fn fit(stem: &str, tail: &str) -> String {
+    let whole = format!("{stem}{tail}");
+    if whole.chars().count() <= MAX_NAME_CHARS && whole.len() <= MAX_NAME_BYTES {
+        return whole;
+    }
+    let room = MAX_NAME_CHARS.saturating_sub(tail.chars().count());
     let end = stem
         .char_indices()
         .map(|(at, c)| at + c.len_utf8())
         .take(room)
-        .take_while(|&end| end + extension.len() <= MAX_NAME_BYTES)
+        .take_while(|&end| end + tail.len() <= MAX_NAME_BYTES)
         .last()
         .unwrap_or(0);
-    format!("{}{extension}", trim_name(&stem[..end]))
+    format!("{}{tail}", trim_name(&stem[..end]))
 }
 
 /// Windows reserves these names whatever the extension.

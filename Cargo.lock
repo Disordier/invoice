@@ -590,10 +590,8 @@ dependencies = [
  "assert_cmd",
  "chrono",
  "clap",
- "etcetera",
  "invoice-core",
  "serde_json",
- "sha2",
  "tempfile",
 ]
 
@@ -606,6 +604,7 @@ dependencies = [
  "cms",
  "der 0.7.10",
  "encoding_rs",
+ "etcetera",
  "oxslt",
  "p256",
  "p384",

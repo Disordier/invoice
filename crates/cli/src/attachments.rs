@@ -1,18 +1,15 @@
 //! The `attachments` command.
 
-use std::fs::{self, OpenOptions};
-use std::io::{self, ErrorKind, Write};
-use std::path::{Path, PathBuf};
+use std::fs;
+use std::io::{self, Write};
+use std::path::Path;
 
-use invoice_core::{AttachmentInfo, list_attachments, read_attachment};
+use invoice_core::{AttachmentInfo, list_attachments, read_attachment, write_new_file};
 use serde_json::{Value, json};
 
 use crate::args::AttachmentsArgs;
 use crate::terminal::{self, clean, clean_path, warn};
 use crate::{Failure, RUNTIME_ERROR, document};
-
-/// Longest file name, in bytes, that file systems accept.
-const MAX_NAME_BYTES: usize = 255;
 
 pub fn command(args: &AttachmentsArgs, out: &mut dyn Write) -> Result<u8, Failure> {
     let xml = document::xml(&args.file)?;
@@ -86,7 +83,7 @@ fn extract(
             code = RUNTIME_ERROR;
             continue;
         };
-        match write_new(dir, &attachment.file_name, &attachment.bytes) {
+        match write_new_file(dir, &attachment.file_name, &attachment.bytes) {
             Ok(path) => {
                 if !as_json {
                     writeln!(out, "{}", clean_path(&path))?;
@@ -103,68 +100,4 @@ fn extract(
         writeln!(out, "{}", terminal::json(&Value::Array(written)))?;
     }
     Ok(code)
-}
-
-/// Writes a file that did not exist, numbering the name if it is taken.
-/// Creating it anew also refuses to follow a symbolic link.
-fn write_new(dir: &Path, name: &str, bytes: &[u8]) -> io::Result<PathBuf> {
-    for copy in 1..10_000 {
-        let path = dir.join(numbered(name, copy));
-        match OpenOptions::new().write(true).create_new(true).open(&path) {
-            Ok(mut file) => {
-                if let Err(error) = file.write_all(bytes) {
-                    // Ours, and incomplete.
-                    let _ = fs::remove_file(&path);
-                    return Err(error);
-                }
-                return Ok(path);
-            }
-            // Windows reports a folder with that name as access denied.
-            Err(_) if path.symlink_metadata().is_ok() => {}
-            Err(error) => return Err(error),
-        }
-    }
-    Err(ErrorKind::AlreadyExists.into())
-}
-
-/// `name (copy).ext` from the second copy on, never longer than a name can be.
-fn numbered(name: &str, copy: u32) -> String {
-    if copy == 1 {
-        return name.to_owned();
-    }
-    let dot = name.rfind('.').filter(|&at| at > 0).unwrap_or(name.len());
-    let (stem, extension) = name.split_at(dot);
-    let suffix = format!(" ({copy}){extension}");
-    let mut stem = stem.to_owned();
-    while stem.len() + suffix.len() > MAX_NAME_BYTES && stem.pop().is_some() {}
-    stem + &suffix
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn numbers_copies_before_the_extension() {
-        assert_eq!(numbered("nota.txt", 1), "nota.txt");
-        assert_eq!(numbered("nota.txt", 2), "nota (2).txt");
-        assert_eq!(numbered("a.b.pdf", 3), "a.b (3).pdf");
-        assert_eq!(numbered("senza", 2), "senza (2)");
-    }
-
-    #[test]
-    fn a_copy_of_the_longest_name_still_fits() {
-        let name = format!("{}.pdf", "è".repeat(125));
-        let copy = numbered(&name, 2);
-        assert!(copy.len() <= MAX_NAME_BYTES);
-        assert!(copy.ends_with(" (2).pdf"));
-    }
-
-    #[test]
-    fn a_folder_with_the_name_is_stepped_over() {
-        let temp = tempfile::tempdir().unwrap();
-        fs::create_dir(temp.path().join("nota.txt")).unwrap();
-        let path = write_new(temp.path(), "nota.txt", b"x").unwrap();
-        assert_eq!(path, temp.path().join("nota (2).txt"));
-    }
 }

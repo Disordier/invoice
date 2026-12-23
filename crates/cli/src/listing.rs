@@ -1,14 +1,13 @@
 //! The `scan` and `list` commands.
 
 use std::fs;
-use std::io::{self, Write};
+use std::io::Write;
 use std::ops::ControlFlow;
-use std::path::{Path, PathBuf};
 
-use etcetera::base_strategy::{BaseStrategy, choose_native_strategy};
-use invoice_core::{DocFormat, Filter, Index, Party, Row, ScanReport, doc_type_label, scan};
+use invoice_core::{
+    DocFormat, Filter, Index, Party, Row, ScanReport, default_index_path, doc_type_label, scan,
+};
 use serde_json::{Value, json};
-use sha2::{Digest, Sha256};
 
 use crate::Failure;
 use crate::args::{ListArgs, ScanArgs};
@@ -73,12 +72,11 @@ fn scanned_index(args: &ScanArgs) -> Result<(Index, ScanReport), Failure> {
     fs::read_dir(&args.folder).map_err(|_| unreadable())?;
     let db = match &args.db {
         Some(db) => db.clone(),
-        None => {
-            let dirs = choose_native_strategy().map_err(|_| {
-                Failure::runtime("Cartella dei dati utente non trovata: usare --db.")
-            })?;
-            default_db(&dirs.data_dir(), &args.folder).map_err(|_| unreadable())?
-        }
+        None => default_index_path(&args.folder).map_err(|e| {
+            Failure::runtime(format!(
+                "Impossibile preparare l'indice predefinito: {e}. Usare --db."
+            ))
+        })?,
     };
     let failed = || Failure::runtime(format!("Impossibile usare l'indice «{}».", db.display()));
     if let Some(parent) = db.parent().filter(|p| !p.as_os_str().is_empty()) {
@@ -88,14 +86,6 @@ fn scanned_index(args: &ScanArgs) -> Result<(Index, ScanReport), Failure> {
     let report = scan(&args.folder, &index, &mut |_| ControlFlow::Continue(()))
         .map_err(|e| Failure::runtime(e.to_string()))?;
     Ok((index, report))
-}
-
-/// One index for each working folder, however its path is written.
-fn default_db(data_dir: &Path, folder: &Path) -> io::Result<PathBuf> {
-    let canonical = fs::canonicalize(folder)?;
-    let digest = Sha256::digest(canonical.as_os_str().as_encoded_bytes());
-    let hex: String = digest.iter().take(8).map(|b| format!("{b:02x}")).collect();
-    Ok(data_dir.join("invoice").join(format!("index-{hex}.sqlite")))
 }
 
 fn summary(report: &ScanReport) -> String {
@@ -241,20 +231,5 @@ mod tests {
     fn a_row_whose_file_is_gone_says_so() {
         assert!(line(&row("")).ends_with("  (file non più presente)"));
         assert_eq!(row_json(&row(""))["path"], Value::Null);
-    }
-
-    #[test]
-    fn each_folder_has_its_own_default_index() {
-        let temp = tempfile::tempdir().unwrap();
-        let (one, two) = (temp.path().join("uno"), temp.path().join("due"));
-        fs::create_dir(&one).unwrap();
-        fs::create_dir(&two).unwrap();
-        let data = Path::new("dati");
-
-        let first = default_db(data, &one).unwrap();
-        assert_eq!(first.parent().unwrap(), data.join("invoice"));
-        assert_eq!(first.extension().unwrap(), "sqlite");
-        assert_eq!(default_db(data, &two.join("../uno")).unwrap(), first);
-        assert_ne!(default_db(data, &two).unwrap(), first);
     }
 }
