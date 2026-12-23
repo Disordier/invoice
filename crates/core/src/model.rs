@@ -9,6 +9,14 @@ pub enum DocFormat {
     Semplificata,
 }
 
+/// What an invoice file is wrapped in.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Container {
+    Xml,
+    P7m,
+    Tsd,
+}
+
 /// Supplier or customer of an invoice.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Party {

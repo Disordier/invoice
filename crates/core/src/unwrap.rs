@@ -1,0 +1,167 @@
+//! `.p7m` (CAdES) and `.tsd` (RFC 5544) envelopes → invoice XML.
+//!
+//! Signatures and timestamps are only opened here, never verified.
+
+use std::borrow::Cow;
+
+use base64::Engine;
+use base64::engine::general_purpose::STANDARD;
+use cms::content_info::ContentInfo;
+use cms::signed_data::EncapsulatedContentInfo;
+use der::asn1::{ObjectIdentifier, OctetString};
+use der::{Any, Decode, Tag, Tagged};
+
+use crate::model::Container;
+
+const ID_SIGNED_DATA: ObjectIdentifier = ObjectIdentifier::new_unwrap("1.2.840.113549.1.7.2");
+const ID_TIMESTAMPED_DATA: ObjectIdentifier =
+    ObjectIdentifier::new_unwrap("1.2.840.113549.1.9.16.1.31");
+
+/// Maximum number of envelopes nested one inside the other.
+const MAX_LAYERS: usize = 5;
+
+/// First byte of a DER `SEQUENCE`, hence of any CMS `ContentInfo`.
+const DER_SEQUENCE: u8 = 0x30;
+
+const NOT_XML: &str = "Il file non contiene una fattura in formato XML.";
+const DAMAGED: &str = "Il file firmato o marcato temporalmente è danneggiato o non leggibile.";
+const UNKNOWN_ENVELOPE: &str = "Il tipo di busta crittografica non è supportato.";
+const DETACHED: &str = "La firma non include il documento: è un file di firma separata.";
+const TOO_DEEP: &str = "Il file contiene troppe buste annidate.";
+
+/// The XML of an invoice file, with what had to be opened to reach it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Unwrapped {
+    pub xml: Vec<u8>,
+    /// Outermost envelope of the file.
+    pub container: Container,
+    /// Whether a CMS signature was found at any level.
+    pub signed: bool,
+    /// Whether a timestamped envelope was found at any level.
+    pub timestamped: bool,
+}
+
+/// The messages are user-facing and never carry file content.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum UnwrapError {
+    #[error("{0}")]
+    Unsupported(String),
+    #[error("{0}")]
+    Malformed(String),
+}
+
+fn unsupported(message: &str) -> UnwrapError {
+    UnwrapError::Unsupported(message.to_owned())
+}
+
+fn malformed() -> UnwrapError {
+    UnwrapError::Malformed(DAMAGED.to_owned())
+}
+
+/// Extracts the XML from a plain, signed or timestamped file.
+///
+/// The content decides the type; `file_name` only tells apart a damaged
+/// envelope from a file that never was one.
+pub fn unwrap_file(file_name: &str, bytes: &[u8]) -> Result<Unwrapped, UnwrapError> {
+    let mut data = Cow::Borrowed(bytes);
+    let mut container = Container::Xml;
+    let (mut signed, mut timestamped) = (false, false);
+
+    for layers in 0..=MAX_LAYERS {
+        if is_xml(&data) {
+            return Ok(Unwrapped {
+                xml: data.into_owned(),
+                container,
+                signed,
+                timestamped,
+            });
+        }
+        let Some(der) = as_der(&data) else {
+            let damaged = layers == 0 && has_envelope_extension(file_name);
+            return Err(if damaged {
+                malformed()
+            } else {
+                unsupported(NOT_XML)
+            });
+        };
+        if layers == MAX_LAYERS {
+            break;
+        }
+
+        let (kind, content) = open(&der)?;
+        match kind {
+            Container::Tsd => timestamped = true,
+            _ => signed = true,
+        }
+        if layers == 0 {
+            container = kind;
+        }
+        data = Cow::Owned(content);
+    }
+    Err(unsupported(TOO_DEEP))
+}
+
+fn is_xml(data: &[u8]) -> bool {
+    let data = data.strip_prefix(b"\xEF\xBB\xBF").unwrap_or(data);
+    data.trim_ascii_start().starts_with(b"<")
+}
+
+fn has_envelope_extension(file_name: &str) -> bool {
+    let name = file_name.to_ascii_lowercase();
+    name.ends_with(".p7m") || name.ends_with(".tsd")
+}
+
+/// The data as a DER structure, decoding it from base64 (bare or with
+/// `-----BEGIN` lines) if needed.
+fn as_der(data: &[u8]) -> Option<Cow<'_, [u8]>> {
+    if data.first() == Some(&DER_SEQUENCE) {
+        return Some(Cow::Borrowed(data));
+    }
+    let base64: Vec<u8> = data
+        .split(|&b| b == b'\n')
+        .filter(|line| !line.starts_with(b"-----"))
+        .flatten()
+        .copied()
+        .filter(|b| !b.is_ascii_whitespace())
+        .collect();
+    let decoded = STANDARD.decode(base64).ok()?;
+    (decoded.first() == Some(&DER_SEQUENCE)).then_some(Cow::Owned(decoded))
+}
+
+/// Opens one envelope, returning its kind and what it holds.
+fn open(der: &[u8]) -> Result<(Container, Vec<u8>), UnwrapError> {
+    let info = ContentInfo::from_der(der).map_err(|_| malformed())?;
+    // Both structures are read as plain lists of elements: only the content
+    // matters here, so odd certificates or evidence must not stop extraction.
+    let fields: Vec<Any> = info.content.decode_as().map_err(|_| malformed())?;
+    match info.content_type {
+        ID_SIGNED_DATA => Ok((Container::P7m, signed_content(&fields)?)),
+        ID_TIMESTAMPED_DATA => Ok((Container::Tsd, timestamped_content(&fields)?)),
+        _ => Err(unsupported(UNKNOWN_ENVELOPE)),
+    }
+}
+
+/// `SignedData ::= SEQUENCE { version, digestAlgorithms, encapContentInfo, … }`
+fn signed_content(fields: &[Any]) -> Result<Vec<u8>, UnwrapError> {
+    let encapsulated: EncapsulatedContentInfo = fields
+        .get(2)
+        .ok_or_else(malformed)?
+        .decode_as()
+        .map_err(|_| malformed())?;
+    let content: OctetString = encapsulated
+        .econtent
+        .ok_or_else(|| unsupported(DETACHED))?
+        .decode_as()
+        .map_err(|_| malformed())?;
+    Ok(content.into_bytes())
+}
+
+/// `TimeStampedData` has a single `OCTET STRING` among its elements: the
+/// optional `content`.
+fn timestamped_content(fields: &[Any]) -> Result<Vec<u8>, UnwrapError> {
+    let content = fields
+        .iter()
+        .find(|field| field.tag() == Tag::OctetString)
+        .ok_or_else(|| unsupported(DETACHED))?;
+    Ok(content.value().to_vec())
+}

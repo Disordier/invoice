@@ -1,0 +1,140 @@
+mod common;
+
+use base64::Engine;
+use base64::engine::general_purpose::STANDARD;
+use common::tsd::{signed, timestamped};
+use invoice_core::{Container, UnwrapError, Unwrapped, unwrap_file};
+
+fn fx(name: &str) -> Vec<u8> {
+    let path = format!("{}/tests/fixtures/{name}", env!("CARGO_MANIFEST_DIR"));
+    std::fs::read(path).unwrap()
+}
+
+/// Asserts that `u` is `ordinaria.xml` extracted from a signed, not
+/// timestamped, `.p7m`.
+fn assert_signed_ordinaria(u: Unwrapped) {
+    assert_eq!(u.container, Container::P7m);
+    assert!(u.signed && !u.timestamped);
+    assert_eq!(u.xml, fx("ordinaria.xml"));
+}
+
+fn nested(levels: usize) -> Vec<u8> {
+    (0..levels).fold(b"<a/>".to_vec(), |inner, _| signed(Some(&inner)))
+}
+
+#[test]
+fn xml_semplice() {
+    let u = unwrap_file("a.xml", &fx("ordinaria.xml")).unwrap();
+    assert_eq!(u.container, Container::Xml);
+    assert!(!u.signed && !u.timestamped);
+    assert_eq!(u.xml, fx("ordinaria.xml"));
+}
+
+#[test]
+fn xml_con_bom_e_spazi() {
+    let bytes = b"\xEF\xBB\xBF \r\n<a/>";
+    let u = unwrap_file("a.xml", bytes).unwrap();
+    assert_eq!(u.container, Container::Xml);
+    assert_eq!(u.xml, bytes);
+}
+
+#[test]
+fn p7m_der() {
+    assert_signed_ordinaria(unwrap_file("a.xml.p7m", &fx("ordinaria.xml.p7m")).unwrap());
+}
+
+#[test]
+fn p7m_base64() {
+    assert_signed_ordinaria(unwrap_file("a.xml.p7m", &fx("ordinaria_b64.xml.p7m")).unwrap());
+}
+
+#[test]
+fn p7m_pem() {
+    let body = String::from_utf8(fx("ordinaria_b64.xml.p7m")).unwrap();
+    let pem = format!("-----BEGIN PKCS7-----\r\n{body}-----END PKCS7-----\r\n");
+    assert_signed_ordinaria(unwrap_file("a.xml.p7m", pem.as_bytes()).unwrap());
+}
+
+#[test]
+fn p7m_doppio() {
+    let bytes = fx("ordinaria_doppia.xml.p7m.p7m");
+    assert_signed_ordinaria(unwrap_file("a.xml.p7m.p7m", &bytes).unwrap());
+}
+
+#[test]
+fn p7m_con_base64_dentro() {
+    let bytes = signed(Some(&fx("ordinaria_b64.xml.p7m")));
+    assert_signed_ordinaria(unwrap_file("a.xml.p7m.p7m", &bytes).unwrap());
+}
+
+#[test]
+fn tsd() {
+    let bytes = timestamped(&fx("ordinaria.xml.p7m"));
+    let u = unwrap_file("a.xml.p7m.tsd", &bytes).unwrap();
+    assert_eq!(u.container, Container::Tsd);
+    assert!(u.signed && u.timestamped);
+    assert_eq!(u.xml, fx("ordinaria.xml"));
+}
+
+#[test]
+fn tsd_di_xml_non_firmato() {
+    let u = unwrap_file("a.xml.tsd", &timestamped(b"<a/>")).unwrap();
+    assert!(!u.signed && u.timestamped);
+    assert_eq!(u.xml, b"<a/>");
+}
+
+#[test]
+fn estensione_sbagliata() {
+    assert_signed_ordinaria(unwrap_file("a.xml", &fx("ordinaria.xml.p7m")).unwrap());
+}
+
+#[test]
+fn spazzatura() {
+    let result = unwrap_file("a.p7m", b"\x30\x03\x02\x01");
+    assert!(matches!(result, Err(UnwrapError::Malformed(_))));
+}
+
+#[test]
+fn contenuto_sconosciuto() {
+    for bytes in [&b""[..], b"%PDF-1.7", b"AAAA"] {
+        let result = unwrap_file("a.xml", bytes);
+        assert!(matches!(result, Err(UnwrapError::Unsupported(_))));
+    }
+}
+
+#[test]
+fn p7m_illeggibile_in_base64_troncato() {
+    let bytes = fx("ordinaria_b64.xml.p7m");
+    let result = unwrap_file("A.XML.P7M", &bytes[..101]);
+    assert!(matches!(result, Err(UnwrapError::Malformed(_))));
+    let result = unwrap_file("a.xml.p7m", STANDARD.encode(b"\x30\x03\x02\x01").as_bytes());
+    assert!(matches!(result, Err(UnwrapError::Malformed(_))));
+}
+
+#[test]
+fn non_xml_dentro() {
+    let result = unwrap_file("a.pdf.p7m", &signed(Some(b"%PDF-1.7 segreto")));
+    let Err(UnwrapError::Unsupported(message)) = result else {
+        panic!("expected Unsupported, got {result:?}");
+    };
+    assert_eq!(message, "Il file non contiene una fattura in formato XML.");
+}
+
+#[test]
+fn firma_separata() {
+    let result = unwrap_file("a.p7m", &signed(None));
+    let Err(error @ UnwrapError::Unsupported(_)) = result else {
+        panic!("expected Unsupported, got {result:?}");
+    };
+    assert_eq!(
+        error.to_string(),
+        "La firma non include il documento: è un file di firma separata."
+    );
+}
+
+#[test]
+fn annidamento_massimo_cinque_livelli() {
+    assert_eq!(unwrap_file("a.p7m", &nested(5)).unwrap().xml, b"<a/>");
+    let result = unwrap_file("a.p7m", &nested(6));
+    assert!(matches!(result, Err(UnwrapError::Unsupported(_))));
+}
