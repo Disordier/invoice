@@ -6,22 +6,24 @@ use std::io::ErrorKind;
 use std::ops::ControlFlow;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::{Component, Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex, MutexGuard, Once};
+use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
+use std::sync::{Arc, Mutex, MutexGuard};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
-use invoice_core::{Index, IndexError, ReadError, read_invoice_file, scan};
+use invoice_core::{Index, IndexError, ReadError, content_hash, read_invoice_file, scan};
 
 use super::dto::{
     Event, Facet, FacetKind, Filter, InvoicePage, LibraryState, ScanError, ScanReport, file_name,
 };
 use super::{AppError, Backend, lock};
+use crate::logging::{log_path, write_to};
 
 /// Setting: the working folder, as the user chose it.
 const FOLDER: &str = "folder";
 /// Setting: where the index of that folder is. It is found from the folder, but
-/// only as long as the folder exists.
+/// only as long as the folder exists. Internal, like all those whose name begins
+/// with it: see `flags_due`.
 const INDEX: &str = "index";
 
 /// Most rows given at once.
@@ -29,9 +31,6 @@ const MAX_ROWS: u32 = 500;
 
 /// Least time between two `ScanProgress`.
 const PROGRESS_EVERY: Duration = Duration::from_millis(100);
-
-/// How many invoices are looked for in a folder to tell if it is a moved one.
-const MOVED_SAMPLE: u32 = 50;
 
 /// Says where the index of a working folder is kept.
 pub type LocateIndex = Box<dyn Fn(&Path) -> Result<PathBuf, IndexError> + Send + Sync>;
@@ -43,13 +42,21 @@ type Handler = Arc<dyn Fn(Event) + Send + Sync>;
 pub(super) struct Library {
     locate: LocateIndex,
     events: Arc<Events>,
-    /// Done once the remembered folder was opened, or another one instead.
-    restored: Once,
-    /// The thread of the last scan. Whoever starts or stops one holds the lock,
-    /// also while waiting for the thread to end.
-    scan: Mutex<Option<JoinHandle<()>>>,
+    /// Whether `Scanner::restored` is, to know it without waiting.
+    restored: AtomicBool,
+    /// Whoever opens a folder or starts or stops a scan holds the lock, also
+    /// while waiting for the thread to end.
+    scan: Mutex<Scanner>,
     /// Held for a moment only.
     current: Mutex<Current>,
+}
+
+#[derive(Default)]
+struct Scanner {
+    /// Whether the remembered folder was opened, or another one instead.
+    restored: bool,
+    /// The thread of the last scan.
+    thread: Option<JoinHandle<()>>,
 }
 
 #[derive(Default)]
@@ -78,15 +85,22 @@ pub struct Session {
     db_path: PathBuf,
     /// For everything but the scan, which has its own.
     reader: Mutex<Index>,
-    cancel: AtomicBool,
-    scanning: AtomicBool,
+    /// `IDLE`, `SCANNING` or `CANCELLED`.
+    state: AtomicU8,
     /// Why the last scan failed.
     failure: Mutex<Option<String>>,
 }
 
+const IDLE: u8 = 0;
+/// From when the scan is decided, before its thread starts.
+const SCANNING: u8 = 1;
+/// The scan is to stop, but has not yet.
+const CANCELLED: u8 = 2;
+
 /// The file of an invoice.
 #[derive(Debug, Clone)]
 pub struct Source {
+    /// Its real path: without links, and on Windows in the `\\?\` form.
     pub path: PathBuf,
     pub file_name: String,
     pub bytes: Vec<u8>,
@@ -97,37 +111,34 @@ impl Library {
         Library {
             locate,
             events: Arc::default(),
-            restored: Once::new(),
+            restored: AtomicBool::new(false),
             scan: Mutex::default(),
             current: Mutex::default(),
         }
     }
 
     /// Stops the scan, if there is one, and waits for it to end.
-    fn stop(&self, scan: &mut Option<JoinHandle<()>>) {
+    fn stop(&self, scan: &mut Scanner) {
         if let Some(session) = &lock(&self.current).session {
-            session.cancel.store(true, Ordering::Relaxed);
+            session.cancel();
         }
-        if let Some(thread) = scan.take() {
+        scan.join();
+    }
+
+    /// Starts the scan of a session that is already marked as `SCANNING`: it can
+    /// be cancelled from then on.
+    fn launch(&self, session: Arc<Session>, scan: &mut Scanner) {
+        let events = self.events.clone();
+        scan.thread = Some(thread::spawn(move || run_scan(&session, &events)));
+    }
+}
+
+impl Scanner {
+    fn join(&mut self) {
+        if let Some(thread) = self.thread.take() {
             // If it panicked there is nothing else to do about it.
             let _ = thread.join();
         }
-    }
-
-    /// Starts a scan, unless there is one that goes on.
-    fn start(&self, session: &Arc<Session>, scan: &mut Option<JoinHandle<()>>) {
-        let cancelled = session.cancel.load(Ordering::Relaxed);
-        if session.scanning.load(Ordering::Acquire) && !cancelled {
-            return;
-        }
-        // The last one is stopping, or telling that it ended.
-        if let Some(thread) = scan.take() {
-            let _ = thread.join();
-        }
-        session.cancel.store(false, Ordering::Relaxed);
-        session.scanning.store(true, Ordering::Release);
-        let (session, events) = (session.clone(), self.events.clone());
-        *scan = Some(thread::spawn(move || run_scan(&session, &events)));
     }
 }
 
@@ -147,26 +158,32 @@ impl Backend {
     }
 
     /// The first call of any method on the library opens the folder that was
-    /// remembered, and starts to scan it.
+    /// remembered, and starts to scan it. The others wait for that.
     fn restore(&self) {
-        self.library.restored.call_once(|| {
+        if self.library.restored.load(Ordering::Acquire) {
+            return;
+        }
+        let mut scan = lock(&self.library.scan);
+        // Set before: what panicked once is not to be tried at each call.
+        if !std::mem::replace(&mut scan.restored, true) {
             let folder = self.store().get(FOLDER);
             match folder {
                 Ok(None) => {}
                 Ok(Some(folder)) => {
                     lock(&self.library.current).folder = Some(folder.clone());
                     // The problem is kept for `library_state`.
-                    let _ = self.reopen(&folder);
+                    let _ = self.reopen(&folder, &mut scan);
                 }
                 Err(error) => {
                     lock(&self.library.current).problem = Some(AppError::from(error).message);
                 }
             }
-        });
+        }
+        self.library.restored.store(true, Ordering::Release);
     }
 
-    fn reopen(&self, folder: &str) -> Result<(), AppError> {
-        let result = self.open(folder);
+    fn reopen(&self, folder: &str, scan: &mut Scanner) -> Result<(), AppError> {
+        let result = self.open(folder, scan);
         if let Err(error) = &result {
             lock(&self.library.current).problem = Some(error.message.clone());
         }
@@ -176,66 +193,80 @@ impl Backend {
     /// Opens a folder in place of the present one and starts to scan it. If it
     /// cannot be opened the present one stays.
     pub fn open_folder(&self, path: &str) -> Result<(), AppError> {
-        // From now on the remembered folder is not to be opened any more.
-        self.library.restored.call_once(|| {});
-        self.open(path)
+        let mut scan = lock(&self.library.scan);
+        self.open(path, &mut scan)?;
+        // The remembered folder is not to be opened any more.
+        scan.restored = true;
+        self.library.restored.store(true, Ordering::Release);
+        Ok(())
     }
 
-    fn open(&self, path: &str) -> Result<(), AppError> {
+    fn open(&self, path: &str, scan: &mut Scanner) -> Result<(), AppError> {
         let library = &self.library;
         let folder = Path::new(path);
-        let mut scan = lock(&library.scan);
         check_folder(folder)?;
         let db_path = (library.locate)(folder)?;
-        self.adopt_index(folder, &db_path, &mut scan);
         let session = Arc::new(Session::open(folder, db_path)?);
-
+        self.import_flags(&session)?;
         {
             let store = self.store();
             store.set(INDEX, &session.db_path.to_string_lossy())?;
             store.set(FOLDER, path)?;
         }
-        library.stop(&mut scan);
+
+        library.stop(scan);
+        session.state.store(SCANNING, Ordering::Release);
         *lock(&library.current) = Current {
             folder: Some(path.to_owned()),
             session: Some(session.clone()),
             problem: None,
         };
-        library.start(&session, &mut scan);
+        library.launch(session, scan);
         Ok(())
     }
 
-    /// If `folder` is the remembered one, which was moved, its index becomes
-    /// the one at `db_path`: it has the flags of the user. If that does not
-    /// succeed there will be a new index.
-    fn adopt_index(&self, folder: &Path, db_path: &Path, scan: &mut Option<JoinHandle<()>>) {
-        let (old_folder, old_db) = {
+    /// If the remembered folder is not there any more, the one being opened may
+    /// be the same, moved: it takes the flags, which are tied to the content of
+    /// the files and so do no harm in any other. What cannot be read now is
+    /// remembered, and tried again whenever this folder is opened.
+    ///
+    /// Flags are only added. One removed here comes back if the folder returns
+    /// to an earlier path, whose index still has it.
+    fn import_flags(&self, session: &Session) -> Result<(), AppError> {
+        let due_here = flags_due(&session.db_path);
+        let (due, moved, log) = {
             let store = self.store();
-            match (store.get(FOLDER), store.get(INDEX)) {
-                (Ok(Some(folder)), Ok(Some(index))) => (folder, PathBuf::from(index)),
-                _ => return,
-            }
+            let due = store.get(&due_here)?.unwrap_or_default();
+            let moved = store.get(FOLDER)?.zip(store.get(INDEX)?);
+            let log = log_path(store.path().parent().unwrap_or(Path::new("")));
+            (due, moved, log)
         };
-        let gone =
-            fs::metadata(&old_folder).is_err_and(|error| error.kind() == ErrorKind::NotFound);
-        if !gone || old_db == db_path || db_path.exists() || !old_db.is_file() {
-            return;
+        let mut sources: Vec<String> = due.lines().map(str::to_owned).collect();
+        if let Some((folder, index)) = moved
+            && fs::metadata(folder).is_err_and(|error| error.kind() == ErrorKind::NotFound)
+            && Path::new(&index) != session.db_path
+        {
+            // With what that one was still to receive.
+            let older = self.store().get(&flags_due(Path::new(&index)))?;
+            sources.extend(older.unwrap_or_default().lines().map(str::to_owned));
+            sources.push(index);
         }
-        // Its folder is not there any more, and the index is to be closed.
-        self.library.stop(scan);
-        let mut current = lock(&self.library.current);
-        if current.session.take().is_some() {
-            current.problem = check_folder(Path::new(&old_folder))
-                .err()
-                .map(|error| error.message);
+        sources.sort();
+        sources.dedup();
+        // An index that was deleted has nothing more to give.
+        sources.retain(|source| Path::new(source).exists());
+        sources.retain(|source| {
+            let failed = session.index().import_flags(Path::new(source)).is_err();
+            if failed {
+                write_to(&log, "flags import: error");
+            }
+            failed
+        });
+        let failed = sources.join("\n");
+        if failed != due {
+            self.store().set(&due_here, &failed)?;
         }
-        drop(current);
-
-        let copy = db_path.with_extension("tmp");
-        if copy_moved_index(&old_db, folder, &copy).unwrap_or(false) {
-            let _ = fs::rename(&copy, db_path);
-        }
-        let _ = fs::remove_file(&copy);
+        Ok(())
     }
 
     /// Never fails: what is wrong with the folder is part of the state.
@@ -257,7 +288,7 @@ impl Backend {
                     Ok(()) => lock(&session.failure).clone(),
                     Err(error) => Some(error.message),
                 },
-                scanning: session.scanning.load(Ordering::Acquire),
+                scanning: session.state.load(Ordering::Acquire) != IDLE,
             },
         }
     }
@@ -286,14 +317,16 @@ impl Backend {
         match (session, folder) {
             (Some(session), _) => {
                 check_folder(&session.folder)?;
-                self.library.start(&session, &mut scan);
+                if session.state.load(Ordering::Acquire) != SCANNING {
+                    // The last one is stopping, or telling that it ended.
+                    scan.join();
+                    session.state.store(SCANNING, Ordering::Release);
+                    self.library.launch(session, &mut scan);
+                }
                 Ok(())
             }
             // It was missing: it may be back.
-            (None, Some(folder)) => {
-                drop(scan);
-                self.reopen(&folder)
-            }
+            (None, Some(folder)) => self.reopen(&folder, &mut scan),
             (None, None) => Err(no_folder("Nessuna cartella aperta.")),
         }
     }
@@ -301,7 +334,7 @@ impl Backend {
     /// Asks the scan to stop: `ScanFinished` tells when it did.
     pub fn cancel_scan(&self) {
         if let Some(session) = &lock(&self.library.current).session {
-            session.cancel.store(true, Ordering::Relaxed);
+            session.cancel();
         }
     }
 
@@ -369,8 +402,7 @@ impl Session {
             folder: folder.to_owned(),
             reader: Mutex::new(Index::open(&db_path)?),
             db_path,
-            cancel: AtomicBool::new(false),
-            scanning: AtomicBool::new(false),
+            state: AtomicU8::new(IDLE),
             failure: Mutex::default(),
         })
     }
@@ -380,38 +412,77 @@ impl Session {
         lock(&self.reader)
     }
 
-    /// The first copy of a content that still exists. One that cannot be read
+    /// Asks the scan to stop. If there is none this does nothing, also to the
+    /// next one.
+    fn cancel(&self) {
+        let (from, to) = (SCANNING, CANCELLED);
+        let order = Ordering::AcqRel;
+        let _ = self
+            .state
+            .compare_exchange(from, to, order, Ordering::Acquire);
+    }
+
+    fn cancelled(&self) -> bool {
+        self.state.load(Ordering::Acquire) == CANCELLED
+    }
+
+    /// The first copy that still holds this content. One that cannot be read
     /// counts only if there is no other.
     pub fn source(&self, hash: &str) -> Result<Source, AppError> {
-        let copies = self.index().paths(hash)?;
+        let paths = self.index().paths(hash)?;
         let mut problem = None;
-        for relative in copies {
-            let Some(real) = file_inside(&self.folder, &relative) else {
-                continue;
-            };
-            match read_invoice_file(&real) {
-                Ok(bytes) => {
-                    return Ok(Source {
-                        path: self.folder.join(&relative),
-                        file_name: file_name(&relative),
-                        bytes,
-                    });
-                }
-                Err(ReadError::Io(error)) if error.kind() == ErrorKind::NotFound => {}
+        for relative in paths {
+            match self.read_copy(hash, &relative) {
+                Ok(Some(source)) => return Ok(source),
+                Ok(None) => {}
                 Err(error) => {
                     problem.get_or_insert(error);
                 }
             }
         }
-        Err(match problem {
-            Some(ReadError::Io(error)) => error.into(),
-            Some(error @ ReadError::TooLarge) => AppError::new("file", error.to_string()),
-            None => AppError::new(
+        Err(problem.unwrap_or_else(|| {
+            AppError::new(
                 "file_assente",
                 "Il file della fattura non è più nella cartella di lavoro.",
-            ),
-        })
+            )
+        }))
     }
+
+    /// The real paths of all the copies that still hold this content, each read
+    /// to be sure of it. Those that cannot be read are left out.
+    pub fn copies(&self, hash: &str) -> Result<Vec<PathBuf>, AppError> {
+        let paths = self.index().paths(hash)?;
+        let copies = paths.iter().filter_map(|relative| {
+            let source = self.read_copy(hash, relative).ok()??;
+            Some(source.path)
+        });
+        Ok(copies.collect())
+    }
+
+    /// Reads a file of the index; `None` if it is not there any more or holds
+    /// something else than when it was scanned.
+    fn read_copy(&self, hash: &str, relative: &Path) -> Result<Option<Source>, AppError> {
+        let Some(path) = file_inside(&self.folder, relative) else {
+            return Ok(None);
+        };
+        match read_invoice_file(&path) {
+            Ok(bytes) if content_hash(&bytes) == hash => Ok(Some(Source {
+                path,
+                file_name: file_name(relative),
+                bytes,
+            })),
+            Ok(_) => Ok(None),
+            Err(ReadError::Io(error)) if error.kind() == ErrorKind::NotFound => Ok(None),
+            Err(ReadError::Io(error)) => Err(error.into()),
+            Err(error @ ReadError::TooLarge) => Err(AppError::new("file", error.to_string())),
+        }
+    }
+}
+
+/// Setting: the indexes whose flags are still to be added to this one, a line
+/// for each.
+fn flags_due(db_path: &Path) -> String {
+    format!("{INDEX}:{}", db_path.to_string_lossy())
 }
 
 /// The real path of a file of the index; `None` if there is no such file, or
@@ -436,28 +507,6 @@ fn check_folder(folder: &Path) -> Result<(), AppError> {
     Ok(())
 }
 
-/// Copies to `copy` the index at `old_db`, making it of `folder`, if this holds
-/// the invoices of the index. It may instead be another one, chosen because the
-/// drive of the first is not connected: that is why the index is not moved.
-fn copy_moved_index(old_db: &Path, folder: &Path, copy: &Path) -> Result<bool, AppError> {
-    let rows = Index::open(old_db)?.query(&Default::default(), MOVED_SAMPLE, 0)?;
-    if !rows
-        .iter()
-        .any(|row| file_inside(folder, &row.path).is_some())
-    {
-        return Ok(false);
-    }
-    // Closing the index leaves everything in one file, unless others use it.
-    let mut log = old_db.as_os_str().to_owned();
-    log.push("-wal");
-    if Path::new(&log).exists() {
-        return Ok(false);
-    }
-    fs::copy(old_db, copy)?;
-    Index::open(copy)?.rebind(folder)?;
-    Ok(true)
-}
-
 /// The thread of a scan.
 fn run_scan(session: &Session, events: &Events) {
     // A panic must not leave the interface waiting. The hook has logged it.
@@ -471,12 +520,13 @@ fn run_scan(session: &Session, events: &Events) {
         ),
     };
     *lock(&session.failure) = failure;
-    session.scanning.store(false, Ordering::Release);
+    session.state.store(IDLE, Ordering::Release);
     events.emit(Event::ScanFinished(report));
     events.emit(Event::LibraryChanged);
 }
 
-/// What is said of a scan that failed: why is in `library_state`.
+/// What is said of a scan that did nothing. If it failed, why is in
+/// `library_state`.
 fn stopped() -> ScanReport {
     ScanReport {
         interrupted: true,
@@ -485,10 +535,13 @@ fn stopped() -> ScanReport {
 }
 
 fn scan_session(session: &Session, events: &Events) -> Result<ScanReport, IndexError> {
+    if session.cancelled() {
+        return Ok(stopped());
+    }
     let index = Index::open(&session.db_path)?;
     let mut last: Option<Instant> = None;
     let report = scan(&session.folder, &index, &mut |progress| {
-        if session.cancel.load(Ordering::Relaxed) {
+        if session.cancelled() {
             return ControlFlow::Break(());
         }
         if last.is_none_or(|last| last.elapsed() >= PROGRESS_EVERY) {
@@ -522,5 +575,31 @@ mod tests {
             assert_eq!(inside(relative), None, "{relative}");
         }
         assert_eq!(file_inside(&folder, &outside), None);
+    }
+    /// The thread of a scan may start long after it was decided.
+    #[test]
+    fn a_scan_cancelled_before_its_thread_starts_does_nothing() {
+        let temp = tempfile::tempdir().unwrap();
+        let folder = temp.path().join("fatture");
+        fs::create_dir(&folder).unwrap();
+        fs::write(folder.join("a.xml"), "").unwrap();
+        let session = Session::open(&folder, temp.path().join("index.sqlite")).unwrap();
+        let events = Events::default();
+        let told = Arc::new(Mutex::new(Vec::new()));
+        let listener = told.clone();
+        *lock(&events.0) = Some(Arc::new(move |event| lock(&listener).push(event)));
+
+        // Without a scan there is nothing to cancel.
+        session.cancel();
+        assert!(!session.cancelled());
+
+        session.state.store(SCANNING, Ordering::Release);
+        session.cancel();
+        run_scan(&session, &events);
+        assert_eq!(
+            *lock(&told),
+            [Event::ScanFinished(stopped()), Event::LibraryChanged]
+        );
+        assert_eq!(session.state.load(Ordering::Acquire), IDLE);
     }
 }

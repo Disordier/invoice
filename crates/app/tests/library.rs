@@ -383,31 +383,35 @@ fn una_cartella_che_non_si_apre_lascia_la_precedente() {
     assert_eq!(app.list(Filter::default()).total, 6);
 }
 
+/// Flags the invoice in `ordinaria.xml`.
+fn flag_one(app: &App) {
+    let hash = app.row("ordinaria.xml").id.hash;
+    app.backend.set_flag(&hash, true).unwrap();
+    assert_eq!(app.next(), Event::LibraryChanged);
+}
+
 #[test]
 fn indice_di_un_altra_cartella() {
     let lab = Lab::with_fixtures();
     let app = lab.app();
     app.open(&lab.root());
     app.wait_finished();
-    let hash = app.row("ordinaria.xml").id.hash;
-    app.backend.set_flag(&hash, true).unwrap();
-    assert_eq!(app.next(), Event::LibraryChanged);
+    flag_one(&app);
 
-    // A copy: the first folder is still there and keeps its index.
+    // A copy: the first folder is still there, and nothing is taken from it.
     let copy = lab.temp.path().join("copia");
     copy_folder(&lab.root(), &copy);
     app.open(&copy);
     assert_eq!(app.wait_finished().added, 4);
     assert_eq!(app.flagged(), 0);
 
-    // Moved, with the application open.
+    // Moved, with the application open: an index of its own, with the flags.
     app.open(&lab.root());
     app.wait_finished();
     let moved = lab.temp.path().join("spostata");
     fs::rename(lab.root(), &moved).unwrap();
     app.open(&moved);
-    let report = app.wait_finished();
-    assert_eq!((report.added, report.unchanged), (0, 6));
+    assert_eq!(app.wait_finished().added, 4);
     assert_eq!(app.flagged(), 1);
     app.close();
 
@@ -417,25 +421,103 @@ fn indice_di_un_altra_cartella() {
     let app = lab.app();
     assert!(app.backend.library_state().folder_problem.is_some());
     app.open(&again);
-    let report = app.wait_finished();
-    assert_eq!((report.added, report.unchanged), (0, 6));
+    assert_eq!(app.wait_finished().added, 4);
     assert_eq!(app.flagged(), 1);
 }
 
-/// An unplugged drive looks like a folder that was moved.
+/// As a USB drive does when its letter changes and changes back.
 #[test]
-fn un_altra_cartella_non_prende_l_indice_di_quella_assente() {
+fn una_cartella_che_torna_al_suo_posto_porta_i_contrassegni_nuovi() {
     let lab = Lab::with_fixtures();
     let app = lab.app();
     app.open(&lab.root());
     app.wait_finished();
+    let moved = lab.temp.path().join("spostata");
+    fs::rename(lab.root(), &moved).unwrap();
+    app.open(&moved);
+    app.wait_finished();
+    flag_one(&app);
+
+    fs::rename(&moved, lab.root()).unwrap();
+    app.open(&lab.root());
+    // The index that was already there.
+    assert_eq!(app.wait_finished().unchanged, 6);
+    assert_eq!(app.flagged(), 1);
+}
+
+#[test]
+fn i_contrassegni_seguono_la_cartella_anche_con_la_vecchia_sessione_in_uso() {
+    let lab = Lab::with_fixtures();
+    let app = lab.app();
+    app.open(&lab.root());
+    app.wait_finished();
+    flag_one(&app);
+    let held = app.backend.session().unwrap();
+    let moved = lab.temp.path().join("spostata");
+    fs::rename(lab.root(), &moved).unwrap();
+    app.open(&moved);
+    app.wait_finished();
+    assert_eq!(app.flagged(), 1);
+    drop(held);
+}
+
+#[test]
+fn contrassegni_non_importati_si_riprovano() {
+    let lab = Lab::with_fixtures();
+    let data = lab.temp.path().join("dati");
+    let app = lab.app();
+    app.open(&lab.root());
+    app.wait_finished();
+    flag_one(&app);
+    app.close();
+
+    let index = index_path(&data, &lab.root()).unwrap();
+    let aside = data.join("da parte");
+    fs::rename(&index, &aside).unwrap();
+    fs::write(&index, "not a database").unwrap();
+    let moved = lab.temp.path().join("spostata");
+    fs::rename(lab.root(), &moved).unwrap();
+    let app = lab.app();
+    app.open(&moved);
+    assert_eq!(app.wait_finished().added, 4);
+    assert_eq!(app.flagged(), 0);
+    let log = fs::read_to_string(data.join("invoice.log")).unwrap();
+    assert_eq!(log.lines().count(), 1, "{log}");
+    assert!(log.ends_with(" flags import: error\n"), "{log}");
+
+    // Another folder meanwhile, and another run.
+    let other = lab.temp.path().join("altra");
+    copy_fixture("semplificata.xml", &other.join("a.xml"));
+    app.open(&other);
+    app.wait_finished();
+    app.close();
+    fs::rename(&aside, &index).unwrap();
+    let app = lab.app();
+    app.open(&moved);
+    app.wait_finished();
+    assert_eq!(app.flagged(), 1);
+
+    // Done once: a flag removed since then does not come back.
     let hash = app.row("ordinaria.xml").id.hash;
-    app.backend.set_flag(&hash, true).unwrap();
+    app.backend.set_flag(&hash, false).unwrap();
+    app.open(&moved);
+    app.wait_finished();
+    assert_eq!(app.flagged(), 0);
+}
+
+/// An unplugged drive looks like a folder that was moved.
+#[test]
+fn una_cartella_assente_conserva_il_suo_indice() {
+    let lab = Lab::with_fixtures();
+    let app = lab.app();
+    app.open(&lab.root());
+    app.wait_finished();
+    flag_one(&app);
     let away = lab.temp.path().join("staccata");
     fs::rename(lab.root(), &away).unwrap();
 
     let other = lab.temp.path().join("altra");
-    copy_fixture("ordinaria.xml", &other.join("diversa.xml"));
+    copy_fixture("semplificata.xml", &other.join("diversa.xml"));
     app.open(&other);
     app.wait_finished();
     assert_eq!(app.list(Filter::default()).total, 1);
@@ -445,6 +527,21 @@ fn un_altra_cartella_non_prende_l_indice_di_quella_assente() {
     app.open(&lab.root());
     assert_eq!(app.wait_finished().unchanged, 6);
     assert_eq!(app.flagged(), 1);
+}
+
+/// The first thing asked for is a folder that cannot be opened.
+#[test]
+fn un_apertura_fallita_non_dimentica_la_cartella() {
+    let lab = Lab::with_fixtures();
+    let app = lab.app();
+    app.open(&lab.root());
+    app.wait_finished();
+    app.close();
+    let app = lab.app();
+    assert_eq!(code(app.backend.open_folder("/no/such")), "cartella");
+    let state = app.backend.library_state();
+    assert_eq!(state.folder.as_deref(), lab.root().to_str());
+    assert_eq!(app.list(Filter::default()).total, 6);
 }
 
 #[test]
@@ -619,10 +716,11 @@ fn contrassegna_durante_la_scansione() {
     app.open(&lab.root());
     app.wait_progress();
     let mut during = 0;
-    for turn in 0.. {
-        let flagged = turn % 2 == 0;
+    let first = fs::read(lab.root().join(load_gen::relative_path(0))).unwrap();
+    let hash = invoice_core::content_hash(&first);
+    loop {
         let start = Instant::now();
-        app.backend.set_flag(&"0".repeat(64), flagged).unwrap();
+        app.backend.set_flag(&hash, true).unwrap();
         assert!(start.elapsed() < Duration::from_secs(1));
         if !app.backend.library_state().scanning {
             break;
@@ -630,6 +728,13 @@ fn contrassegna_durante_la_scansione() {
         during += 1;
     }
     assert!(during > 0);
+    let filter = Filter {
+        flagged: Some(true),
+        ..Filter::default()
+    };
+    let rows = app.list(filter).rows;
+    assert_eq!(rows.len() as u64, load_gen::bodies(0));
+    assert_eq!(rows[0].id.hash, hash);
     let events = app.close();
     // One for each flag, and one of the scan.
     let changed = events.iter().filter(|e| **e == Event::LibraryChanged);
@@ -680,7 +785,8 @@ fn la_prima_copia_che_esiste_ancora() {
     let content = fs::read(Path::new(FIXTURES).join("ordinaria.xml")).unwrap();
 
     let source = session.source(&hash).unwrap();
-    assert_eq!(source.path, lab.root().join("a.xml"));
+    let real = fs::canonicalize(lab.root()).unwrap();
+    assert_eq!(source.path, real.join("a.xml"));
     assert_eq!(source.file_name, "a.xml");
     assert_eq!(source.bytes, content);
 
@@ -693,6 +799,31 @@ fn la_prima_copia_che_esiste_ancora() {
     assert_eq!(session.source(&hash).unwrap_err().code, "file_assente");
     let unknown = session.source(&"0".repeat(64)).unwrap_err();
     assert_eq!(unknown.code, "file_assente");
+}
+
+/// What was listed is not there any more, even if a file has its name.
+#[test]
+fn un_file_cambiato_dopo_la_scansione_non_e_quella_fattura() {
+    let lab = Lab::empty();
+    for name in ["a.xml", "b.xml"] {
+        copy_fixture("ordinaria.xml", &lab.root().join(name));
+    }
+    let app = lab.app();
+    app.open(&lab.root());
+    app.wait_finished();
+    let hash = app.row("a.xml").id.hash;
+    let session = app.backend.session().unwrap();
+    let real = fs::canonicalize(lab.root()).unwrap();
+    let both = [real.join("a.xml"), real.join("b.xml")];
+    assert_eq!(session.copies(&hash).unwrap(), both);
+
+    copy_fixture("semplificata.xml", &lab.root().join("a.xml"));
+    assert_eq!(session.source(&hash).unwrap().file_name, "b.xml");
+    assert_eq!(session.copies(&hash).unwrap(), both[1..]);
+
+    copy_fixture("semplificata.xml", &lab.root().join("b.xml"));
+    assert_eq!(session.source(&hash).unwrap_err().code, "file_assente");
+    assert!(session.copies(&hash).unwrap().is_empty());
 }
 
 #[cfg(unix)]
