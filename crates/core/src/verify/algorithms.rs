@@ -43,6 +43,18 @@ impl Hash {
         }
     }
 
+    /// What precedes the digest in a PKCS#1 v1.5 signature when the hash
+    /// algorithm is written without the NULL parameters. RFC 4055 asks
+    /// verifiers to accept both forms, and signing services in use for Italian
+    /// invoices produce this one.
+    fn digest_info_without_parameters(self) -> &'static [u8] {
+        match self {
+            Self::Sha256 => b"\x30\x2f\x30\x0b\x06\x09\x60\x86\x48\x01\x65\x03\x04\x02\x01\x04\x20",
+            Self::Sha384 => b"\x30\x3f\x30\x0b\x06\x09\x60\x86\x48\x01\x65\x03\x04\x02\x02\x04\x30",
+            Self::Sha512 => b"\x30\x4f\x30\x0b\x06\x09\x60\x86\x48\x01\x65\x03\x04\x02\x03\x04\x40",
+        }
+    }
+
     pub(super) fn digest(self, data: &[u8]) -> Vec<u8> {
         match self {
             Self::Sha256 => Sha256::digest(data).to_vec(),
@@ -178,12 +190,20 @@ impl PublicKey {
         signature: &[u8],
     ) -> Result<(), Integrity> {
         let intact = match (self, scheme) {
-            (Self::Rsa(key), Scheme::RsaPkcs1) => match hash {
-                Hash::Sha256 => key.pkcs1v15_verify_prehash::<Sha256>(digest, signature),
-                Hash::Sha384 => key.pkcs1v15_verify_prehash::<Sha384>(digest, signature),
-                Hash::Sha512 => key.pkcs1v15_verify_prehash::<Sha512>(digest, signature),
+            (Self::Rsa(key), Scheme::RsaPkcs1) => {
+                let usual = match hash {
+                    Hash::Sha256 => key.pkcs1v15_verify_prehash::<Sha256>(digest, signature),
+                    Hash::Sha384 => key.pkcs1v15_verify_prehash::<Sha384>(digest, signature),
+                    Hash::Sha512 => key.pkcs1v15_verify_prehash::<Sha512>(digest, signature),
+                };
+                usual.is_ok() || {
+                    let padding = rsa::Pkcs1v15Sign {
+                        hash_len: Some(digest.len()),
+                        prefix: hash.digest_info_without_parameters().into(),
+                    };
+                    key.verify(padding, digest, signature).is_ok()
+                }
             }
-            .is_ok(),
             (Self::Rsa(key), Scheme::RsaPss { salt_length }) => match hash {
                 Hash::Sha256 => key.verify(pss::<Sha256>(salt_length), digest, signature),
                 Hash::Sha384 => key.verify(pss::<Sha384>(salt_length), digest, signature),

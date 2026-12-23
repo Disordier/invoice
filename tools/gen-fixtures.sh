@@ -30,6 +30,8 @@ sign() { sign_as test_signer "$@"; }
 
 sign ordinaria.xml ordinaria.xml.p7m
 base64 ordinaria.xml.p7m > ordinaria_b64.xml.p7m
+# The digest algorithm inside the signature without NULL parameters.
+python3 "$fixtures/../../../../tools/sign-without-null.py" ordinaria.xml.p7m test_signer.key ordinaria_senza_null.xml.p7m
 sign ordinaria.xml.p7m ordinaria_doppia.xml.p7m.p7m
 # BER: indefinite lengths and chunked content, as streaming signers write it.
 sign ordinaria.xml ordinaria_ber.xml.p7m -stream -indef

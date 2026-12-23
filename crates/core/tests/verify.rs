@@ -287,6 +287,20 @@ fn cades_seguita_da_spazi_o_nul() {
     assert!(verify("a.xml.p7m", &other).is_err());
 }
 
+/// The digest algorithm inside the RSA signature has no NULL parameters, as
+/// some signing services write it: RFC 4055 asks to accept both forms.
+#[test]
+fn cades_senza_parametri_null() {
+    let p7m = fx("ordinaria_senza_null.xml.p7m");
+    assert_valid(&only(&p7m), "Test Firmatario");
+
+    // Still a signature: one bit of it changed is enough to refuse it.
+    let mut changed = p7m.clone();
+    let last = changed.len() - 1;
+    changed[last] ^= 1;
+    assert_eq!(only(&changed).integrity, Integrity::Invalid);
+}
+
 #[test]
 fn cades_pss() {
     assert_valid(&only(&fx("ordinaria_pss.xml.p7m")), "Test Firmatario");
