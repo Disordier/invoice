@@ -90,7 +90,16 @@ pub(crate) enum Unfit {
 
 /// A page that can neither run nor ask anything.
 pub(crate) fn sanitize(html: &str, deadline: Instant) -> Result<String, Unfit> {
-    write(&read(html, deadline)?, deadline)
+    write(&read(html, deadline)?, START, None, deadline)
+}
+
+/// Says what a text of CSS becomes.
+pub(crate) type Css<'a> = &'a dyn Fn(&str) -> String;
+
+/// The same without what comes before the content of a page, and with each style
+/// sheet and each `style` attribute as `css` says.
+pub(crate) fn content(html: &str, css: Css, deadline: Instant) -> Result<String, Unfit> {
+    write(&read(html, deadline)?, "", Some(css), deadline)
 }
 
 /// Parses the page a step at a time, because the parser cannot be stopped.
@@ -136,8 +145,13 @@ enum Visit {
 
 /// Writes what is allowed of a tree. Not recursive: the depth of the tree is up
 /// to the page.
-fn write(nodes: &[Node], deadline: Instant) -> Result<String, Unfit> {
-    let mut page = HtmlSerializer::new(START.as_bytes().to_vec(), Default::default());
+fn write(
+    nodes: &[Node],
+    start: &str,
+    css: Option<Css>,
+    deadline: Instant,
+) -> Result<String, Unfit> {
+    let mut page = HtmlSerializer::new(start.as_bytes().to_vec(), Default::default());
     let mut has_text = false;
     let mut to_visit = vec![Visit::Node(DOCUMENT)];
     while let Some(visit) = to_visit.pop() {
@@ -168,10 +182,30 @@ fn write(nodes: &[Node], deadline: Instant) -> Result<String, Unfit> {
             },
         };
         if let Some((name, attributes)) = written {
-            let attributes = attributes.iter().map(|a| (&a.name, &*a.value));
-            page.start_elem(name.clone(), attributes)
+            let values: Vec<Cow<str>> = attributes
+                .iter()
+                .map(|attribute| match css {
+                    Some(css) if &*attribute.name.local == "style" => css(&attribute.value).into(),
+                    _ => Cow::Borrowed(&*attribute.value),
+                })
+                .collect();
+            let attributes = attributes.iter().map(|a| &a.name);
+            page.start_elem(name.clone(), attributes.zip(values.iter().map(|v| &**v)))
                 .map_err(|_| Unfit::TooLarge)?;
+            let style_sheet = name.local == local_name!("style");
             to_visit.push(Visit::End(name));
+            // Its text is in as many pieces as the parser was given: the whole of
+            // it is wanted.
+            if let Some(css) = css.filter(|_| style_sheet) {
+                let mut sheet = String::new();
+                for &child in &node.children {
+                    if let Data::Text(text) = &nodes[child].data {
+                        sheet.push_str(text);
+                    }
+                }
+                page.write_text(&css(&sheet)).map_err(|_| Unfit::TooLarge)?;
+                continue;
+            }
         }
         to_visit.extend(node.children.iter().rev().map(|&child| Visit::Node(child)));
     }

@@ -37,7 +37,7 @@ pub use model::{Container, DocFormat, InvoiceSummary, Party};
 pub use parse::{ParseError, extract_body, parse_summaries};
 #[doc(hidden)]
 pub use render::own_stylesheets;
-pub use render::{RenderError, View, render, stylesheet_text, validate_stylesheet};
+pub use render::{RenderError, View, page_content, render, stylesheet_text, validate_stylesheet};
 pub use save::write_new_file;
 pub use scan::{ScanProgress, ScanReport, content_hash, scan};
 pub use store::{Store, StoreError, StoredStylesheet};

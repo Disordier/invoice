@@ -17,7 +17,7 @@ use oxslt::xslt::exec::{Limits, Transform};
 use oxslt::xslt::ir::{Method, Stylesheet};
 
 use crate::parse::{ParseError, extract_body, to_utf8, with_utf8_declaration};
-use crate::sanitize::{Unfit, sanitize};
+use crate::sanitize::{Unfit, content, sanitize};
 use crate::text::decode;
 
 const XSLT_NS: &str = "http://www.w3.org/1999/XSL/Transform";
@@ -95,19 +95,27 @@ pub fn render(xml: &[u8], body_index: Option<u32>, view: &View) -> Result<String
         let page = transform(&xml, &stylesheet, deadline)?;
         match view {
             View::Semplificata | View::Completa => Ok(page),
-            View::Custom(_) => sanitize(&page, deadline).map_err(|unfit| {
-                let why = match unfit {
-                    Unfit::NoText => {
-                        "il foglio di stile non produce nessun testo che si possa mostrare"
-                    }
-                    Unfit::TooLarge => {
-                        "la pagina prodotta dal foglio di stile è troppo grande o troppo complessa"
-                    }
-                };
-                RenderError::Transform(why.into())
-            }),
+            View::Custom(_) => sanitize(&page, deadline).map_err(unfit),
         }
     })
+}
+
+/// What is inside a page of [`render`], to be put in another one: cleaned as that
+/// of a [`View::Custom`], with each style sheet and each `style` attribute as
+/// `css` says.
+pub fn page_content(page: &str, css: impl Fn(&str) -> String) -> Result<String, RenderError> {
+    content(page, &css, Instant::now() + TIMEOUT).map_err(unfit)
+}
+
+/// Why a page could not be cleaned.
+fn unfit(unfit: Unfit) -> RenderError {
+    let why = match unfit {
+        Unfit::NoText => "il foglio di stile non produce nessun testo che si possa mostrare",
+        Unfit::TooLarge => {
+            "la pagina prodotta dal foglio di stile è troppo grande o troppo complessa"
+        }
+    };
+    RenderError::Transform(why.into())
 }
 
 /// The stylesheets of `View::Semplificata` and `View::Completa`, for the tests.
