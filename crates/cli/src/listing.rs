@@ -109,6 +109,11 @@ fn scanned_index(args: &ScanArgs) -> Result<(Index, ScanReport), Failure> {
              indicarne un altro con --db.",
             db.display()
         )),
+        IndexError::InUse => Failure::runtime(format!(
+            "Il file «{}» sembra in uso o lasciato incompleto da un altro programma \
+             e non è stato modificato: indicarne un altro con --db.",
+            db.display()
+        )),
         _ => failed(),
     })?;
     let report =

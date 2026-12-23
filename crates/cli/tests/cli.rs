@@ -339,6 +339,28 @@ fn a_database_that_is_not_an_index_is_refused_and_left_alone() {
 }
 
 #[test]
+fn a_database_in_use_by_another_program_is_refused() {
+    let folder = Folder::new(&["ordinaria.xml"]);
+    let db = folder.temp.path().join("index.sqlite");
+    let mut content = b"SQLite format 3\0".to_vec();
+    content.resize(4096, 0);
+    fs::write(&db, &content).unwrap();
+    fs::write(db.with_extension("sqlite-journal"), "registro").unwrap();
+    let output = folder.run("scan", &[]);
+    assert_eq!(code(&output), 1);
+    assert_eq!(
+        err(&output),
+        format!(
+            "Il file «{}» sembra in uso o lasciato incompleto da un altro programma \
+             e non è stato modificato: indicarne un altro con --db.\n",
+            db.display()
+        )
+    );
+    assert_eq!(fs::read(&db).unwrap(), content);
+    assert_eq!(names(folder.temp.path()).len(), 3);
+}
+
+#[test]
 fn an_index_is_refused_for_another_folder() {
     let folder = Folder::new(&["ordinaria.xml"]);
     assert_eq!(code(&folder.run("scan", &[])), 0);

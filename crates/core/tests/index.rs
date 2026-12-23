@@ -3,6 +3,7 @@
 use std::fs;
 use std::ops::ControlFlow::Continue;
 use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
 
 use invoice_core::{Filter, Index, IndexError, ScanReport, scan};
 use rusqlite::Connection;
@@ -109,22 +110,106 @@ fn tabelle_quasi_uguali_alle_nostre() {
     }
 }
 
-/// Pending changes of a program that was killed are not written for it.
-#[test]
-fn database_altrui_con_un_registro_in_sospeso() {
-    let env = Env::new();
-    let source = env.temp.path().join("vivo.sqlite");
+/// `path` followed by the suffix of one of SQLite's side files.
+fn side(path: &Path, suffix: &str) -> PathBuf {
+    let mut name = path.as_os_str().to_owned();
+    name.push(suffix);
+    name.into()
+}
+
+/// What a program killed while it was writing leaves: the database and the side
+/// file, copied while it is still working.
+fn killed(target: &Path, sql: &str, suffix: &str) {
+    let temp = tempfile::tempdir().unwrap();
+    let source = temp.path().join("vivo.sqlite");
     let live = Connection::open(&source).unwrap();
-    live.execute_batch("PRAGMA journal_mode = WAL; CREATE TABLE files (id INTEGER);")
-        .unwrap();
-    // Copied while open: the table is only in the log.
-    let wal = |path: &Path| PathBuf::from(format!("{}-wal", path.display()));
-    fs::copy(&source, &env.db).unwrap();
-    fs::copy(wal(&source), wal(&env.db)).unwrap();
-    let read = || (fs::read(&env.db).unwrap(), fs::read(wal(&env.db)).unwrap());
+    live.execute_batch(sql).unwrap();
+    fs::copy(&source, target).unwrap();
+    fs::copy(side(&source, suffix), side(target, suffix)).unwrap();
+}
+
+const WITH_LOG: &str = "PRAGMA journal_mode = WAL; CREATE TABLE files (id INTEGER);";
+
+/// A transaction too large for the memory allowed, so that part of it is
+/// already in the database.
+const WITH_JOURNAL: &str = "
+    PRAGMA cache_size = 1;
+    CREATE TABLE files (id INTEGER, note BLOB);
+    WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 200)
+        INSERT INTO files SELECT i, zeroblob(1000) FROM n;
+    BEGIN;
+    UPDATE files SET note = randomblob(1000);";
+
+/// Asserts that `db` is refused and that it and its side file stay as they are.
+fn assert_unfinished(db: &Path, real: &Path, suffix: &str) {
+    let read = || {
+        (
+            fs::read(real).unwrap(),
+            fs::read(side(real, suffix)).unwrap(),
+        )
+    };
     let before = read();
-    assert!(matches!(Index::open(&env.db), Err(IndexError::NotAnIndex)));
+    for _ in 0..2 {
+        assert!(matches!(Index::open(db), Err(IndexError::InUse)));
+    }
     assert!(read() == before);
+}
+
+#[test]
+fn database_altrui_lasciato_a_meta() {
+    for (sql, suffix) in [(WITH_LOG, "-wal"), (WITH_JOURNAL, "-journal")] {
+        let env = Env::new();
+        killed(&env.db, sql, suffix);
+        assert_unfinished(&env.db, &env.db, suffix);
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn database_altrui_lasciato_a_meta_dietro_un_collegamento() {
+    for (sql, suffix) in [(WITH_LOG, "-wal"), (WITH_JOURNAL, "-journal")] {
+        let env = Env::new();
+        fs::create_dir(env.temp.path().join("altrove")).unwrap();
+        let real = env.temp.path().join("altrove/vero.sqlite");
+        killed(&real, sql, suffix);
+        std::os::unix::fs::symlink(&real, &env.db).unwrap();
+        assert_unfinished(&env.db, &real, suffix);
+    }
+}
+
+/// The copies above do hold changes that opening them would touch.
+#[test]
+fn i_file_lasciati_a_meta_cambierebbero_se_aperti() {
+    for (sql, suffix) in [(WITH_LOG, "-wal"), (WITH_JOURNAL, "-journal")] {
+        let env = Env::new();
+        killed(&env.db, sql, suffix);
+        let before = fs::read(&env.db).unwrap();
+        env.number("SELECT count(*) FROM files");
+        assert!(fs::read(&env.db).unwrap() != before, "{suffix}");
+        assert!(!side(&env.db, suffix).exists());
+    }
+}
+
+#[test]
+fn indice_nostro_lasciato_a_meta() {
+    let env = Env::new();
+    let folder = env.folder("a", "ordinaria.xml");
+    let source = env.temp.path().join("vivo.sqlite");
+    let live = Index::open(&source).unwrap();
+    update(&folder, &live).unwrap();
+    fs::copy(&source, &env.db).unwrap();
+    fs::copy(side(&source, "-wal"), side(&env.db, "-wal")).unwrap();
+    let index = Index::open(&env.db).unwrap();
+    assert_eq!(index.count(&Filter::default()).unwrap(), 1);
+}
+
+/// While an index just adopted is open, others must recognise it.
+#[test]
+fn indice_adottato_aperto_due_volte() {
+    let env = Env::new();
+    env.database(&format!("PRAGMA journal_mode = WAL; {OLD_SCHEMA}"));
+    let _first = Index::open(&env.db).unwrap();
+    assert!(Index::open(&env.db).is_ok());
 }
 
 #[test]
@@ -211,17 +296,60 @@ fn un_indice_vale_per_una_sola_cartella() {
     assert_eq!(update(&two.join("../uno"), &index).unwrap().added, 1);
 }
 
+const DATABASE: &str = "INVOICE_TEST_DATABASE";
+
 /// Processes started together must all find a complete index.
 #[test]
 fn aperture_contemporanee() {
-    for _ in 0..50 {
+    for _ in 0..20 {
         let env = Env::new();
-        std::thread::scope(|scope| {
-            let open = || Index::open(&env.db).map(|_| ());
-            let threads: Vec<_> = (0..8).map(|_| scope.spawn(open)).collect();
-            for thread in threads {
-                thread.join().unwrap().unwrap();
-            }
-        });
+        let mut processes = Vec::new();
+        for _ in 0..6 {
+            // This same program, running only the function below.
+            let process = Command::new(std::env::current_exe().unwrap())
+                .args(["--ignored", "--exact", "apertura_di_un_solo_processo"])
+                .env(DATABASE, &env.db)
+                .stdout(Stdio::null())
+                .spawn();
+            processes.push(process.unwrap());
+        }
+        for mut process in processes {
+            assert!(process.wait().unwrap().success());
+        }
     }
+}
+
+#[test]
+#[ignore = "run by aperture_contemporanee"]
+fn apertura_di_un_solo_processo() {
+    if let Some(db) = std::env::var_os(DATABASE) {
+        Index::open(Path::new(&db)).unwrap();
+    }
+}
+
+/// Opening an index again must not take away the locks of the first.
+#[cfg(target_os = "linux")]
+#[test]
+fn seconda_apertura_nello_stesso_processo() {
+    use std::os::unix::fs::MetadataExt;
+    let env = Env::new();
+    let first = Index::open(&env.db).unwrap();
+    first.count(&Filter::default()).unwrap();
+    let inode = format!(":{} ", fs::metadata(&env.db).unwrap().ino());
+    // Other tests change the list while it is read, which can hide a line: it is
+    // read again before concluding that the lock is not there, or still there.
+    let assert_locked = |expected: bool| {
+        let locked = || {
+            let all = fs::read_to_string("/proc/locks").unwrap();
+            all.lines().any(|lock| lock.contains(&inode))
+        };
+        assert!((0..100).any(|_| locked() == expected), "{expected}");
+    };
+    assert_locked(true);
+    let second = Index::open(&env.db).unwrap();
+    assert_locked(true);
+    drop(second);
+    assert_locked(true);
+    drop(first);
+    assert_locked(false);
 }

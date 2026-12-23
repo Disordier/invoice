@@ -3,16 +3,16 @@
 //! All the SQL lives here; `scan` decides what to write.
 
 use std::collections::HashMap;
-use std::fs;
+use std::fs::{self, File};
+use std::io::{ErrorKind, Read};
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
 use chrono::Datelike;
-use rusqlite::config::DbConfig;
 use rusqlite::types::Value;
 use rusqlite::{
-    Connection, ErrorCode, OptionalExtension, Transaction, TransactionBehavior, params,
+    Connection, ErrorCode, OpenFlags, OptionalExtension, Transaction, TransactionBehavior, params,
     params_from_iter,
 };
 
@@ -32,7 +32,10 @@ const BUSY_TIMEOUT: Duration = Duration::from_secs(5);
 const MAX_STORED_TEXT: usize = 8 * 1024 * 1024;
 
 /// Marks a database as an index of ours ("FPAi"); never to be changed.
-const APPLICATION_ID: i64 = 0x4650_4169;
+const APPLICATION_ID: i32 = 0x4650_4169;
+
+/// Size of the header of an SQLite database.
+const HEADER_SIZE: u64 = 100;
 
 /// The tables of the first indexes, which had no application id, with their
 /// columns; never to be changed, whatever the present tables are.
@@ -138,6 +141,10 @@ pub enum IndexError {
     /// The file belongs to something else. It has not been modified.
     #[error("il file indicato non è un indice delle fatture")]
     NotAnIndex,
+    /// The file belongs to something else that is using it, or was stopped before
+    /// it finished writing. It has only been looked at, not opened as a database.
+    #[error("il file indicato sembra in uso o lasciato incompleto da un altro programma")]
+    InUse,
     /// The index was made for another working folder.
     #[error("l'indice appartiene a un'altra cartella di lavoro")]
     OtherFolder,
@@ -207,31 +214,64 @@ pub(crate) struct FileRecord<'a> {
 }
 
 pub struct Index {
+    // Dropped in this order.
     connection: Connection,
+    _registration: Option<Registration>,
+}
+
+/// The databases that this process has open, once for each `Index`.
+///
+/// On Unix, closing any handle on a file drops all the locks that the process
+/// has on it, SQLite's included (<https://www.sqlite.org/howtocorrupt.html>
+/// §2.2): the header of a database must not be read while it is in this list.
+static OPEN: Mutex<Vec<PathBuf>> = Mutex::new(Vec::new());
+
+fn open_databases() -> MutexGuard<'static, Vec<PathBuf>> {
+    OPEN.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// Keeps a path in `OPEN`.
+struct Registration(PathBuf);
+
+impl Drop for Registration {
+    fn drop(&mut self) {
+        let mut open = open_databases();
+        if let Some(position) = open.iter().position(|path| *path == self.0) {
+            open.swap_remove(position);
+        }
+    }
 }
 
 impl Index {
     /// Opens the database, creating it and its tables when missing. A file that
     /// is something else is refused and not modified.
+    ///
+    /// What cannot be excluded is that another program starts writing to a file
+    /// of its own in the instants between the checks and the refusal.
     pub fn open(db_path: &Path) -> Result<Index, IndexError> {
+        // Held until the end, or another thread could open it after the check.
+        let mut open = open_databases();
+        let known = fs::canonicalize(db_path).is_ok_and(|path| open.contains(&path));
+        if !known && let Found::Unknown { logged } = look_at(db_path)? {
+            identify(db_path, logged)?;
+        }
         let connection = Connection::open(db_path)?;
         connection.busy_timeout(BUSY_TIMEOUT)?;
-        if let Err(error) = prepare(&connection) {
-            // Closing would write to the database the changes that its program
-            // left in the log, if it was killed. With none, let it clean up.
-            let mut log = db_path.as_os_str().to_owned();
-            log.push("-wal");
-            let pending = fs::metadata(log).is_ok_and(|log| log.len() > 0);
-            connection.set_db_config(DbConfig::SQLITE_DBCONFIG_NO_CKPT_ON_CLOSE, pending)?;
-            return Err(if not_a_database(&error) {
-                IndexError::NotAnIndex
-            } else {
-                error
-            });
-        }
+        let built = prepare(&connection)?;
         // Not before: this too writes to the file.
         use_write_ahead_log(&connection)?;
-        Ok(Index { connection })
+        if built {
+            // Brings the application id from the log to the file, where
+            // `look_at` reads it. If others are using the index they will do it.
+            connection.query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |_| Ok(()))?;
+        }
+        // Databases in memory have no path.
+        let path = fs::canonicalize(db_path).ok();
+        open.extend(path.clone());
+        Ok(Index {
+            connection,
+            _registration: path.map(Registration),
+        })
     }
 
     /// Flags are tied to the content, so they outlive the files.
@@ -531,6 +571,81 @@ impl Index {
     }
 }
 
+/// What a file is, as far as it can be told without SQLite.
+enum Found {
+    /// No file, or an empty one: there is no data to protect.
+    Nothing,
+    /// A database with our application id.
+    Index,
+    /// Any other database.
+    Unknown {
+        /// Whether it uses a write-ahead log.
+        logged: bool,
+    },
+}
+
+/// Reads the header of the file. SQLite would do more: opening a database whose
+/// program was killed completes or undoes what that program was writing.
+fn look_at(db_path: &Path) -> Result<Found, IndexError> {
+    // Also for folders and devices.
+    let unreadable = || IndexError::Database(rusqlite::Error::InvalidPath(db_path.to_owned()));
+    let real = match fs::canonicalize(db_path) {
+        Ok(real) => real,
+        Err(error) if error.kind() == ErrorKind::NotFound => return Ok(Found::Nothing),
+        Err(_) => return Err(unreadable()),
+    };
+    if !fs::metadata(&real).is_ok_and(|m| m.is_file()) {
+        return Err(unreadable());
+    }
+    let mut header = Vec::new();
+    File::open(&real)
+        .and_then(|file| file.take(HEADER_SIZE).read_to_end(&mut header))
+        .map_err(|_| unreadable())?;
+    if header.is_empty() {
+        return Ok(Found::Nothing);
+    }
+    if header.len() as u64 != HEADER_SIZE || !header.starts_with(b"SQLite format 3\0") {
+        return Err(IndexError::NotAnIndex);
+    }
+    // https://www.sqlite.org/fileformat.html#the_database_header
+    let (write_version, application_id) = (header[18], &header[68..72]);
+    if application_id == APPLICATION_ID.to_be_bytes() {
+        return Ok(Found::Index);
+    }
+    // Beside the file itself or, on Windows, beside the link that leads to it.
+    let has_side_file = [real.as_path(), db_path].into_iter().any(|path| {
+        ["-journal", "-wal"].into_iter().any(|suffix| {
+            let mut name = path.as_os_str().to_owned();
+            name.push(suffix);
+            Path::new(&name).symlink_metadata().is_ok()
+        })
+    });
+    if has_side_file {
+        return Err(IndexError::InUse);
+    }
+    Ok(Found::Unknown {
+        logged: write_version == 2,
+    })
+}
+
+/// Fails if a database without our application id is not to be used as an index.
+fn identify(db_path: &Path, logged: bool) -> Result<(), IndexError> {
+    // Read-only when possible. With a write-ahead log it would leave behind the
+    // side files that SQLite creates to read; nothing is written anyway.
+    let access = if logged {
+        OpenFlags::SQLITE_OPEN_READ_WRITE
+    } else {
+        OpenFlags::SQLITE_OPEN_READ_ONLY
+    };
+    let connection = Connection::open_with_flags(db_path, access)?;
+    connection.busy_timeout(BUSY_TIMEOUT)?;
+    let transaction = connection.unchecked_transaction()?;
+    match contents(&transaction)? {
+        Contents::Current | Contents::ToBuild => Ok(()),
+        Contents::Foreign => Err(IndexError::NotAnIndex),
+    }
+}
+
 /// What a database is, as far as opening it as an index is concerned.
 enum Contents {
     /// An index of this version.
@@ -544,7 +659,7 @@ enum Contents {
 /// Must run in a transaction: it takes several queries.
 fn contents(connection: &Connection) -> rusqlite::Result<Contents> {
     let number = |sql| connection.query_row(sql, [], |row| row.get::<_, i64>(0));
-    if number("PRAGMA application_id")? == APPLICATION_ID {
+    if number("PRAGMA application_id")? == i64::from(APPLICATION_ID) {
         let version = number("PRAGMA user_version")?;
         return Ok(if version == SCHEMA_VERSION {
             Contents::Current
@@ -593,17 +708,18 @@ fn has_unmarked_tables(connection: &Connection) -> rusqlite::Result<bool> {
 
 /// Creates the tables. Those of an index of another version are dropped first:
 /// they only cache what a scan reads again, unlike `flags`, which is the user's.
-fn prepare(connection: &Connection) -> Result<(), IndexError> {
+/// Returns whether anything had to be done.
+fn prepare(connection: &Connection) -> Result<bool, IndexError> {
     let transaction = connection.unchecked_transaction()?;
     match contents(&transaction)? {
-        Contents::Current => return Ok(()),
+        Contents::Current => return Ok(false),
         Contents::Foreign => return Err(IndexError::NotAnIndex),
         Contents::ToBuild => drop(transaction),
     }
     // Locked before looking again: another process may be doing the same.
     let transaction = Transaction::new_unchecked(connection, TransactionBehavior::Immediate)?;
     match contents(&transaction)? {
-        Contents::Current => return Ok(()),
+        Contents::Current => return Ok(false),
         Contents::Foreign => return Err(IndexError::NotAnIndex),
         Contents::ToBuild => {}
     }
@@ -611,7 +727,8 @@ fn prepare(connection: &Connection) -> Result<(), IndexError> {
     transaction.execute_batch(SCHEMA)?;
     transaction.pragma_update(None, "application_id", APPLICATION_ID)?;
     transaction.pragma_update(None, "user_version", SCHEMA_VERSION)?;
-    Ok(transaction.commit()?)
+    transaction.commit()?;
+    Ok(true)
 }
 
 /// SQLite does not wait on its own for the lock that the change of mode takes,
@@ -629,12 +746,6 @@ fn use_write_ahead_log(connection: &Connection) -> rusqlite::Result<()> {
             result => return result,
         }
     }
-}
-
-/// SQLite notices only when reading that a file is not a database.
-fn not_a_database(error: &IndexError) -> bool {
-    matches!(error, IndexError::Database(e)
-        if e.sqlite_error_code() == Some(ErrorCode::NotADatabase))
 }
 
 /// A row made of `ROW_COLUMNS`.
