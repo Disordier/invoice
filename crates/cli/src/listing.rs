@@ -7,7 +7,8 @@ use std::ops::ControlFlow;
 use std::path::Path;
 
 use invoice_core::{
-    DocFormat, Filter, Index, Party, Row, ScanReport, default_index_path, doc_type_label, scan,
+    DocFormat, Filter, Index, IndexError, Party, Row, ScanReport, default_index_path,
+    doc_type_label, scan,
 };
 use serde_json::{Value, json};
 
@@ -99,9 +100,25 @@ fn scanned_index(args: &ScanArgs) -> Result<(Index, ScanReport), Failure> {
     if let Some(parent) = db.parent().filter(|p| !p.as_os_str().is_empty()) {
         fs::create_dir_all(parent).map_err(|_| failed())?;
     }
-    let index = Index::open(&db).map_err(|_| failed())?;
-    let report = scan(&args.folder, &index, &mut |_| ControlFlow::Continue(()))
-        .map_err(|e| Failure::runtime(e.to_string()))?;
+    let index = Index::open(&db).map_err(|error| match error {
+        IndexError::NotAnIndex => Failure::runtime(format!(
+            "Il file «{}» non è un indice delle fatture e non è stato modificato: \
+             indicarne un altro con --db.",
+            db.display()
+        )),
+        _ => failed(),
+    })?;
+    let report =
+        scan(&args.folder, &index, &mut |_| ControlFlow::Continue(())).map_err(|error| {
+            Failure::runtime(match error {
+                IndexError::OtherFolder => format!(
+                    "L'indice «{}» appartiene a un'altra cartella di lavoro: \
+                     indicarne un altro con --db.",
+                    db.display()
+                ),
+                _ => error.to_string(),
+            })
+        })?;
     Ok((index, report))
 }
 

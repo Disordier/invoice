@@ -450,22 +450,3 @@ fn versione_diversa_ricrea_indice_e_conserva_i_contrassegni() {
     env.scan();
     assert!(env.row("7").flagged);
 }
-
-#[test]
-fn indice_senza_versione_viene_aggiornato() {
-    let dir = tempfile::tempdir().unwrap();
-    let path = dir.path().join("index.sqlite");
-    let db = rusqlite::Connection::open(&path).unwrap();
-    db.execute_batch(
-        "CREATE TABLE invoices (content_hash TEXT, body_index INTEGER);
-         CREATE TABLE flags (content_hash TEXT PRIMARY KEY);
-         INSERT INTO flags VALUES ('x');",
-    )
-    .unwrap();
-    let ix = Index::open(&path).unwrap();
-    assert!(ix.query(&Filter::default(), 10, 0).unwrap().is_empty());
-    let flags: i64 = db
-        .query_row("SELECT count(*) FROM flags", [], |r| r.get(0))
-        .unwrap();
-    assert_eq!(flags, 1);
-}

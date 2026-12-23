@@ -23,7 +23,7 @@ invoice attachments <file> [--body N] [--extract <cartella>] [--json]
   Su stderr c'è anche il totale dei file saltati per errori; con `--errors` sono elencati tutti, con percorso e motivo, anche se letti da una scansione precedente. Restano nell'elenco finché non vengono corretti o tolti dalla cartella.
   Se `--limit` taglia il risultato, stderr dice quante righe sono mostrate su quante corrispondono.
 - `--supplier` e `--customer` vogliono la partita IVA con il paese (es. `IT01234567890`), in mancanza il codice fiscale, in mancanza il nome in minuscolo.
-- L'indice, se non si usa `--db`, sta nella cartella dei dati dell'utente (`invoice/index-….sqlite`), uno per cartella di lavoro. Su Windows è la cartella locale (non roaming); su Linux e macOS la cartella `invoice`, se viene creata, è leggibile dal solo utente.
+- L'indice, se non si usa `--db`, sta nella cartella dei dati dell'utente (`invoice/index-….sqlite`), uno per cartella di lavoro. Anche un indice indicato con `--db` vale per una sola cartella, la prima; un file che non è un indice viene rifiutato e non modificato. Su Windows è la cartella locale (non roaming); su Linux e macOS la cartella `invoice`, se viene creata, è leggibile dal solo utente.
 - `render` scrive l'HTML nel file di `-o`, che non viene sovrascritto senza `--force` e non può essere il file di ingresso, oppure su stdout se è rediretto; su un terminale si rifiuta (codice 2). Di un lotto mostra una fattura alla volta (`--body`, a partire da 1).
   L'HTML va aperto in un visualizzatore che non esegua script, perché i fogli di stile personalizzati non vengono controllati.
 - `attachments --extract` crea la cartella se manca e non sovrascrive mai: un nome già usato diventa `nome (2).ext`.

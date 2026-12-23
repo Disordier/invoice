@@ -3,14 +3,17 @@
 //! All the SQL lives here; `scan` decides what to write.
 
 use std::collections::HashMap;
+use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
 use chrono::Datelike;
+use rusqlite::config::DbConfig;
 use rusqlite::types::Value;
 use rusqlite::{
-    Connection, OptionalExtension, Transaction, TransactionBehavior, params, params_from_iter,
+    Connection, ErrorCode, OptionalExtension, Transaction, TransactionBehavior, params,
+    params_from_iter,
 };
 
 use crate::model::{Container, DocFormat, InvoiceSummary, Party};
@@ -18,7 +21,57 @@ use crate::model::{Container, DocFormat, InvoiceSummary, Party};
 /// Bump when tables change or when parsing/unwrapping accepts more or reads
 /// differently: files that have not changed, including those in error, are not
 /// read again. A database of another version is rebuilt by the next scan.
-const SCHEMA_VERSION: i64 = 3;
+const SCHEMA_VERSION: i64 = 4;
+
+/// Marks a database as an index of ours ("FPAi"); never to be changed.
+const APPLICATION_ID: i64 = 0x4650_4169;
+
+/// The tables of the first indexes, which had no application id, with their
+/// columns; never to be changed, whatever the present tables are.
+const UNMARKED_TABLES: [(&str, &[&str]); 3] = [
+    (
+        "files",
+        &[
+            "path",
+            "size",
+            "mtime_ns",
+            "content_hash",
+            "container",
+            "status",
+            "error",
+        ],
+    ),
+    ("flags", &["content_hash"]),
+    (
+        "invoices",
+        &[
+            "content_hash",
+            "body_index",
+            "body_count",
+            "format",
+            "doc_type",
+            "number",
+            "date",
+            "year",
+            "month",
+            "supplier_name",
+            "supplier_id",
+            "supplier_vat_id",
+            "supplier_tax_code",
+            "customer_name",
+            "customer_id",
+            "customer_vat_id",
+            "customer_tax_code",
+            "causale",
+            "attachment_count",
+            "has_xmldsig",
+            "signed",
+            "timestamped",
+            "from_pec",
+            "search",
+        ],
+    ),
+];
 
 const SCHEMA: &str = "
     CREATE TABLE IF NOT EXISTS files (
@@ -39,6 +92,7 @@ const SCHEMA: &str = "
     CREATE INDEX IF NOT EXISTS invoices_supplier ON invoices (supplier_id);
     CREATE INDEX IF NOT EXISTS invoices_customer ON invoices (customer_id);
     CREATE TABLE IF NOT EXISTS flags (content_hash TEXT PRIMARY KEY);
+    CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value BLOB);
 ";
 
 /// Whether any copy of a content is in the PEC folder. A range rather than
@@ -73,6 +127,12 @@ pub enum IndexError {
     /// The folder for the default index cannot be found or created.
     #[error("la cartella dei dati dell'utente non è disponibile")]
     DataFolder(#[source] std::io::Error),
+    /// The file belongs to something else. It has not been modified.
+    #[error("il file indicato non è un indice delle fatture")]
+    NotAnIndex,
+    /// The index was made for another working folder.
+    #[error("l'indice appartiene a un'altra cartella di lavoro")]
+    OtherFolder,
 }
 
 /// Which invoices to consider; the default selects all of them.
@@ -143,12 +203,26 @@ pub struct Index {
 }
 
 impl Index {
-    /// Opens the database, creating it and its tables when missing.
+    /// Opens the database, creating it and its tables when missing. A file that
+    /// is something else is refused and not modified.
     pub fn open(db_path: &Path) -> Result<Index, IndexError> {
         let connection = Connection::open(db_path)?;
         connection.busy_timeout(Duration::from_secs(5))?;
+        if let Err(error) = prepare(&connection) {
+            // Closing would write to the database the changes that its program
+            // left in the log, if it was killed. With none, let it clean up.
+            let mut log = db_path.as_os_str().to_owned();
+            log.push("-wal");
+            let pending = fs::metadata(log).is_ok_and(|log| log.len() > 0);
+            connection.set_db_config(DbConfig::SQLITE_DBCONFIG_NO_CKPT_ON_CLOSE, pending)?;
+            return Err(if not_a_database(&error) {
+                IndexError::NotAnIndex
+            } else {
+                error
+            });
+        }
+        // Not before: this too writes to the file.
         connection.pragma_update(None, "journal_mode", "WAL")?;
-        migrate(&connection)?;
         Ok(Index { connection })
     }
 
@@ -303,6 +377,31 @@ impl Index {
         Ok(facets)
     }
 
+    /// Ties the index to a working folder, by its canonical path, the first time;
+    /// afterwards fails for any other, whose files would replace the present ones.
+    pub(crate) fn claim(&self, root: &Path) -> Result<(), IndexError> {
+        let root = root.as_os_str().as_encoded_bytes();
+        let stored = || {
+            self.connection
+                .query_row("SELECT value FROM meta WHERE key = 'root'", [], |row| {
+                    row.get::<_, Vec<u8>>(0)
+                })
+                .optional()
+        };
+        if stored()?.is_none() {
+            // Another process may get there first: what counts is what is stored.
+            self.connection.execute(
+                "INSERT OR IGNORE INTO meta (key, value) VALUES ('root', ?1)",
+                [root],
+            )?;
+        }
+        if stored()?.as_deref() == Some(root) {
+            Ok(())
+        } else {
+            Err(IndexError::OtherFolder)
+        }
+    }
+
     /// Starts a transaction covering the writes made until it is committed.
     pub(crate) fn begin(&self) -> Result<Transaction<'_>, IndexError> {
         Ok(self.connection.unchecked_transaction()?)
@@ -428,21 +527,93 @@ impl Index {
     }
 }
 
-/// Creates the tables. Those of another version are dropped first: they only
-/// cache what a scan reads again, unlike `flags`, which is the user's.
-fn migrate(connection: &Connection) -> rusqlite::Result<()> {
-    let version = |c: &Connection| c.query_row("PRAGMA user_version", [], |r| r.get::<_, i64>(0));
-    if version(connection)? == SCHEMA_VERSION {
-        return Ok(());
+/// What a database is, as far as opening it as an index is concerned.
+enum Contents {
+    /// An index of this version.
+    Current,
+    /// Empty, or an index to be rebuilt.
+    ToBuild,
+    /// Not ours: it must not be written to.
+    Foreign,
+}
+
+/// Must run in a transaction: it takes several queries.
+fn contents(connection: &Connection) -> rusqlite::Result<Contents> {
+    let number = |sql| connection.query_row(sql, [], |row| row.get::<_, i64>(0));
+    if number("PRAGMA application_id")? == APPLICATION_ID {
+        let version = number("PRAGMA user_version")?;
+        return Ok(if version == SCHEMA_VERSION {
+            Contents::Current
+        } else {
+            Contents::ToBuild
+        });
+    }
+    let empty = number("SELECT count(*) FROM sqlite_master")? == 0;
+    let unmarked = number("PRAGMA application_id")? == 0;
+    Ok(if empty || (unmarked && has_unmarked_tables(connection)?) {
+        Contents::ToBuild
+    } else {
+        Contents::Foreign
+    })
+}
+
+/// Whether the tables are exactly `UNMARKED_TABLES`.
+fn has_unmarked_tables(connection: &Connection) -> rusqlite::Result<bool> {
+    let names = |sql: &str, table: &[&str]| -> rusqlite::Result<Vec<String>> {
+        let mut statement = connection.prepare(sql)?;
+        let names = statement.query_map(params_from_iter(table), |row| row.get(0))?;
+        names.collect()
+    };
+    let tables = names(
+        "SELECT name FROM sqlite_master
+         WHERE type = 'table' AND substr(name, 1, 7) <> 'sqlite_' ORDER BY name",
+        &[],
+    )?;
+    if !tables
+        .iter()
+        .eq(UNMARKED_TABLES.iter().map(|(name, _)| name))
+    {
+        return Ok(false);
+    }
+    for (table, columns) in UNMARKED_TABLES {
+        let found = names(
+            "SELECT name FROM pragma_table_info(?1) ORDER BY cid",
+            &[table],
+        )?;
+        if !found.iter().eq(columns) {
+            return Ok(false);
+        }
+    }
+    Ok(true)
+}
+
+/// Creates the tables. Those of an index of another version are dropped first:
+/// they only cache what a scan reads again, unlike `flags`, which is the user's.
+fn prepare(connection: &Connection) -> Result<(), IndexError> {
+    let transaction = connection.unchecked_transaction()?;
+    match contents(&transaction)? {
+        Contents::Current => return Ok(()),
+        Contents::Foreign => return Err(IndexError::NotAnIndex),
+        Contents::ToBuild => drop(transaction),
     }
     // Locked before looking again: another process may be doing the same.
     let transaction = Transaction::new_unchecked(connection, TransactionBehavior::Immediate)?;
-    if version(&transaction)? != SCHEMA_VERSION {
-        transaction.execute_batch("DROP TABLE IF EXISTS files; DROP TABLE IF EXISTS invoices;")?;
-        transaction.execute_batch(SCHEMA)?;
-        transaction.pragma_update(None, "user_version", SCHEMA_VERSION)?;
+    match contents(&transaction)? {
+        Contents::Current => return Ok(()),
+        Contents::Foreign => return Err(IndexError::NotAnIndex),
+        Contents::ToBuild => {}
     }
-    transaction.commit()
+    transaction.execute_batch("DROP TABLE IF EXISTS files; DROP TABLE IF EXISTS invoices;")?;
+    transaction.execute_batch(SCHEMA)?;
+    transaction.pragma_update(None, "application_id", APPLICATION_ID)?;
+    transaction.pragma_update(None, "user_version", SCHEMA_VERSION)?;
+    Ok(transaction.commit()?)
+}
+
+/// SQLite notices only when reading that a file is not a database.
+fn not_a_database(error: &IndexError) -> bool {
+    matches!(error, IndexError::Database(e)
+        if e.sqlite_error_code() == Some(ErrorCode::NotADatabase))
 }
 
 /// A row made of `ROW_COLUMNS`.

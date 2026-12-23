@@ -54,6 +54,9 @@ struct Candidate {
 ///
 /// `on_progress` is called after each file; returning `Break` stops the scan,
 /// keeping what was done so far.
+///
+/// An index belongs to the first folder scanned into it: for any other this
+/// fails with [`IndexError::OtherFolder`], changing nothing.
 pub fn scan(
     root: &Path,
     index: &Index,
@@ -73,6 +76,7 @@ fn scan_with(
 ) -> Result<ScanReport, IndexError> {
     // A missing folder, e.g. an unplugged drive, must not empty the index.
     fs::read_dir(root).map_err(IndexError::Folder)?;
+    index.claim(&fs::canonicalize(root).map_err(IndexError::Folder)?)?;
 
     let mut report = ScanReport::default();
     let (candidates, unlisted) = list(root, &mut report);

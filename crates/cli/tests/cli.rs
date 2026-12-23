@@ -268,6 +268,46 @@ fn a_missing_folder_is_a_runtime_error() {
 }
 
 #[test]
+fn a_database_that_is_not_an_index_is_refused_and_left_alone() {
+    let folder = Folder::new(&["ordinaria.xml"]);
+    let db = folder.temp.path().join("index.sqlite");
+    fs::write(&db, "appunti miei\n").unwrap();
+    for command in ["scan", "list"] {
+        let output = folder.run(command, &[]);
+        assert_eq!(code(&output), 1);
+        assert!(out(&output).is_empty());
+        assert_eq!(
+            err(&output),
+            format!(
+                "Il file «{}» non è un indice delle fatture e non è stato modificato: \
+                 indicarne un altro con --db.\n",
+                db.display()
+            )
+        );
+    }
+    assert_eq!(fs::read_to_string(&db).unwrap(), "appunti miei\n");
+}
+
+#[test]
+fn an_index_is_refused_for_another_folder() {
+    let folder = Folder::new(&["ordinaria.xml"]);
+    assert_eq!(code(&folder.run("scan", &[])), 0);
+    let db = folder.temp.path().join("index.sqlite");
+    let other = folder.temp.path().join("altre");
+    fs::create_dir(&other).unwrap();
+    let output = on_file("scan", &other, &["--db", db.to_str().unwrap()]);
+    assert_eq!(code(&output), 1);
+    assert_eq!(
+        err(&output),
+        format!(
+            "L'indice «{}» appartiene a un'altra cartella di lavoro: \
+             indicarne un altro con --db.\n",
+            db.display()
+        )
+    );
+}
+
+#[test]
 fn text_output_has_no_control_characters_from_invoices_or_names() {
     let folder = Folder::new(&[]);
     let xml = fs::read_to_string(fixture("ordinaria.xml"))
