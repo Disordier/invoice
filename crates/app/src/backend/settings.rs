@@ -9,6 +9,9 @@ use super::{AppError, Backend};
 /// Those of the interface. The store has others, which are internal.
 const KEYS: [&str; 4] = ["columns", "theme", "view", "zoom"];
 
+/// Longest value, in bytes: more than any of them needs.
+const MAX_VALUE: usize = 200;
+
 impl Backend {
     /// Those that have a value.
     pub fn get_settings(&self) -> Result<BTreeMap<String, String>, AppError> {
@@ -18,21 +21,17 @@ impl Backend {
     }
 
     pub fn set_setting(&self, key: &str, value: &str) -> Result<(), AppError> {
-        let valid = match key {
-            "columns" => serde_json::from_str::<[f64; 3]>(value)
-                .is_ok_and(|widths| widths.iter().all(|&width| width > 0.0)),
-            "theme" => ["light", "dark", "system"].contains(&value),
-            "view" => serde_json::from_str::<ViewRef>(value).is_ok(),
-            "zoom" => value
-                .parse()
-                .is_ok_and(|zoom: u32| (50..=300).contains(&zoom)),
-            _ => return Err(AppError::new("impostazione", "Impostazione sconosciuta.")),
-        };
-        if !valid {
-            let message = "Valore non valido per un'impostazione.";
-            return Err(AppError::new("impostazione", message));
+        if !KEYS.contains(&key) {
+            return Err(AppError::new("impostazione", "Impostazione sconosciuta."));
         }
-        Ok(self.store().set(key, value)?)
+        let value = (value.len() <= MAX_VALUE)
+            .then(|| normalized(key, value))
+            .flatten()
+            .ok_or_else(|| {
+                let message = "Valore non valido per un'impostazione.";
+                AppError::new("impostazione", message)
+            })?;
+        Ok(self.store().set(key, &value)?)
     }
 
     /// The imported stylesheets, by name.
@@ -45,4 +44,23 @@ impl Backend {
             })
             .collect())
     }
+}
+
+/// The value as it is to be kept; `None` if it is not valid.
+fn normalized(key: &str, value: &str) -> Option<String> {
+    let valid = match key {
+        "columns" => serde_json::from_str::<[f64; 3]>(value)
+            .is_ok_and(|widths| widths.iter().all(|&width| width > 0.0)),
+        "theme" => ["light", "dark", "system"].contains(&value),
+        "view" => {
+            // Without whatever else there is in it.
+            let view: ViewRef = serde_json::from_str(value).ok()?;
+            return serde_json::to_string(&view).ok();
+        }
+        "zoom" => value
+            .parse()
+            .is_ok_and(|zoom: u32| (50..=300).contains(&zoom)),
+        _ => false,
+    };
+    valid.then(|| value.to_owned())
 }

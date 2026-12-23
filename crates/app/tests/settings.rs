@@ -46,11 +46,23 @@ fn valori_ammessi() {
     ] {
         set(key, value).unwrap();
     }
+    // Only what is known of a view is kept.
+    let more = format!(
+        r#" {{ "id": 7, "altro": "{}", "kind": "custom" }} "#,
+        "x".repeat(50)
+    );
+    set("view", &more).unwrap();
+    let settings = app.backend.get_settings().unwrap();
+    assert_eq!(settings["view"], r#"{"kind":"custom","id":7}"#);
+    let long = format!(r#"{{"kind":"completa","altro":"{}"}}"#, "x".repeat(5000));
+    assert_eq!(code(set("view", &long)), "impostazione");
+
     let before = json!(app.backend.get_settings().unwrap());
     for (key, value) in [
         ("zoom", "49"),
         ("zoom", "301"),
         ("zoom", "100%"),
+        ("zoom", &format!("{}100", "0".repeat(200))),
         ("zoom", ""),
         ("theme", "blu"),
         ("view", "completa"),
@@ -61,6 +73,7 @@ fn valori_ammessi() {
         ("columns", "[1,0,3]"),
         ("columns", "[1,-2,3]"),
         ("columns", r#"[1,"2",3]"#),
+        ("columns", &format!("[1,2,3{}]", " ".repeat(200))),
         ("folder", "/"),
         ("index", "/x"),
         ("index:/x", "y"),

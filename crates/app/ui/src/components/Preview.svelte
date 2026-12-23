@@ -14,6 +14,8 @@
   const { preview } = $derived(app);
   /** The row is another object after each refresh: the invoice is the same as long as this is. */
   const key = $derived(app.current && keyOf(app.current.id));
+  /** Likewise, so that the panel does not read the file again. */
+  const hash = $derived(app.current?.id.hash);
   /** Until it is asked again for another invoice. */
   let showSignatures = $derived.by(() => {
     void key;
@@ -29,7 +31,7 @@
 </script>
 
 {#if app.current}
-  {const { id, fileName, path, signed, timestamped } = $derived(app.current)}
+  {const { fileName, path, signed, timestamped } = $derived(app.current)}
   <div class="flex h-full flex-col">
     <div class="shrink-0 border-b border-base-300 bg-base-100 px-4 py-2">
       <!-- During a scan the name can be missing for a moment. -->
@@ -61,8 +63,8 @@
         <Zoom {preview} />
       </div>
     </div>
-    {#if showSignatures}
-      <SignaturePanel {preview} hash={id.hash} />
+    {#if showSignatures && hash}
+      <SignaturePanel {preview} {hash} />
     {/if}
     {#if !preview.page}
       <span

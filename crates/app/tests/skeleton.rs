@@ -5,8 +5,10 @@ use std::path::Path;
 
 use invoice_app::backend::{AppError, Backend};
 use invoice_app::logging::{self, MAX_SIZE};
+use invoice_app::navigation::allowed;
 use invoice_app::startup::run_guarded;
 use invoice_core::{IndexError, Store, StoreError};
+use tauri::Url;
 use tempfile::tempdir;
 
 fn backend_in(folder: &Path) -> Backend {
@@ -180,10 +182,10 @@ fn content_security_policy() {
     );
 }
 
-/// The sandbox of the preview does not stop a click with Ctrl, or with the
-/// middle button, on a link: it asks for a new window.
+/// Only the setting: that Tauri obeys it cannot be seen without a display. A
+/// sandboxed frame does not stop a click with Ctrl or with the middle button.
 #[test]
-fn a_link_cannot_open_a_window() {
+fn the_configuration_denies_new_windows() {
     let config: serde_json::Value =
         serde_json::from_str(include_str!("../tauri.conf.json")).unwrap();
     let windows = config["app"]["windows"].as_array().unwrap();
@@ -199,4 +201,46 @@ fn the_window_has_only_the_expected_permissions() {
         capability["permissions"],
         serde_json::json!(["core:default", "dialog:allow-open", "dialog:allow-save"])
     );
+}
+
+#[test]
+fn the_window_goes_nowhere_else() {
+    let dev = Url::parse("http://localhost:5173").unwrap();
+    let check = |url: &str, dev: Option<&Url>| allowed(&Url::parse(url).unwrap(), dev);
+    for url in [
+        "tauri://localhost",
+        "tauri://localhost/index.html?x#y",
+        "http://tauri.localhost/",
+        "https://tauri.localhost/index.html",
+        "about:blank",
+        "about:srcdoc",
+        "about:srcdoc#riga",
+    ] {
+        assert!(check(url, None), "{url}");
+        assert!(check(url, Some(&dev)), "{url}");
+    }
+    for url in [
+        "http://evil.test/",
+        "https://evil.test/",
+        "http://127.0.0.1:9/",
+        "http://localhost/",
+        "http://localhost:5174/",
+        "https://localhost:5173/",
+        "http://tauri.localhost:81/",
+        "http://tauri.localhost.evil.test/",
+        "http://tauri.localhost@evil.test/",
+        "http://x@tauri.localhost/",
+        "tauri://evil.test/",
+        "ftp://tauri.localhost/",
+        "file:///etc/passwd",
+        "data:text/html,x",
+        "javascript:alert(1)",
+        "blob:http://tauri.localhost/x",
+        "about:config",
+    ] {
+        assert!(!check(url, None), "{url}");
+        assert!(!check(url, Some(&dev)), "{url}");
+    }
+    assert!(check("http://localhost:5173/src/main.ts", Some(&dev)));
+    assert!(!check("http://localhost:5173/", None));
 }

@@ -4,6 +4,7 @@
 pub mod backend;
 mod commands;
 pub mod logging;
+pub mod navigation;
 pub mod startup;
 
 use tauri::{AppHandle, Emitter, Manager};
@@ -16,6 +17,7 @@ use backend::{AppError, Backend, Event, ScanProgress};
 pub fn run(backend: Result<Backend, AppError>) -> tauri::Result<()> {
     let builder = tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
+        .plugin(navigation::guard())
         .invoke_handler(tauri::generate_handler![
             commands::app_info,
             commands::library_state,

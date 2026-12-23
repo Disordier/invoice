@@ -243,7 +243,7 @@ test('mock: a page that tries everything', async () => {
   const mock = createMock(createControl('?page=hostile'));
   const { id } = (await mock.listInvoices({}, 1, 1)).rows[0]!;
   const page = await mock.renderInvoice(id, { kind: 'semplificata' });
-  for (const part of ['<script>', '<img src="http:', 'http-equiv="refresh"', '<a href="http:', '<form']) {
+  for (const part of ['<script>', '<img src="http:', 'http-equiv="refresh"', '<a href="http:', '<form', 'rel="prerender"', 'rel="preconnect"', 'rel="dns-prefetch"', '<iframe srcdoc=']) {
     expect(page).toContain(part);
   }
 });

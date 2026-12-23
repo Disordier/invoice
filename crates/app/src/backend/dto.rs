@@ -212,7 +212,7 @@ impl From<invoice_core::ScanReport> for ScanReport {
 }
 
 /// How to show an invoice. As a setting, it is kept as JSON.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "camelCase")]
 pub enum ViewRef {
     Semplificata,

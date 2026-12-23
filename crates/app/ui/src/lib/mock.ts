@@ -476,11 +476,18 @@ export function createMock(control: MockControl = createControl()): Api {
   };
 }
 
-/** Nobody listens at this address: what matters is that nothing is asked. */
+/**
+ * What the engine would clean, as if it had not. Nobody listens at this address.
+ * The hints of `<link>` are followed in spite of the frame: this page is not one
+ * to see that nothing is asked of the network.
+ */
 const HOSTILE = `<!DOCTYPE html><html><head><title>Ostile</title>
 <script>document.title='X'; try { top.document.title='X' } catch {} fetch('http://127.0.0.1:9/fetch')</script>
 <meta http-equiv="refresh" content="0;url=http://127.0.0.1:9/refresh">
-<link rel="stylesheet" href="http://127.0.0.1:9/style.css"></head>
+<link rel="stylesheet" href="http://127.0.0.1:9/style.css">
+<link rel="prerender" href="http://127.0.0.1:9/prerender">
+<link rel="preconnect" href="http://127.0.0.1:9">
+<link rel="dns-prefetch" href="http://127.0.0.1:9"></head>
 <body onload="document.title='X'"><h1>Pagina ostile</h1>
 <img src="http://127.0.0.1:9/x" onerror="document.title='X'" alt="immagine">
 <p><a href="http://127.0.0.1:9/link">collegamento</a></p>
@@ -488,7 +495,8 @@ const HOSTILE = `<!DOCTYPE html><html><head><title>Ostile</title>
 <p><a href="http://127.0.0.1:9/blank" target="_blank">collegamento in una finestra</a></p>
 <p><a href="javascript:document.title='X'">collegamento con script</a></p>
 <form action="http://127.0.0.1:9/form"><button>invia</button></form>
-<iframe src="http://127.0.0.1:9/frame"></iframe></body></html>`;
+<iframe src="http://127.0.0.1:9/frame"></iframe>
+<iframe srcdoc="<link rel='preconnect' href='http://127.0.0.1:9'><p>pagina interna</p>"></iframe></body></html>`;
 
 function html(row: Row, view: ViewRef): string {
   const lines = [

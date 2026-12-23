@@ -1,7 +1,7 @@
 import { fireEvent, screen } from '@testing-library/svelte';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 
-import { BROKEN_HASH } from '../lib/mock';
+import { BROKEN_HASH, createControl, createMock } from '../lib/mock';
 import type { Row, ViewRef } from '../lib/types';
 import { deferred, renderApp, rows, scanReport, scriptedApi, settle, spyApi, stubLayout } from '../test/render';
 
@@ -61,6 +61,17 @@ test('the invoice is only in a frame without any permission', async () => {
   rest.querySelector('iframe')!.remove();
   expect(rest.outerHTML).not.toContain('SEGNO');
   expect(rest.outerHTML).not.toContain('window.x');
+});
+
+test('a page that tries everything has no more than the frame', async () => {
+  const { title } = document;
+  await renderApp(spyApi(createControl('?page=hostile')));
+  await open(good()[0]!);
+  expect(frame().getAttribute('sandbox')).toBe('');
+  expect(document.title).toBe(title);
+  const rest = document.documentElement.cloneNode(true) as HTMLElement;
+  rest.querySelector('iframe')!.remove();
+  expect(rest.outerHTML).not.toContain('http://127.0.0.1');
 });
 
 test('the name of the file is above the preview', async () => {
@@ -327,6 +338,29 @@ test('the panel tells who signed, when and with which outcome, when it is asked'
 
   await fireEvent.click(button('Firma'));
   expect(panel()).toBeNull();
+});
+
+test('the file is not read again while the list is refreshed', async () => {
+  const { api, events } = scriptedApi();
+  // As from the backend, each answer is made of new objects.
+  const list = api.listInvoices.getMockImplementation() ?? createMock().listInvoices;
+  api.listInvoices.mockImplementation(async (...args) => structuredClone(await list(...args)));
+  const { app } = await renderApp(api);
+  const signed = rows().find((row) => row.querySelector('[aria-label=Firmata]'))!;
+  await open(signed);
+  await fireEvent.click(button('Firma'));
+  await settle();
+  const before = panel()!.querySelector('li');
+  const { current } = app;
+  for (let i = 0; i < 3; i++) {
+    events.changed();
+    await settle();
+  }
+  await app.toggleFlag(app.current!);
+  await settle();
+  expect(app.current).not.toBe(current);
+  expect(api.signatures).toHaveBeenCalledTimes(1);
+  expect(panel()!.querySelector('li')).toBe(before);
 });
 
 test('another invoice closes the panel', async () => {

@@ -9,12 +9,23 @@ use invoice_core::{
 use super::dto::{InvoiceId, Signature, Signatures, Timestamp, ViewRef};
 use super::{AppError, Backend};
 
-/// Goes at the start of each page. The page can hold scripts and addresses, of
-/// the invoice or of an imported stylesheet: what stops them is the sandbox of
-/// the frame and the policy of the application. This is one more barrier, and
-/// the only one where the page is alone. The links ask for a new window, which
-/// the sandbox and the configuration of the application refuse, instead of
-/// taking the place of the invoice.
+/// Goes at the start of each page. Each layer does its own part, and none does
+/// it all:
+///
+/// - the engine leaves in the page of an imported stylesheet only what is known
+///   to be harmless. It is the only thing that stops the requests that a browser
+///   makes whatever the policy, as those of `<link rel="prerender">`;
+/// - the sandbox of the frame runs no script, sends no form, and does not let the
+///   page take the place of the application. It does not stop its requests, nor a
+///   click with Ctrl on a link, which asks for a new window: the window refuses it;
+/// - this policy, like that of the application, denies images, styles and frames
+///   from an address. It is of use to the own views, where nothing asks for them,
+///   if one day something did, and where the page is alone. The engine puts one
+///   in the other pages by itself.
+///
+/// The links left are those to a point of the page itself. In the frame they
+/// would take the interface in place of the invoice, because the address of the
+/// page is that of the interface: they ask for a window instead, and get none.
 const PROLOGUE: &str = "<meta http-equiv=\"Content-Security-Policy\" content=\"default-src 'none'; \
      style-src 'unsafe-inline'; img-src data:; form-action 'none'; base-uri 'none'\">\
      <base target=\"_blank\">";
