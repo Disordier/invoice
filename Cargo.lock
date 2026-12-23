@@ -1997,6 +1997,7 @@ dependencies = [
  "chrono",
  "getrandom 0.4.4",
  "invoice-core",
+ "rusqlite",
  "serde",
  "serde_json",
  "tauri",

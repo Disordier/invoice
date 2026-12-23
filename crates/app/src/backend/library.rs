@@ -12,7 +12,7 @@ use std::sync::{Arc, Mutex, MutexGuard};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
-use invoice_core::{Index, IndexError, ReadError, content_hash, read_invoice_file, scan};
+use invoice_core::{Index, IndexError, ReadError, content_hash, read_invoice_file, scan_until};
 
 use super::dto::{
     Event, Facet, FacetKind, Filter, InvoicePage, LibraryState, ScanError, ScanReport, file_name,
@@ -215,13 +215,14 @@ impl Backend {
         let db_path = (library.locate)(folder)?;
         let session = Arc::new(Session::open(folder, db_path)?);
         self.import_flags(&session)?;
-        {
-            let store = self.store();
-            store.set(INDEX, &session.db_path.to_string_lossy())?;
-            store.set(FOLDER, path)?;
+        // One transaction: all of it or nothing, and one wait for the disk.
+        self.store().reset(|mut settings| {
+            settings.insert(INDEX.into(), session.db_path.to_string_lossy().into_owned());
+            settings.insert(FOLDER.into(), path.to_owned());
             // Its flags have been looked for.
-            store.remove(FORGOTTEN)?;
-        }
+            settings.remove(FORGOTTEN);
+            settings
+        })?;
 
         library.stop(scan);
         session.state.store(SCANNING, Ordering::Release);
@@ -603,7 +604,8 @@ fn scan_session(session: &Session, events: &Events) -> Result<ScanReport, IndexE
     }
     let index = Index::open(&session.db_path)?;
     let mut last: Option<Instant> = None;
-    let report = scan(&session.folder, &index, &mut |progress| {
+    let stop = || session.cancelled();
+    let report = scan_until(&session.folder, &index, &stop, &mut |progress| {
         if session.cancelled() {
             return ControlFlow::Break(());
         }

@@ -39,7 +39,7 @@ pub use parse::{ParseError, extract_body, parse_summaries};
 pub use render::own_stylesheets;
 pub use render::{RenderError, View, page_content, render, stylesheet_text, validate_stylesheet};
 pub use save::write_new_file;
-pub use scan::{ScanProgress, ScanReport, content_hash, scan};
+pub use scan::{ScanProgress, ScanReport, content_hash, scan, scan_until};
 pub use store::{MAX_STYLESHEET, Store, StoreError, StoredStylesheet};
 pub use unwrap::{UnwrapError, Unwrapped, unwrap_file};
 pub use verify::{

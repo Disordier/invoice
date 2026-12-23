@@ -61,9 +61,10 @@ struct Candidate {
 /// Brings the index up to date with the content of `root`.
 ///
 /// `on_progress` is called after each file is read; returning `Break` stops the
-/// scan, keeping what was done so far. Files are written in groups: at any time
-/// other users of the index see, for each file, what it held before or what it
-/// holds now, and can write in turn.
+/// scan. Files are written in groups: at any time other users of the index see,
+/// for each file, what it held before or what it holds now, and can write in
+/// turn. What a stopped scan had read and not yet written is dropped, for the
+/// next scan to read again; the report tells only what was written.
 ///
 /// An index belongs to the first folder scanned into it: for any other this
 /// fails with [`IndexError::OtherFolder`], changing nothing.
@@ -72,7 +73,19 @@ pub fn scan(
     index: &Index,
     on_progress: &mut dyn FnMut(ScanProgress) -> ControlFlow<()>,
 ) -> Result<ScanReport, IndexError> {
-    scan_with(root, index, &read_invoice_file, on_progress)
+    scan_until(root, index, &|| false, on_progress)
+}
+
+/// Like [`scan`], for who can ask to stop at any time: writing a group can take
+/// long, and `on_progress` is not called meanwhile. `stop` is asked before each
+/// write; once it says so nothing more is written.
+pub fn scan_until(
+    root: &Path,
+    index: &Index,
+    stop: &dyn Fn() -> bool,
+    on_progress: &mut dyn FnMut(ScanProgress) -> ControlFlow<()>,
+) -> Result<ScanReport, IndexError> {
+    scan_with(root, index, &read_invoice_file, stop, on_progress)
 }
 
 /// How the content of a file is obtained; the tests lower the size limit.
@@ -82,6 +95,7 @@ fn scan_with(
     root: &Path,
     index: &Index,
     read: Reader,
+    stop: &dyn Fn() -> bool,
     on_progress: &mut dyn FnMut(ScanProgress) -> ControlFlow<()>,
 ) -> Result<ScanReport, IndexError> {
     // A missing folder, e.g. an unplugged drive, must not empty the index.
@@ -93,14 +107,14 @@ fn scan_with(
     let mut known = index.files()?;
     let total = candidates.len() as u64;
 
-    let mut writer = Writer::new(index);
-    let mut pending = Vec::new();
+    let mut writer = Writer::new(index, stop);
+    let mut pending: Vec<(FileRecord, Change)> = Vec::new();
     let mut rows = 0;
     for (position, candidate) in candidates.iter().enumerate() {
         let previous = known.remove(&candidate.relative);
-        if let Some(record) = read_file(root, candidate, previous, read, &mut report) {
-            rows += 1 + record.invoices.len();
-            pending.push(record);
+        if let Some(read) = read_file(root, candidate, previous, read, &mut report) {
+            rows += 1 + read.0.invoices.len();
+            pending.push(read);
         }
 
         let done = position as u64 + 1;
@@ -109,12 +123,17 @@ fn scan_with(
             break;
         }
         if rows >= BATCH {
-            writer.write(&pending, |record| save(root, index, record))?;
+            write_read(&mut writer, root, &pending, &mut report)?;
+            if report.interrupted {
+                break;
+            }
             pending.clear();
             rows = 0;
         }
     }
-    writer.write(&pending, |record| save(root, index, record))?;
+    if !report.interrupted {
+        write_read(&mut writer, root, &pending, &mut report)?;
+    }
 
     if !report.interrupted {
         // What is left was not found, unless its folder could not be listed.
@@ -122,10 +141,49 @@ fn scan_with(
             .keys()
             .filter(|path| !unlisted.iter().any(|dir| Path::new(path).starts_with(dir)))
             .collect();
-        writer.write(&removed, |path| index.remove(path))?;
-        report.removed += removed.len() as u64;
+        let written = writer.write(&removed, |path| index.remove(path))?;
+        report.removed += written as u64;
+        report.interrupted = written < removed.len();
     }
     Ok(report)
+}
+
+/// Writes what was read, and adds to the report what was written of it.
+fn write_read(
+    writer: &mut Writer,
+    root: &Path,
+    pending: &[(FileRecord, Change)],
+    report: &mut ScanReport,
+) -> Result<(), IndexError> {
+    let index = writer.index;
+    let written = writer.write(pending, |(record, _)| save(root, index, record))?;
+    for (record, change) in &pending[..written] {
+        match change {
+            Change::Added => report.added += 1,
+            Change::Updated => report.updated += 1,
+            Change::NotInvoice => report.skipped_not_invoice += 1,
+            Change::Removed => report.removed += 1,
+            Change::Failed(message) => {
+                let path = record.path.as_str().into();
+                report.errors.push((path, message.clone()));
+            }
+            Change::Nothing => {}
+        }
+    }
+    report.interrupted = written < pending.len();
+    Ok(())
+}
+
+/// What writing a file that was read adds to the report.
+enum Change {
+    Added,
+    Updated,
+    NotInvoice,
+    Removed,
+    /// With the message for the user.
+    Failed(String),
+    /// It came and went during the scan.
+    Nothing,
 }
 
 /// Records what was read of a file. If it has been removed meanwhile it is
@@ -153,28 +211,32 @@ fn gone(root: &Path, path: &Path) -> bool {
 /// the index.
 struct Writer<'a> {
     index: &'a Index,
+    stop: &'a dyn Fn() -> bool,
     /// When the last transaction ended and how long it had lasted.
     released: Instant,
     held: Duration,
 }
 
-impl Writer<'_> {
-    fn new(index: &Index) -> Writer<'_> {
+impl<'a> Writer<'a> {
+    fn new(index: &'a Index, stop: &'a dyn Fn() -> bool) -> Writer<'a> {
         Writer {
             index,
+            stop,
             released: Instant::now(),
             held: Duration::ZERO,
         }
     }
 
-    /// Calls `write` for each item. What it does for one is never split.
+    /// Calls `write` for each item until asked to stop, and returns for how
+    /// many it did. What it does for one is never split.
     fn write<T>(
         &mut self,
         items: &[T],
         write: impl Fn(&T) -> Result<(), IndexError>,
-    ) -> Result<(), IndexError> {
-        let mut items = items.iter();
-        while !items.as_slice().is_empty() {
+    ) -> Result<usize, IndexError> {
+        let mut written = 0;
+        let mut stopped = false;
+        while written < items.len() && !stopped {
             // SQLite has no queue: who waits looks from time to time, at least
             // every 100 ms, whether the database is free. It must be so for as
             // long as it was not, or they could wait until they give up.
@@ -183,8 +245,13 @@ impl Writer<'_> {
 
             let transaction = self.index.begin()?;
             let start = Instant::now();
-            for item in items.by_ref() {
+            for item in &items[written..] {
+                stopped = (self.stop)();
+                if stopped {
+                    break;
+                }
                 write(item)?;
+                written += 1;
                 if start.elapsed() >= WRITE_TIME {
                     break;
                 }
@@ -193,7 +260,7 @@ impl Writer<'_> {
             self.released = Instant::now();
             self.held = self.released - start;
         }
-        Ok(())
+        Ok(written)
     }
 }
 
@@ -275,15 +342,15 @@ fn slash_separated(path: &Path) -> Option<String> {
     Some(parts?.join("/"))
 }
 
-/// Reads one file; `None` if it has not changed since it was last read.
-/// `previous` is `None` for a new path.
+/// Reads one file; `None` if it has not changed since it was last read, which
+/// is counted here. `previous` is `None` for a new path.
 fn read_file(
     root: &Path,
     candidate: &Candidate,
     previous: Option<Option<Stamp>>,
     read: Reader,
     report: &mut ScanReport,
-) -> Option<FileRecord> {
+) -> Option<(FileRecord, Change)> {
     // Taken before reading: a later change is then seen by the next scan.
     let stamp = stamp(&candidate.path);
     if stamp.is_some() && previous == Some(stamp) {
@@ -302,25 +369,24 @@ fn read_file(
         timestamped: false,
         invoices: Vec::new(),
     };
-    match analyse(&candidate.path, read, &mut record) {
+    let change = match analyse(&candidate.path, read, &mut record) {
         Ok(()) => match (record.status, previous) {
-            (FileStatus::NotInvoice, _) => report.skipped_not_invoice += 1,
-            (_, Some(_)) => report.updated += 1,
-            (_, None) => report.added += 1,
+            (FileStatus::NotInvoice, _) => Change::NotInvoice,
+            (_, Some(_)) => Change::Updated,
+            (_, None) => Change::Added,
         },
         // It was removed after it was listed: there is nothing wrong to tell.
         // The record, without a message, makes `save` forget what was known.
-        Err(_) if gone(root, &candidate.path) => {
-            report.removed += u64::from(previous.is_some());
-        }
+        Err(_) if gone(root, &candidate.path) => match previous {
+            Some(_) => Change::Removed,
+            None => Change::Nothing,
+        },
         Err(message) => {
-            report
-                .errors
-                .push((candidate.relative.as_str().into(), message.clone()));
-            record.error = Some(message);
+            record.error = Some(message.clone());
+            Change::Failed(message)
         }
-    }
-    Some(record)
+    };
+    Some((record, change))
 }
 
 /// Fills the record with the content of the file, or returns the message for
@@ -403,7 +469,10 @@ mod tests {
         let limit = invoice.len() as u64;
         let scan = || {
             let read = |path: &Path| read_with_limit(path, limit);
-            scan_with(&root, &index, &read, &mut |_| ControlFlow::Continue(())).unwrap()
+            scan_with(&root, &index, &read, &|| false, &mut |_| {
+                ControlFlow::Continue(())
+            })
+            .unwrap()
         };
 
         let report = scan();
@@ -431,7 +500,10 @@ mod tests {
             fs::remove_file(path).unwrap();
             bytes
         };
-        scan_with(&root, &index, &read, &mut |_| ControlFlow::Continue(())).unwrap();
+        scan_with(&root, &index, &read, &|| false, &mut |_| {
+            ControlFlow::Continue(())
+        })
+        .unwrap();
         assert_eq!(index.count(&Default::default()).unwrap(), 0);
         assert_eq!(index.files().unwrap().len(), 0);
     }

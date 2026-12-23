@@ -769,3 +769,32 @@ fn un_indice_che_non_si_puo_esaminare_non_si_dimentica() {
     app.close();
     assert_eq!(lab.store().get(&due).unwrap(), Some(source));
 }
+
+/// What is remembered of the folder is written all together or not at all.
+#[test]
+fn se_non_si_puo_ricordare_la_cartella_le_impostazioni_non_cambiano() {
+    let lab = Lab::with_fixtures();
+    let app = lab.app();
+    app.open(&lab.root());
+    app.wait_finished();
+    let before = lab.store().all().unwrap();
+    let database = rusqlite::Connection::open(lab.temp.path().join("dati/app.sqlite")).unwrap();
+    database
+        .execute_batch(
+            "CREATE TRIGGER rotto BEFORE INSERT ON settings WHEN new.key = 'folder'
+             BEGIN SELECT RAISE(ABORT, 'no'); END",
+        )
+        .unwrap();
+
+    let other = lab.temp.path().join("altra");
+    copy_fixture("semplificata.xml", &other.join("a.xml"));
+    let error = app
+        .backend
+        .open_folder(other.to_str().unwrap())
+        .unwrap_err();
+    assert_eq!(error.code, "impostazioni");
+    assert_eq!(lab.store().all().unwrap(), before);
+    let state = app.backend.library_state();
+    assert_eq!(state.folder.as_deref(), lab.root().to_str());
+    assert_eq!(app.list(Filter::default()).total, 6);
+}

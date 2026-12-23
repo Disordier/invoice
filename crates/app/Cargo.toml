@@ -34,6 +34,8 @@ windows-sys = { version = "0.61.2", features = ["Win32_Foundation", "Win32_UI_Wi
 
 [dev-dependencies]
 base64 = "0.23.1"
+# Only to make the store of a test fail.
+rusqlite = { version = "0.44.0", features = ["bundled"] }
 tauri = { version = "2", features = ["test"] }
 tempfile = "3.27.0"
 zip = { version = "9.10.1", default-features = false, features = ["deflate-flate2-zlib-rs"] }

@@ -1,5 +1,6 @@
 mod common;
 
+use std::cell::Cell;
 use std::fs;
 use std::ops::ControlFlow::{Break, Continue};
 use std::panic::{AssertUnwindSafe, catch_unwind, resume_unwind};
@@ -9,7 +10,7 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use common::tsd::{signed, timestamped};
-use invoice_core::{Filter, Index, ScanReport, scan};
+use invoice_core::{Filter, Index, ScanReport, scan, scan_until};
 use sha2::{Digest, Sha256};
 use tempfile::TempDir;
 
@@ -195,11 +196,13 @@ fn interruzione() {
     .unwrap();
     assert!(r.interrupted);
     assert_eq!(calls, 1);
-    assert_eq!(r.added + r.skipped_not_invoice + r.errors.len() as u64, 1);
+    // What was not written yet is dropped, and not told as done.
+    assert_eq!(r.added + r.skipped_not_invoice + r.errors.len() as u64, 0);
+    assert!(env.column("SELECT path FROM files").is_empty());
 
     let r = env.scan();
     assert!(!r.interrupted);
-    assert_eq!(r.unchanged, 1);
+    assert_eq!(r.unchanged, 0);
     assert_eq!(env.count(), 5);
 }
 
@@ -229,13 +232,73 @@ fn progresso_oltre_una_transazione() {
         }
     })
     .unwrap();
-    assert_eq!((r.added, seen.len()), (700, 700));
+    // The first group, of 500 files, was written: the rest is dropped.
+    assert_eq!((r.added, seen.len()), (500, 700));
     assert_eq!(seen.last(), Some(&(700, 1001)));
-    assert_eq!(env.count(), 700);
+    assert_eq!(env.count(), 500);
 
     let r = env.scan();
-    assert_eq!((r.unchanged, r.added), (700, 301));
+    assert_eq!((r.unchanged, r.added), (500, 501));
     assert_eq!(env.count(), 1001);
+}
+
+/// As many files as make two groups and part of a third.
+fn many(env: &Env, files: u64) {
+    for i in 0..files {
+        env.write(&format!("{i:04}.xml"), &ordinaria_numbered(&i.to_string()));
+    }
+}
+
+/// True from the time after the `calls`th that it is asked.
+fn after(calls: u64) -> impl Fn() -> bool {
+    let asked = Cell::new(0);
+    move || {
+        asked.set(asked.get() + 1);
+        asked.get() > calls
+    }
+}
+
+/// A request to stop that arrives while a group is being written: only a
+/// few rows more are written, not the group.
+#[test]
+fn richiesta_di_fermarsi_durante_la_scrittura() {
+    let env = Env::new();
+    many(&env, 1200);
+    let stop = after(10);
+    let mut read = 0;
+    let r = scan_until(env.root.path(), &env.ix, &stop, &mut |p| {
+        read = p.done;
+        Continue(())
+    })
+    .unwrap();
+    let written = env.column("SELECT path FROM files").len() as u64;
+    assert!((1..=10).contains(&written), "{written}");
+    assert!(r.interrupted);
+    assert_eq!((read, r.added), (500, written));
+    assert_eq!(env.count(), written);
+
+    let r = env.scan();
+    assert_eq!((r.unchanged, r.added), (written, 1200 - written));
+    assert_eq!(env.count(), 1200);
+}
+
+#[test]
+fn richiesta_di_fermarsi_durante_le_rimozioni() {
+    let env = Env::new();
+    many(&env, 600);
+    env.scan();
+    for i in 0..600 {
+        env.remove(&format!("{i:04}.xml"));
+    }
+    let stop = after(10);
+    let r = scan_until(env.root.path(), &env.ix, &stop, &mut |_| Continue(())).unwrap();
+    let left = env.count();
+    assert!((590..600).contains(&left), "{left}");
+    assert!(r.interrupted);
+    assert_eq!(r.removed, 600 - left);
+
+    assert_eq!(env.scan().removed, left);
+    assert_eq!(env.count(), 0);
 }
 
 /// The app lists and flags invoices from one thread while another scans.
