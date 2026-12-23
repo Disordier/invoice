@@ -50,8 +50,10 @@
     <xsl:param name="lines"/>
     <xsl:if test="$lines/*[local-name()='CodiceArticolo'][normalize-space()]">
       <td class="codici">
+        <!-- The type only tells the codes of a line apart: alone it is noise. -->
+        <xsl:variable name="several" select="count(*[local-name()='CodiceArticolo'][normalize-space()]) &gt; 1"/>
         <xsl:for-each select="*[local-name()='CodiceArticolo'][normalize-space()]">
-          <xsl:variable name="type" select="*[local-name()='CodiceTipo'][normalize-space()]"/>
+          <xsl:variable name="type" select="*[local-name()='CodiceTipo'][normalize-space() and $several]"/>
           <div>
             <xsl:if test="$type">
               <span class="etichetta"><xsl:apply-templates select="$type" mode="value"/></span>

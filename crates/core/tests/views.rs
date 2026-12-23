@@ -3,7 +3,7 @@
 use std::path::{Path, PathBuf};
 
 use invoice_core::{
-    View, doc_type_codes, doc_type_label, own_stylesheets, render, validate_stylesheet,
+    View, doc_type_codes, doc_type_title, own_stylesheets, render, validate_stylesheet,
 };
 use roxmltree::{Document, Node};
 
@@ -163,6 +163,20 @@ fn semplificata_righe() {
     assert!(lines.contains(r#"<td class="num">22,00%</td>"#));
     assert!(!lines.contains("Non soggette"));
     assert!(h.contains("N2.2 – Non soggette - altri casi"));
+
+    // Two discounts on a line: each on a line of its own.
+    assert!(lines.contains(r#"<td class="sconti"><div>"#));
+    assert!(h.contains(".sconti div { white-space: nowrap }"));
+
+    // A single code needs no type to be told apart; the Completa keeps it.
+    let one = fixture("completa_tutti_i_campi.xml");
+    let (before, rest) = one.split_once("<CodiceArticolo>").unwrap();
+    let (_, after) = rest.split_once("</CodiceArticolo>").unwrap();
+    let one = format!("{before}{after}");
+    let h = show(&one, &View::Semplificata);
+    assert!(!h.contains(r#"<span class="etichetta">EAN</span>"#));
+    assert!(h.contains(r#"<td class="codici"><div><span>"#));
+    assert!(show(&one, &View::Completa).contains("Codice articolo ("));
 
     // No line has a code: no column.
     let h = r("ordinaria.xml", View::Semplificata);
@@ -591,7 +605,7 @@ fn invoice_with_code(field: &str, code: &str) -> String {
 #[test]
 fn ogni_tipo_documento_ha_la_sua_descrizione() {
     for code in doc_type_codes() {
-        let label = doc_type_label(code).unwrap();
+        let label = doc_type_title(code).unwrap();
         for view in OWN_VIEWS {
             let html = show(&invoice_with_code("TipoDocumento", code), &view);
             assert!(html.contains(&format!(">{code} – {label}<")), "{code}");

@@ -211,7 +211,7 @@
                 </xsl:if>
                 <td class="num"><xsl:apply-templates select="*[local-name()='PrezzoUnitario']" mode="value"/></td>
                 <xsl:if test="$discount">
-                  <td>
+                  <td class="sconti">
                     <xsl:for-each select="*[local-name()='ScontoMaggiorazione'][normalize-space()]">
                       <div><xsl:apply-templates select="." mode="discount"/></div>
                     </xsl:for-each>
@@ -681,6 +681,8 @@
 
   <xsl:template match="*" mode="description"/>
 
+  <!-- Without the references to the law: they change from one version of the
+       layout to the next, and would date an invoice issued before them. -->
   <xsl:template match="*[local-name()='TipoDocumento']" mode="description">
     <xsl:variable name="code" select="normalize-space(.)"/>
     <xsl:choose>
@@ -696,17 +698,17 @@
       <xsl:when test="$code='TD16'">Integrazione fattura reverse charge interno</xsl:when>
       <xsl:when test="$code='TD17'">Integrazione/autofattura per acquisto servizi dall'estero</xsl:when>
       <xsl:when test="$code='TD18'">Integrazione per acquisto di beni intraunionali</xsl:when>
-      <xsl:when test="$code='TD19'">Integrazione/autofattura per acquisto di beni da soggetti non residenti (art. 64, comma 2, e art. 72, comma 5, del D.Lgs. 10/2026)</xsl:when>
-      <xsl:when test="$code='TD20'">Autofattura per regolarizzazione e integrazione delle fatture (ex art. 31, c.11, TU Sanzioni tributarie amministrative e penali o art. 97, comma 5, del D.Lgs. 10/2026)</xsl:when>
+      <xsl:when test="$code='TD19'">Integrazione/autofattura per acquisto di beni da soggetti non residenti</xsl:when>
+      <xsl:when test="$code='TD20'">Autofattura per regolarizzazione e integrazione delle fatture</xsl:when>
       <xsl:when test="$code='TD21'">Autofattura per splafonamento</xsl:when>
       <xsl:when test="$code='TD22'">Estrazione beni da Deposito IVA</xsl:when>
       <xsl:when test="$code='TD23'">Estrazione beni da Deposito IVA con versamento dell'IVA</xsl:when>
-      <xsl:when test="$code='TD24'">Fattura differita di cui all'art. 72, comma 4, lett. a), del D.Lgs. 10/2026</xsl:when>
-      <xsl:when test="$code='TD25'">Fattura differita di cui all'art. 72, comma 4, lett. b), del D.Lgs. 10/2026</xsl:when>
-      <xsl:when test="$code='TD26'">Cessione di beni ammortizzabili e passaggi interni (art. 63 del D.Lgs. 10/2026)</xsl:when>
+      <xsl:when test="$code='TD24'">Fattura differita</xsl:when>
+      <xsl:when test="$code='TD25'">Fattura differita</xsl:when>
+      <xsl:when test="$code='TD26'">Cessione di beni ammortizzabili e passaggi interni</xsl:when>
       <xsl:when test="$code='TD27'">Fattura per autoconsumo o per cessioni gratuite senza rivalsa</xsl:when>
       <xsl:when test="$code='TD28'">Acquisti da San Marino con IVA (fattura cartacea)</xsl:when>
-      <xsl:when test="$code='TD29'">Comunicazione per omessa o irregolare fatturazione (art. 31, comma 10, del TU Sanzioni tributarie amministrative e penali)</xsl:when>
+      <xsl:when test="$code='TD29'">Comunicazione per omessa o irregolare fatturazione</xsl:when>
     </xsl:choose>
   </xsl:template>
   <xsl:template match="*[local-name()='RegimeFiscale']" mode="description">
@@ -1004,7 +1006,7 @@ td { border-bottom: 1px solid #e3e6ea }
 th:first-child, td:first-child { padding-left: 0 }
 th:last-child, td:last-child { padding-right: 0 }
 .num { text-align: right; font-variant-numeric: tabular-nums }
-td.num, .data, .codici div { white-space: nowrap }
+td.num, .data, .codici div, .sconti div { white-space: nowrap }
 .descrizione { width: 45% }
 .iban { font-variant-numeric: tabular-nums; white-space: nowrap }
 .altri-dati { margin-top: 3px; padding-left: 8px; border-left: 2px solid #e3e6ea }

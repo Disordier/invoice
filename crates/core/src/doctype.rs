@@ -74,6 +74,16 @@ pub fn doc_type_label(code: &str) -> Option<&'static str> {
         .map(|&(_, label)| label)
 }
 
+/// The description as the views title a document: without the references to
+/// the law, which change from one version of the layout to the next.
+pub fn doc_type_title(code: &str) -> Option<&'static str> {
+    let label = doc_type_label(code)?;
+    let cut = [" di cui all'", " (art.", " (ex art."]
+        .iter()
+        .find_map(|reference| label.find(reference));
+    Some(&label[..cut.unwrap_or(label.len())])
+}
+
 /// Every known document type code, ascending.
 pub fn doc_type_codes() -> &'static [&'static str] {
     &CODES

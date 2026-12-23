@@ -1,4 +1,4 @@
-use invoice_core::{doc_type_codes, doc_type_label};
+use invoice_core::{doc_type_codes, doc_type_label, doc_type_title};
 
 /// The official table, transcribed in `docs/decisions/tipo-documento.md`.
 const OFFICIAL: &[(&str, &str)] = &[
@@ -53,6 +53,30 @@ const OFFICIAL: &[(&str, &str)] = &[
         "Comunicazione per omessa o irregolare fatturazione (art. 31, comma 10, del TU Sanzioni tributarie amministrative e penali)",
     ),
 ];
+
+#[test]
+fn titles_leave_out_the_references_to_the_law() {
+    let shortened = [
+        (
+            "TD19",
+            "Integrazione/autofattura per acquisto di beni da soggetti non residenti",
+        ),
+        (
+            "TD20",
+            "Autofattura per regolarizzazione e integrazione delle fatture",
+        ),
+        ("TD24", "Fattura differita"),
+        ("TD25", "Fattura differita"),
+        ("TD26", "Cessione di beni ammortizzabili e passaggi interni"),
+        ("TD29", "Comunicazione per omessa o irregolare fatturazione"),
+    ];
+    for &(code, label) in OFFICIAL {
+        let title = shortened.iter().find(|&&(short, _)| short == code);
+        let expected = title.map_or(label, |&(_, title)| title);
+        assert_eq!(doc_type_title(code), Some(expected), "{code}");
+    }
+    assert_eq!(doc_type_title("TD99"), None);
+}
 
 #[test]
 fn every_official_code_has_its_label() {

@@ -23,6 +23,13 @@ L'elenco dei codici coincide in tutti i documenti. Negli XSD ordinari i testi di
 d.lgs. 471/97 o ...") e TD29 ("art. 72 del D.Lgs. 10/2026") differiscono dalle specifiche tecniche e dalla
 rappresentazione tabellare, che concordano tra loro e sono quelle trascritte qui.
 
+## Titolo nelle viste
+
+Le viste intitolano il documento senza i riferimenti normativi (`doc_type_title`): "TD24 – Fattura differita",
+non "... di cui all'art. 72, comma 4, lett. a), del D.Lgs. 10/2026". I riferimenti cambiano da una versione
+all'altra del tracciato e su una fattura emessa prima sarebbero sbagliati. La descrizione ufficiale completa
+resta in `doc_type_label` e nell'uscita JSON di `list`.
+
 ## Tabella
 
 Testi della rappresentazione tabellare, con la sola iniziale resa maiuscola. TD07-TD09 sono della fattura
