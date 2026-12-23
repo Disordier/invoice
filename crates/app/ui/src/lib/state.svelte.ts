@@ -3,11 +3,14 @@
 
 import { Latest, toAppError } from './answers';
 import { DEFAULT_COLUMNS, parseColumns, type Columns } from './columns';
+import { formatCount } from './format';
 import { PreviewState } from './preview.svelte';
 import type {
   Api,
+  DeleteReport,
   Facet,
   FacetKind,
+  FileCount,
   Filter,
   InvoiceId,
   InvoicePage,
@@ -37,6 +40,15 @@ export function keyOf({ hash, body }: InvoiceId): string {
 
 /** The parties to choose from, as supplier or as customer. */
 type Choices = { facets: Facet[]; search: string; chosen?: Facet };
+
+/**
+ * Deleting, from the moment it is asked: the files are counted, the user is
+ * asked, they are moved. `chosen` is how many invoices were selected.
+ */
+export type Removal =
+  | { step: 'counting' }
+  | ({ step: 'asking'; hashes: string[]; chosen: number } & FileCount)
+  | { step: 'moving' };
 
 /** Where a row was in the list. */
 type Place = { index: number; key: string };
@@ -81,6 +93,8 @@ export class AppState {
   #selected = $derived(new Set(this.selection.map(keyOf)));
   /** The invoice of the preview. It can be outside of the filter. */
   current: Row | null = $state.raw(null);
+
+  removal: Removal | undefined = $state.raw();
 
   /** Widths chosen for the filters and the list; the window can have less room. */
   columns: Columns = $state.raw(DEFAULT_COLUMNS);
@@ -634,6 +648,59 @@ export class AppState {
     this.#pages = new Map([...this.#pages].map(([page, rows]) => [page, rows.map(change)]));
     for (const [page, rows] of this.#incoming ?? []) this.#incoming!.set(page, rows.map(change));
     if (this.current) this.current = change(this.current);
+  }
+
+  // What is done with the files.
+
+  async exportHtml(row: Row): Promise<void> {
+    await this.#guard(() => this.preview.exportHtml(row.id, row.fileName));
+  }
+
+  async reveal(row: Row): Promise<void> {
+    await this.#guard(() => this.#api.reveal(row.id.hash));
+  }
+
+  /** Counts the files of the selection, and asks the user about them. */
+  async askDelete(): Promise<void> {
+    if (this.removal || this.selection.length === 0) return;
+    const chosen = this.selection;
+    const hashes = [...new Set(chosen.map(({ hash }) => hash))];
+    this.removal = { step: 'counting' };
+    const count = await this.#guard(() => this.#api.countFiles(hashes));
+    // What is asked about must still be what is selected.
+    const same = chosen.length === this.selection.length && chosen.every((id) => this.isSelected(id));
+    this.removal = count && same ? { step: 'asking', hashes, chosen: chosen.length, ...count } : undefined;
+  }
+
+  cancelDelete(): void {
+    if (this.removal?.step === 'asking') this.removal = undefined;
+  }
+
+  async confirmDelete(): Promise<void> {
+    if (this.removal?.step !== 'asking') return;
+    const { hashes } = this.removal;
+    this.removal = { step: 'moving' };
+    const report = await this.#guard(() => this.#api.deleteInvoices(hashes));
+    this.removal = undefined;
+    if (report) this.#forgetDeleted(report);
+  }
+
+  /**
+   * Only what the backend says is gone: a row missing from the list during a
+   * scan may come back. The list follows with `library-changed`.
+   */
+  #forgetDeleted({ removed, failed, reasons }: DeleteReport): void {
+    const gone = new Set(removed);
+    this.selection = this.selection.filter(({ hash }) => !gone.has(hash));
+    if (this.current && gone.has(this.current.id.hash)) {
+      this.current = null;
+      this.#cursor = undefined;
+      this.#anchor = undefined;
+    }
+    const count =
+      failed === 1 ? '1 file non è stato spostato' : `${formatCount(failed)} file non sono stati spostati`;
+    const what = failed > 0 ? [`${count} nel cestino.`, ...reasons] : reasons;
+    if (what.length > 0) this.problem = what.join(' ');
   }
 
   // The settings.

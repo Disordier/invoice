@@ -2,7 +2,7 @@
 
 import { invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
-import { open } from '@tauri-apps/plugin-dialog';
+import { open, save } from '@tauri-apps/plugin-dialog';
 
 import type { Api, AppError, AttachmentData, ScanProgress, ScanReport } from './types';
 
@@ -24,6 +24,11 @@ const SERVED: ReadonlySet<string> = new Set([
   'attachments',
   'attachment_data',
   'export_attachments',
+  'html_name',
+  'export_html',
+  'reveal',
+  'count_files',
+  'delete_invoices',
   'stylesheets',
   'get_settings',
   'set_setting',
@@ -66,6 +71,12 @@ const tauri: Api = {
   pickFolder: async (title = 'Scegli la cartella delle fatture') => {
     return (await checked('dialog', open({ directory: true, title }))) ?? undefined;
   },
+  pickSavePath: async (defaultName) => {
+    const filters = [{ name: 'Pagina HTML', extensions: ['html'] }];
+    const options = { title: 'Esporta HTML', defaultPath: defaultName, filters };
+    return (await checked('dialog', save(options))) ?? undefined;
+  },
+  htmlName: (fileName) => call('html_name', { fileName }),
   libraryState: () => call('library_state'),
   openFolder: (path) => call('open_folder', { path }),
   startScan: () => call('start_scan'),

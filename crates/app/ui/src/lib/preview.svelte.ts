@@ -109,6 +109,13 @@ export class PreviewState {
     return folder === undefined ? undefined : this.#api.exportAttachments(id, indexes, folder);
   }
 
+  /** Saves the page where the user says, in the view of now. */
+  async exportHtml(id: InvoiceId, fileName: string): Promise<void> {
+    const { view } = this;
+    const path = await this.#api.pickSavePath(await this.#api.htmlName(fileName));
+    if (path !== undefined) await this.#api.exportHtml(id, view, path);
+  }
+
   setView(view: ViewRef): void {
     if (viewKey(view) === viewKey(this.view)) return;
     this.view = view;

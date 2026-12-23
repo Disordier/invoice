@@ -2,6 +2,7 @@
   import { formatCount } from '../lib/format';
   import { keyOf, type AppState, type SelectMode } from '../lib/state.svelte';
   import InvoiceRow, { ROW_HEIGHT } from './InvoiceRow.svelte';
+  import ListActions from './ListActions.svelte';
   import SearchField from './SearchField.svelte';
   import VirtualList from './VirtualList.svelte';
 
@@ -145,7 +146,7 @@
     {/if}
   </div>
 
-  <!-- Bar of the list: the actions on the selection go in the container at its end. -->
+  <!-- Bar of the list: the actions on the selection are at its end. -->
   <div class="flex h-11 items-center gap-2 border-t border-base-300 bg-base-200 px-3 text-sm">
     <span role="status" aria-label="Fatture in elenco" class="shrink-0 tabular-nums">{count}</span>
     {#if selected > 0}
@@ -154,6 +155,8 @@
       >
       <button type="button" class="btn btn-ghost btn-xs" onclick={() => app.deselect()}>Deseleziona</button>
     {/if}
-    <div class="ml-auto flex items-center gap-1" data-slot="actions"></div>
+    <div class="ml-auto flex min-w-0 items-center gap-1">
+      <ListActions {app} />
+    </div>
   </div>
 </div>

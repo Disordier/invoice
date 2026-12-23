@@ -1,0 +1,181 @@
+import { fireEvent, screen, within } from '@testing-library/svelte';
+import { afterEach, beforeEach, expect, test, vi } from 'vitest';
+
+import { BROKEN_HASH } from '../lib/mock';
+import type { FileCount } from '../lib/types';
+import { deferred, renderApp, rows, settle, spyApi, stubLayout } from '../test/render';
+
+beforeEach(() => stubLayout());
+afterEach(() => vi.restoreAllMocks());
+
+const trash = () => screen.getByRole<HTMLButtonElement>('button', { name: 'Elimina' });
+const dialog = () => screen.queryByRole<HTMLDialogElement>('alertdialog');
+const inDialog = (name: string) => within(dialog()!).getByRole('button', { name });
+const question = () => dialog()!.textContent!.replace(/\s+/g, ' ').trim();
+/** The first rows whose file can be read. */
+const good = () => rows().filter((row) => !row.textContent!.includes('ROTTA'));
+
+async function click(element: Element, init?: MouseEventInit) {
+  await fireEvent.click(element, init);
+  await settle();
+}
+
+/** A window with these rows selected, and what `countFiles` answers. */
+async function selected(how: number, count?: FileCount) {
+  const api = spyApi();
+  if (count) api.countFiles.mockResolvedValue(count);
+  const rendered = await renderApp(api);
+  for (let i = 0; i < how; i++) await click(good()[i]!, { ctrlKey: i > 0 });
+  return rendered;
+}
+
+test('there is nothing to delete without a selection', async () => {
+  const { app } = await renderApp();
+  expect(trash().disabled).toBe(true);
+  await click(good()[0]!);
+  expect(trash().disabled).toBe(false);
+  app.deselect();
+  await settle();
+  expect(trash().disabled).toBe(true);
+});
+
+test('the question says how many files of how many invoices', async () => {
+  const { app, api } = await selected(2, { files: 2, invoices: 2 });
+  expect(dialog()).toBeNull();
+  await click(trash());
+  expect(api.countFiles).toHaveBeenCalledExactlyOnceWith(app.selection.map(({ hash }) => hash));
+  expect(question()).toContain('Spostare nel cestino 2 file di 2 fatture?');
+  expect(question()).not.toContain('più copie');
+  expect(question()).not.toContain('non selezionate');
+  expect(api.deleteInvoices).not.toHaveBeenCalled();
+});
+
+test('one file of one invoice', async () => {
+  await selected(1, { files: 1, invoices: 1 });
+  await click(trash());
+  expect(question()).toContain('Spostare nel cestino 1 file di 1 fattura?');
+});
+
+test('the question tells of the copies', async () => {
+  await selected(1, { files: 2, invoices: 1 });
+  await click(trash());
+  expect(question()).toContain('Spostare nel cestino 2 file di 1 fattura?');
+  expect(question()).toContain('più copie');
+});
+
+test('the question tells of the invoices that go with the chosen ones', async () => {
+  await selected(1, { files: 1, invoices: 3 });
+  await click(trash());
+  expect(question()).toContain('Spostare nel cestino 1 file di 3 fatture?');
+  expect(question()).toContain('anche quelle non selezionate');
+});
+
+test('it starts on Annulla, and neither that nor Esc deletes anything', async () => {
+  const { app, api } = await selected(2);
+  const before = app.selection;
+
+  await click(trash());
+  expect(document.activeElement).toBe(inDialog('Annulla'));
+  expect(inDialog('Sposta nel cestino').hasAttribute('autofocus')).toBe(false);
+  await click(inDialog('Annulla'));
+  expect(dialog()).toBeNull();
+
+  await click(trash());
+  // What a browser does with Esc.
+  dialog()!.close();
+  await settle();
+  expect(dialog()).toBeNull();
+
+  expect(api.deleteInvoices).not.toHaveBeenCalled();
+  expect(app.selection).toEqual(before);
+});
+
+test('after deleting the selection is empty and the preview of a deleted invoice closes', async () => {
+  const { app, api } = await selected(2);
+  const hashes = app.selection.map(({ hash }) => hash);
+  const [first, second] = [good()[0]!.textContent, good()[1]!.textContent];
+  expect(screen.queryByTitle('Anteprima della fattura')).not.toBeNull();
+
+  await click(trash());
+  await click(inDialog('Sposta nel cestino'));
+  expect(api.deleteInvoices).toHaveBeenCalledExactlyOnceWith(hashes);
+  expect(dialog()).toBeNull();
+  expect(app.selection).toEqual([]);
+  expect(app.current).toBeNull();
+  expect(screen.queryByTitle('Anteprima della fattura')).toBeNull();
+  const shown = rows().map((row) => row.textContent);
+  expect(shown).not.toContain(first);
+  expect(shown).not.toContain(second);
+  expect(screen.queryByRole('alert')).toBeNull();
+});
+
+test('a preview of an invoice that stays is not closed', async () => {
+  const { app } = await selected(2);
+  const current = app.current!;
+  // The current one leaves the selection, and keeps the preview.
+  await click(good()[1]!, { ctrlKey: true });
+  await click(trash());
+  await click(inDialog('Sposta nel cestino'));
+  expect(app.current?.id).toEqual(current.id);
+});
+
+test('what could not be moved is told, and stays selected', async () => {
+  const { app, api } = await renderApp();
+  const broken = rows().find((row) => row.textContent!.includes('ROTTA'))!;
+  await click(broken);
+  await click(good()[0]!, { ctrlKey: true });
+  await click(trash());
+  await click(inDialog('Sposta nel cestino'));
+  expect(api.deleteInvoices).toHaveBeenCalledOnce();
+  expect(app.selection.map(({ hash }) => hash)).toEqual([BROKEN_HASH]);
+  const alert = screen.getByRole('alert').textContent;
+  expect(alert).toContain('1 file non è stato spostato nel cestino.');
+  expect(alert).toContain('Impossibile leggere il file');
+});
+
+test('if the command fails nothing is taken from the selection', async () => {
+  const { app, api } = await selected(1);
+  api.deleteInvoices.mockRejectedValue({ code: 'interno', message: 'Errore interno imprevisto.' });
+  await click(trash());
+  await click(inDialog('Sposta nel cestino'));
+  expect(app.selection).toHaveLength(1);
+  expect(app.current).not.toBeNull();
+  expect(screen.getByRole('alert').textContent).toContain('Errore interno imprevisto.');
+  expect(trash().disabled).toBe(false);
+});
+
+test('while the files are counted or moved it cannot be asked again', async () => {
+  const { api } = await selected(1);
+  const count = deferred<FileCount>();
+  api.countFiles.mockReturnValue(count.promise);
+  await click(trash());
+  expect(trash().disabled).toBe(true);
+  count.resolve({ files: 1, invoices: 1 });
+  await settle();
+
+  const moved = deferred<never>();
+  api.deleteInvoices.mockReturnValue(moved.promise);
+  await click(inDialog('Sposta nel cestino'));
+  expect(trash().disabled).toBe(true);
+  expect(screen.getByRole('status', { name: 'Eliminazione' }).textContent).toContain('cestino');
+});
+
+test('if the selection changes while the files are counted there is no question', async () => {
+  const { api } = await selected(1);
+  const count = deferred<FileCount>();
+  api.countFiles.mockReturnValue(count.promise);
+  await click(trash());
+  await click(good()[1]!);
+  count.resolve({ files: 1, invoices: 1 });
+  await settle();
+  expect(dialog()).toBeNull();
+  expect(trash().disabled).toBe(false);
+});
+
+test('after Annulla the focus is back where the question was asked from', async () => {
+  await selected(1);
+  trash().focus();
+  await click(trash());
+  await click(inDialog('Annulla'));
+  expect(document.activeElement).toBe(trash());
+});

@@ -371,6 +371,8 @@ export function createMock(control: MockControl = createControl()): Api {
   // Async, so that what they throw is a rejection.
   return {
     pickFolder: async () => '/home/prova/Altre fatture',
+    pickSavePath: async (defaultName) => `/home/prova/${defaultName}`,
+    htmlName: async (fileName) => `${fileName || 'fattura'}.html`,
     libraryState: async () => {
       if (control.scan === 'stuck' && !asked && settings.folder !== undefined) startScan();
       asked = true;
@@ -456,10 +458,18 @@ export function createMock(control: MockControl = createControl()): Api {
     }),
     exportHtml: async (id) => void read(id),
     reveal: async (hash) => void find({ hash, body: 0 }),
-    countFiles: async (hashes) => hashes.reduce((sum, hash) => sum + (files.get(hash)?.copies ?? 0), 0),
+    countFiles: async (hashes) => {
+      const wanted = new Set(hashes);
+      const readable = [...wanted].filter((hash) => !control.unreadable.has(hash));
+      return {
+        files: readable.reduce((sum, hash) => sum + (files.get(hash)?.copies ?? 0), 0),
+        invoices: available().filter((row) => wanted.has(row.id.hash)).length,
+      };
+    },
     deleteInvoices: async (hashes) => {
       let trashed = 0;
       let failed = 0;
+      const removed: string[] = [];
       for (const hash of new Set(hashes)) {
         const copies = files.get(hash)?.copies ?? 0;
         if (control.unreadable.has(hash)) {
@@ -467,11 +477,13 @@ export function createMock(control: MockControl = createControl()): Api {
           continue;
         }
         trashed += copies;
+        removed.push(hash);
         files.delete(hash);
       }
       all = all.filter((row) => files.has(row.id.hash));
       for (const handler of onChanged) handler();
-      return { trashed, failed };
+      const reasons = failed > 0 ? ['Impossibile leggere il file: non è stato spostato nel cestino.'] : [];
+      return { trashed, removed, failed, reasons };
     },
     printInvoices: async (ids) => ids.forEach(read),
     stylesheets: async () => [...stylesheets],

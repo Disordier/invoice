@@ -99,7 +99,19 @@ export type ScanError = { path: string; message: string };
 
 export type InvoicePage = { total: number; rows: Row[] };
 
-export type DeleteReport = { trashed: number; failed: number };
+/** What deleting would take away: `invoices` are all those of the files, chosen or not. */
+export type FileCount = { files: number; invoices: number };
+
+export type DeleteReport = {
+  /** Files moved to the trash. */
+  trashed: number;
+  /** The hashes whose invoices are not in the list any more. */
+  removed: string[];
+  /** Files that stay where they are. */
+  failed: number;
+  /** Why, in Italian. */
+  reasons: string[];
+};
 
 export type AppInfo = { version: string; logPath: string; dataPath: string };
 
@@ -110,6 +122,10 @@ export type Unlisten = () => void;
 export interface Api {
   /** Asks the user for a folder, with the dialog of the system; undefined if none is chosen. */
   pickFolder(title?: string): Promise<string | undefined>;
+  /** Asks where to save an HTML file; the system asks before replacing one. */
+  pickSavePath(defaultName: string): Promise<string | undefined>;
+  /** The name to propose for the export of an invoice file, safe for a file. */
+  htmlName(fileName: string): Promise<string>;
   libraryState(): Promise<LibraryState>;
   /** Opens the index of the folder and starts a scan. */
   openFolder(path: string): Promise<void>;
@@ -131,7 +147,7 @@ export interface Api {
   exportHtml(id: InvoiceId, view: ViewRef, path: string): Promise<void>;
   reveal(hash: string): Promise<void>;
   /** The files, copies included, that hold these invoices. */
-  countFiles(hashes: string[]): Promise<number>;
+  countFiles(hashes: string[]): Promise<FileCount>;
   deleteInvoices(hashes: string[]): Promise<DeleteReport>;
   printInvoices(ids: InvoiceId[], view: ViewRef): Promise<void>;
   stylesheets(): Promise<Stylesheet[]>;

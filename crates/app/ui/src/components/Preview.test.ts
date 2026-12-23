@@ -381,3 +381,41 @@ test('signatures that cannot be read leave the preview', async () => {
   expect(panel()!.textContent).toContain('Il file non è più nella cartella.');
   expect(frames()).toHaveLength(1);
 });
+
+test('the invoice is exported in the chosen view, with the name of its file', async () => {
+  const { app, api } = await renderApp();
+  await open(good()[0]!);
+  await choose('Completa');
+  await fireEvent.click(button('Esporta HTML'));
+  await settle();
+  const name = `${app.current!.fileName}.html`;
+  expect(api.pickSavePath).toHaveBeenCalledExactlyOnceWith(name);
+  expect(api.exportHtml).toHaveBeenCalledExactlyOnceWith(app.current!.id, { kind: 'completa' }, `/home/prova/${name}`);
+});
+
+test('without a place to save it nothing is exported, and what goes wrong is told', async () => {
+  const { api } = await renderApp();
+  await open(good()[0]!);
+  api.pickSavePath.mockResolvedValueOnce(undefined);
+  await fireEvent.click(button('Esporta HTML'));
+  await settle();
+  expect(api.exportHtml).not.toHaveBeenCalled();
+
+  api.exportHtml.mockRejectedValueOnce({ code: 'file', message: 'Accesso al file o alla cartella negato.' });
+  await fireEvent.click(button('Esporta HTML'));
+  await settle();
+  expect(screen.getByRole('alert').textContent).toContain('Accesso al file o alla cartella negato.');
+});
+
+test('the file of the invoice is shown in its folder', async () => {
+  const { app, api } = await renderApp();
+  await open(good()[0]!);
+  await fireEvent.click(button('Mostra nella cartella'));
+  await settle();
+  expect(api.reveal).toHaveBeenCalledExactlyOnceWith(app.current!.id.hash);
+
+  api.reveal.mockRejectedValueOnce({ code: 'mostra', message: 'Impossibile aprire il gestore dei file.' });
+  await fireEvent.click(button('Mostra nella cartella'));
+  await settle();
+  expect(screen.getByRole('alert').textContent).toContain('Impossibile aprire il gestore dei file.');
+});

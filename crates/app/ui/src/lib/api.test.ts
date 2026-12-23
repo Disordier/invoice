@@ -4,9 +4,9 @@ import { api } from './api';
 import { BROKEN_HASH, createControl, createMock, mock } from './mock';
 import type { Row, ScanProgress, ScanReport } from './types';
 
-const { invoke, open } = vi.hoisted(() => ({ invoke: vi.fn(), open: vi.fn() }));
+const { invoke, open, save } = vi.hoisted(() => ({ invoke: vi.fn(), open: vi.fn(), save: vi.fn() }));
 vi.mock('@tauri-apps/api/core', () => ({ invoke }));
-vi.mock('@tauri-apps/plugin-dialog', () => ({ open }));
+vi.mock('@tauri-apps/plugin-dialog', () => ({ open, save }));
 
 afterEach(() => {
   invoke.mockReset();
@@ -16,7 +16,7 @@ afterEach(() => {
 });
 
 test('a command that the backend does not have yet is refused', async () => {
-  await expect(api.countFiles([])).rejects.toMatchObject({ code: 'non_disponibile' });
+  await expect(api.printInvoices([], { kind: 'completa' })).rejects.toMatchObject({ code: 'non_disponibile' });
   expect(invoke).not.toHaveBeenCalled();
 });
 
@@ -100,6 +100,32 @@ test('the folder is asked with the dialog of the system', async () => {
   vi.spyOn(console, 'error').mockImplementation(() => {});
   open.mockRejectedValueOnce('dialog.open not allowed');
   await expect(api.pickFolder()).rejects.toMatchObject({ code: 'interno' });
+});
+
+test('the actions on the files are called', async () => {
+  invoke.mockResolvedValue(undefined);
+  const id = { hash: 'h', body: 1 };
+  const view = { kind: 'completa' } as const;
+  await api.htmlName('a.xml');
+  await api.exportHtml(id, view, '/x/a.html');
+  await api.reveal('h');
+  await api.countFiles(['h']);
+  await api.deleteInvoices(['h']);
+  expect(invoke.mock.calls).toEqual([
+    ['html_name', { fileName: 'a.xml' }],
+    ['export_html', { id, view, path: '/x/a.html' }],
+    ['reveal', { hash: 'h' }],
+    ['count_files', { hashes: ['h'] }],
+    ['delete_invoices', { hashes: ['h'] }],
+  ]);
+});
+
+test('where to save is asked with the dialog of the system', async () => {
+  save.mockResolvedValueOnce('/home/prova/a.xml.html');
+  expect(await api.pickSavePath('a.xml.html')).toBe('/home/prova/a.xml.html');
+  expect(save).toHaveBeenCalledWith(expect.objectContaining({ defaultPath: 'a.xml.html' }));
+  save.mockResolvedValueOnce(null);
+  expect(await api.pickSavePath('a.xml.html')).toBeUndefined();
 });
 
 test('the mock has the same functions as the backend', () => {
@@ -210,7 +236,8 @@ test('mock: the content of an invoice', async () => {
   const signed = find((row) => row.signed);
   expect((await mock.signatures(signed.id.hash)).signatures.length).toBeGreaterThan(0);
 
-  expect((await mock.deleteInvoices([id.hash])).trashed).toBeGreaterThan(0);
+  expect((await mock.countFiles([id.hash])).files).toBeGreaterThan(0);
+  expect((await mock.deleteInvoices([id.hash])).removed).toEqual([id.hash]);
   await expect(mock.renderInvoice(id, { kind: 'completa' })).rejects.toMatchObject({ code: 'non_trovata' });
 });
 
@@ -266,7 +293,12 @@ test('mock: a file that cannot be read', async () => {
   // Nor can it be deleted.
   const good = rows.find((row) => !control.unreadable.has(row.id.hash))!.id.hash;
   const report = await mock.deleteInvoices([good, BROKEN_HASH]);
-  expect(report).toEqual({ trashed: await createMock().countFiles([good]), failed: 1 });
+  expect(report).toEqual({
+    trashed: (await createMock().countFiles([good])).files,
+    removed: [good],
+    failed: 1,
+    reasons: ['Impossibile leggere il file: non è stato spostato nel cestino.'],
+  });
   expect((await mock.listInvoices({}, 0, 50)).rows.some((row) => row.id.hash === BROKEN_HASH)).toBe(true);
 });
 

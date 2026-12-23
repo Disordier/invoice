@@ -25,6 +25,13 @@
   });
   const toggle = (wanted: typeof panel) => (panel = panel === wanted ? undefined : wanted);
 
+  let exporting = $state(false);
+  async function exportHtml() {
+    exporting = true;
+    await app.exportHtml(app.current!);
+    exporting = false;
+  }
+
   const load = () => preview.show(app.current?.id, preview.view);
   $effect(() => {
     void key;
@@ -74,6 +81,26 @@
           {/if}
         </div>
         <Zoom {preview} />
+        <div class="flex items-center gap-1">
+          <button
+            type="button"
+            class="btn btn-ghost btn-sm"
+            title="Salva la fattura in un file HTML, nella vista scelta"
+            disabled={exporting}
+            onclick={exportHtml}
+          >
+            <Icon name="export" />Esporta HTML
+          </button>
+          <button
+            type="button"
+            class="btn btn-ghost btn-sm btn-square"
+            aria-label="Mostra nella cartella"
+            title="Mostra il file nella sua cartella"
+            onclick={() => app.reveal(app.current!)}
+          >
+            <Icon name="folder" />
+          </button>
+        </div>
       </div>
     </div>
     {#if panel === 'signatures' && hash}
