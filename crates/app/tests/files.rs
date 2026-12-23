@@ -4,20 +4,23 @@
 mod common;
 
 use std::fs;
+use std::ops::ControlFlow;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::Ordering;
 
 use invoice_app::backend::{
     Confirmation, DeleteReport, Event, FileCount, Filter, InvoiceId, ViewRef, html_name,
 };
-use invoice_core::{View, render};
+use invoice_core::{Index, View, render, scan};
 
-use common::{App, FIXTURES, Lab, code, copy_fixture};
+use common::{App, FIXTURES, Lab, code, copy_fixture, index_path};
 
 const CHANGED: &str = "Il file è cambiato: non è stato spostato nel cestino.";
 const OUTSIDE: &str = "Il file è fuori dalla cartella di lavoro: non è stato spostato nel cestino.";
 const NO_BIN: &str =
     "Il cestino di sistema non è disponibile per questo file, che è rimasto dov'era.";
+const FOUND_MEANWHILE: &str =
+    "È stata trovata un'altra copia durante l'eliminazione: non è stata spostata nel cestino.";
 const NOT_LISTED: &str =
     "La fattura non è in elenco in questo momento: riprova quando l'aggiornamento è terminato.";
 
@@ -356,6 +359,55 @@ fn il_registro_conta_senza_nomi() {
     assert!(log.contains("delete: 2 trashed, 0 failed"), "{log}");
     assert!(!log.contains("fattura") && !log.contains(&hash), "{log}");
     drop(lab);
+}
+
+/// Runs `change` on the folder while the first file is being moved, then a scan.
+fn meanwhile(lab: &Lab, change: impl FnOnce(&Path) + Send + 'static) {
+    let root = lab.root();
+    let data = lab.temp.path().join("dati");
+    let mut change = Some(change);
+    *lab.bin.before.lock().unwrap() = Some(Box::new(move |_| {
+        let Some(change) = change.take() else {
+            return;
+        };
+        change(&root);
+        let index = Index::open(&index_path(&data, &root).unwrap()).unwrap();
+        scan(&root, &index, &mut |_| ControlFlow::Continue(())).unwrap();
+    }));
+}
+
+/// The row stays, and the user must know why.
+#[test]
+fn una_copia_trovata_mentre_si_cestina_resta_e_si_dice() {
+    let (lab, app) = two_copies_and_a_lot();
+    let hash = app.row("fattura.xml").id.hash;
+    meanwhile(&lab, |root| {
+        copy_fixture("ordinaria.xml", &root.join("c/fattura.xml"));
+    });
+    let report = delete(&app, &[&hash]);
+    assert_eq!((report.trashed, report.failed), (2, 1));
+    assert!(report.removed.is_empty());
+    assert_eq!(report.reasons, [FOUND_MEANWHILE]);
+    assert!(lab.root().join("c/fattura.xml").exists());
+    assert_eq!(total(&app), 4);
+}
+
+/// A scan can take a row from the index while its file is being refused.
+#[test]
+fn un_file_rifiutato_non_risulta_eliminato_anche_se_esce_dallindice() {
+    let (lab, app) = open(&[("ordinaria.xml", "a.xml"), ("semplificata.xml", "b.xml")]);
+    // They are moved in the order of their hashes.
+    let mut files = ["a.xml", "b.xml"].map(|name| (app.row(name).id.hash, name));
+    files.sort();
+    let [(first, _), (second, name)] = files;
+    meanwhile(&lab, move |root| {
+        copy_fixture("rotto.xml", &root.join(name))
+    });
+    let report = delete(&app, &[&first, &second]);
+    assert_eq!((report.trashed, report.failed), (1, 1));
+    assert_eq!(report.removed, [first]);
+    assert_eq!(report.reasons, [CHANGED]);
+    assert!(lab.root().join(name).exists());
 }
 
 fn expected_page(fixture: &str, body: u32, view: &View) -> String {

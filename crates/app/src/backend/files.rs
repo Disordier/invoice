@@ -21,6 +21,8 @@ const UNREADABLE: &str = "Impossibile leggere il file: non è stato spostato nel
 const NO_BIN: &str =
     "Il cestino di sistema non è disponibile per questo file, che è rimasto dov'era.";
 const NO_INDEX: &str = "Impossibile aggiornare l'elenco delle fatture.";
+const FOUND_MEANWHILE: &str =
+    "È stata trovata un'altra copia durante l'eliminazione: non è stata spostata nel cestino.";
 const NOT_LISTED: &str =
     "La fattura non è in elenco in questo momento: riprova quando l'aggiornamento è terminato.";
 
@@ -338,6 +340,7 @@ impl Backend {
                 report.refuse(NOT_LISTED);
                 continue;
             }
+            let failed = report.failed;
             let counted = survey.movable();
             let mut tried = BTreeSet::new();
             let mut gone = Vec::new();
@@ -363,12 +366,17 @@ impl Backend {
                     Found::Refused(reason) => report.refuse(reason),
                 }
             }
+            // A scan can take from the index a file that was just refused.
+            let refused = report.failed > failed;
             // What fails from here on is told in the report, which also says
             // what was already done.
             let index = session.index();
             match index.forget(hash, &gone).and_then(|()| index.paths(hash)) {
+                // Why it stays is said already.
+                Ok(_) if refused => {}
                 Ok(left) if left.is_empty() => report.removed.push(hash.to_owned()),
-                Ok(_) => {}
+                // A scan has added these meanwhile.
+                Ok(left) => left.iter().for_each(|_| report.refuse(FOUND_MEANWHILE)),
                 Err(_) => report.explain(NO_INDEX),
             }
         }

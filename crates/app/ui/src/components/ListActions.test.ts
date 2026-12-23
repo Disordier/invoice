@@ -204,7 +204,7 @@ test('the question tells which invoices stay and which have lost their file', as
   api.countFiles.mockResolvedValue(counted(1, 1, { stuck: [first!], gone: [second!] }));
   await click(trash());
   expect(question()).toContain('Spostare nel cestino 1 file di 1 fattura?');
-  expect(question()).toContain('1 fattura selezionata non si può spostare (file mancante o illeggibile) e resterà in elenco.');
+  expect(question()).toContain('1 fattura selezionata non si può spostare (file illeggibile o cambiato) e resterà in elenco.');
   expect(question()).toContain('1 fattura non ha più il file: sarà tolta dall’elenco.');
   expect(question()).not.toContain('non selezionate');
 });
@@ -214,7 +214,7 @@ test('several that stay, and a file that brings more invoices than those chosen'
   const [first, second] = app.selection.map(({ hash }) => hash);
   api.countFiles.mockResolvedValue(counted(1, 2, { stuck: [first!, second!] }));
   await click(trash());
-  expect(question()).toContain('2 fatture selezionate non si possono spostare');
+  expect(question()).toContain('2 fatture selezionate non si possono spostare (file illeggibile o cambiato) e resteranno in elenco.');
   expect(question()).toContain('anche quelle non selezionate');
 });
 
@@ -223,7 +223,9 @@ test('when nothing can be moved there is no question, only a message', async () 
   api.countFiles.mockResolvedValue(counted(0, 0, { stuck: [app.selection[0]!.hash] }));
   await click(trash());
   expect(dialog()).toBeNull();
-  expect(screen.getByRole('alert').textContent).toContain('Nessun file da spostare nel cestino');
+  expect(screen.getByRole('alert').textContent).toContain(
+    'Nessun file da spostare nel cestino: nessuna delle fatture selezionate ha un file che si possa spostare.',
+  );
   expect(api.deleteInvoices).not.toHaveBeenCalled();
   expect(app.selection).toHaveLength(1);
   expect(trash().disabled).toBe(false);

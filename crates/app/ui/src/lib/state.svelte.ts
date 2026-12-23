@@ -52,7 +52,7 @@ export type Removal =
   | { step: 'moving' };
 
 const NOTHING_TO_MOVE =
-  'Nessun file da spostare nel cestino: i file delle fatture selezionate mancano o non sono leggibili.';
+  'Nessun file da spostare nel cestino: nessuna delle fatture selezionate ha un file che si possa spostare.';
 
 /** Where a row was in the list. */
 type Place = { index: number; key: string };

@@ -75,8 +75,8 @@
     {#if stuck > 0}
       <p>
         {stuck === 1
-          ? '1 fattura selezionata non si può spostare (file mancante o illeggibile) e resterà in elenco.'
-          : `${formatCount(stuck)} fatture selezionate non si possono spostare (file mancante o illeggibile) e resteranno in elenco.`}
+          ? '1 fattura selezionata non si può spostare (file illeggibile o cambiato) e resterà in elenco.'
+          : `${formatCount(stuck)} fatture selezionate non si possono spostare (file illeggibile o cambiato) e resteranno in elenco.`}
       </p>
     {/if}
     {#if gone > 0}
