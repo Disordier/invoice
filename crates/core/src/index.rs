@@ -314,6 +314,21 @@ impl Index {
         Ok(added as u64)
     }
 
+    /// Forgets copies of a content that are not in the folder any more, with its
+    /// invoices if no copy is left. A path that meanwhile holds something else
+    /// stays. For who removes files without waiting for the next scan.
+    pub fn forget(&self, content_hash: &str, paths: &[PathBuf]) -> Result<(), IndexError> {
+        let transaction = self.begin()?;
+        for path in paths.iter().filter_map(|path| path.to_str()) {
+            transaction
+                .prepare_cached("DELETE FROM files WHERE path = ?1 AND content_hash = ?2")?
+                .execute([path, content_hash])?;
+        }
+        self.settle(content_hash)?;
+        transaction.commit()?;
+        Ok(())
+    }
+
     /// Number of invoices selected by the filter.
     pub fn count(&self, f: &Filter) -> Result<u64, IndexError> {
         let (condition, values) = where_clause(f);

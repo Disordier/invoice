@@ -791,3 +791,52 @@ fn troppi_elementi_xml() {
         )]
     );
 }
+
+#[test]
+fn le_cartelle_del_cestino_non_si_leggono() {
+    let env = Env::new();
+    // What the system keeps in the trash of a drive that is the working folder.
+    for trashed in [
+        ".Trash-1000/files/a.xml",
+        ".Trash/1000/files/b.xml",
+        ".Trashes/501/c.xml",
+        "$RECYCLE.BIN/S-1-5-21/$R1.xml",
+        "sub/.Trash-1000/files/d.xml",
+    ] {
+        env.write(trashed, &ordinaria_numbered(trashed));
+    }
+    // Folders of the user, however their names look.
+    env.write("Trash/e.xml", &ordinaria_numbered("e"));
+    env.write(".Trash-vecchie/f.xml", &ordinaria_numbered("f"));
+    let report = env.scan();
+    assert_eq!((report.added, env.count()), (2, 2));
+}
+
+#[test]
+fn i_file_dimenticati_tolgono_la_fattura_solo_con_lultima_copia() {
+    let env = Env::new();
+    env.add("a.xml", "ordinaria.xml");
+    env.add("PEC/a.xml", "ordinaria.xml");
+    env.add("lotto.xml", "lotto.xml");
+    env.scan();
+    let hash: String = Sha256::digest(fx("ordinaria.xml"))
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect();
+    env.ix.set_flag(&hash, true).unwrap();
+    let from_pec = |env: &Env| env.ix.get(&hash, 0).unwrap().unwrap().from_pec;
+    assert!(from_pec(&env));
+
+    env.ix.forget(&hash, &["PEC/a.xml".into()]).unwrap();
+    assert_eq!(env.ix.paths(&hash).unwrap(), [PathBuf::from("a.xml")]);
+    assert!(!from_pec(&env));
+    // A path that now holds something else is not touched.
+    env.ix.forget(&hash, &["lotto.xml".into()]).unwrap();
+    assert_eq!(env.count(), 4);
+
+    env.ix.forget(&hash, &["a.xml".into()]).unwrap();
+    assert_eq!((env.count(), env.flagged()), (3, 0));
+    // The flag is of the content: it is still there if the file comes back.
+    env.scan();
+    assert_eq!(env.flagged(), 1);
+}

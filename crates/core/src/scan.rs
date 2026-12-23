@@ -1,13 +1,14 @@
 //! Incremental scan of the working folder into the index.
 
 use std::fs;
+use std::io::ErrorKind;
 use std::ops::ControlFlow;
 use std::path::{Path, PathBuf};
 use std::thread;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use sha2::{Digest, Sha256};
-use walkdir::WalkDir;
+use walkdir::{DirEntry, WalkDir};
 
 use crate::index::{self, FileRecord, FileStatus, Index, IndexError, Stamp};
 use crate::input::{ReadError, read_invoice_file};
@@ -108,12 +109,12 @@ fn scan_with(
             break;
         }
         if rows >= BATCH {
-            writer.write(&pending, |record| index.save(record))?;
+            writer.write(&pending, |record| save(root, index, record))?;
             pending.clear();
             rows = 0;
         }
     }
-    writer.write(&pending, |record| index.save(record))?;
+    writer.write(&pending, |record| save(root, index, record))?;
 
     if !report.interrupted {
         // What is left was not found, unless its folder could not be listed.
@@ -125,6 +126,20 @@ fn scan_with(
         report.removed = removed.len() as u64;
     }
     Ok(report)
+}
+
+/// Records what was read of a file. If it has been removed meanwhile its content
+/// is not written back: who removed it may already have made the index forget
+/// it. To be called in a transaction.
+fn save(root: &Path, index: &Index, record: &FileRecord) -> Result<(), IndexError> {
+    let gone = record.content_hash.is_some()
+        && fs::symlink_metadata(root.join(&record.path))
+            .is_err_and(|error| error.kind() == ErrorKind::NotFound);
+    if gone {
+        index.remove(&record.path)
+    } else {
+        index.save(record)
+    }
 }
 
 /// Writes in short transactions, leaving room between them for other users of
@@ -176,11 +191,16 @@ impl Writer<'_> {
 }
 
 /// The files to index, in a stable order, and the entries that could not be
-/// listed. Symbolic links are not followed.
+/// listed. Symbolic links are not followed, and the folders of the trash that a
+/// drive keeps at its root are not looked into.
 fn list(root: &Path, report: &mut ScanReport) -> (Vec<Candidate>, Vec<PathBuf>) {
     let mut candidates = Vec::new();
     let mut unlisted = Vec::new();
-    for entry in WalkDir::new(root).sort_by_file_name() {
+    let entries = WalkDir::new(root)
+        .sort_by_file_name()
+        .into_iter()
+        .filter_entry(|entry| entry.depth() == 0 || !is_trash(entry));
+    for entry in entries {
         let entry = match entry {
             Ok(entry) => entry,
             Err(error) => {
@@ -204,6 +224,21 @@ fn list(root: &Path, report: &mut ScanReport) -> (Vec<Candidate>, Vec<PathBuf>) 
         }
     }
     (candidates, unlisted)
+}
+
+/// Whether this is where a drive keeps what was thrown away: `$RECYCLE.BIN` on
+/// Windows, `.Trashes` on macOS, `.Trash` and `.Trash-<uid>` elsewhere.
+fn is_trash(entry: &DirEntry) -> bool {
+    let Some(name) = entry.file_name().to_str() else {
+        return false;
+    };
+    let of_a_user = name
+        .strip_prefix(".Trash-")
+        .is_some_and(|uid| !uid.is_empty() && uid.bytes().all(|byte| byte.is_ascii_digit()));
+    entry.file_type().is_dir()
+        && (of_a_user
+            || matches!(name, ".Trash" | ".Trashes")
+            || name.eq_ignore_ascii_case("$RECYCLE.BIN"))
 }
 
 fn has_known_extension(path: &Path) -> bool {
@@ -349,5 +384,27 @@ mod tests {
         assert_eq!(report.added, 1);
         // Too large until it changes: not even opened again.
         assert_eq!(scan().unchanged, 2);
+    }
+
+    /// A file taken away after it was read, as when the user deletes it.
+    #[test]
+    fn the_invoices_of_a_file_removed_before_they_are_written_are_not_recorded() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path().join("fatture");
+        fs::create_dir(&root).unwrap();
+        fs::copy(
+            concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/ordinaria.xml"),
+            root.join("a.xml"),
+        )
+        .unwrap();
+        let index = Index::open(&temp.path().join("index.sqlite")).unwrap();
+        let read = |path: &Path| {
+            let bytes = read_invoice_file(path);
+            fs::remove_file(path).unwrap();
+            bytes
+        };
+        scan_with(&root, &index, &read, &mut |_| ControlFlow::Continue(())).unwrap();
+        assert_eq!(index.count(&Default::default()).unwrap(), 0);
+        assert_eq!(index.files().unwrap().len(), 0);
     }
 }
