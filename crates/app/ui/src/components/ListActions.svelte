@@ -60,7 +60,7 @@
   {:else}
     <Icon name="print" />
   {/if}
-  Stampa
+  <span class="@max-[30rem]:sr-only">Stampa</span>
 </button>
 <button
   bind:this={button}
@@ -75,7 +75,7 @@
   {:else}
     <Icon name="trash" />
   {/if}
-  Elimina
+  <span class="@max-[30rem]:sr-only">Elimina</span>
 </button>
 
 {#if removal?.step === 'asking'}

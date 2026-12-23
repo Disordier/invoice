@@ -60,7 +60,11 @@ Nota: il nome del firmatario è quello dichiarato nel certificato e non è stato
 
 ## App desktop
 
-L'app (`crates/app`, Tauri 2 con interfaccia Svelte) è allo stato iniziale. Servono Node 26 e, su Linux, le librerie di sistema:
+L'app (`crates/app`, Tauri 2 con interfaccia Svelte) apre una cartella di fatture, le elenca con filtri e ricerca, le mostra nelle viste Semplificata, Completa o con un foglio di stile importato, ne mostra firme e allegati, le stampa, esporta, contrassegna ed elimina (nel cestino). Non ci sono ancora pacchetti di installazione: si compila dai sorgenti.
+
+### Avvio
+
+Servono Rust (stabile, edizione 2024), Node 26 e, su Linux, le librerie di sistema:
 
 ```
 sudo apt install -y pkg-config libwebkit2gtk-4.1-dev libgtk-3-dev libsoup-3.0-dev librsvg2-dev libayatana-appindicator3-dev libxdo-dev libssl-dev
@@ -79,11 +83,28 @@ Tutto il resto si esegue da `crates/app/ui`, dopo un primo `npm ci`:
 Con `VITE_MOCK=1`, `npm run build` scrive in `ui/dist-mock`, che non finisce mai nell'app; per vederla: `VITE_MOCK=1 npx vite preview`.
 Aggiungendo `?folderProblem=<messaggio>` all'indirizzo si prova la cartella di lavoro non leggibile; la fattura finta `ROTTA/2026` prova un file non leggibile.
 
+Al primo avvio l'app chiede la cartella delle fatture, sottocartelle comprese; la volta dopo la riapre da sola.
+
+### Impostazioni
+
+Dal pulsante in alto a sinistra: cartella di lavoro, tema (chiaro, scuro, come il sistema), fogli di stile importati e ripristino delle impostazioni predefinite. In alto a destra la legenda delle icone dell'elenco e le informazioni (versione, licenza, percorso del registro).
+
+- Un foglio di stile importato (`.xsl` o `.xslt`, al più 1 MB) viene copiato nei dati dell'app: il file di origine non serve più. La sua pagina viene ripulita come descritto in [Foglio di stile proprio](#foglio-di-stile-proprio). Lo stesso contenuto non si importa due volte; due fogli con lo stesso nome diventano `nome` e `nome (2)`.
+- Il ripristino fa dimenticare la cartella di lavoro e le preferenze (vista, zoom, tema, larghezza dei riquadri). Restano i fogli importati, l'indice e i contrassegni; i file delle fatture non vengono toccati.
+
+### Limiti noti
+
+- Delle firme si controlla solo che il file non sia stato modificato dopo la firma: catena di certificati, revoca e scadenza non sono verificate.
+- L'app è provata in modo automatico (motore e interfaccia con un motore finto). Su Windows e macOS la finestra non è stata provata a mano: cestino, «Mostra nella cartella», finestre di scelta dei file e stampa vanno verificati.
+- Se l'app non si avvia e la si è lanciata dal desktop di Linux o dal Finder di macOS, il motivo si vede solo lanciandola da un terminale.
+- Non ci sono ancora la lettura dei messaggi PEC (`.eml`, `.msg`), i pacchetti di installazione e gli aggiornamenti automatici.
+- I limiti della stampa sono [qui sotto](#stampa).
+
 ### Stampa
 
 Si stampa la fattura aperta, o fino a 200 fatture selezionate nell'ordine dell'elenco, nella vista scelta: ognuna comincia da una pagina nuova, con in basso il nome del file e il numero di pagina, che riparte da 1 a ogni fattura. Stampante, copie e orientamento si scelgono nella finestra del sistema. Una stampa troppo grande, o che richiede più di un minuto di preparazione, viene rifiutata: basta selezionare meno fatture.
 
-#### Limiti noti
+#### Limiti della stampa
 
 - Il piè di pagina non dice il totale delle pagine della fattura: senza eseguire codice nella pagina non si può calcolare per ogni singola fattura.
 - **Su Linux non c'è il piè di pagina**: il motore delle pagine (WebKitGTK 2.52) non disegna né il nome del file né il numero. Inoltre non ripete l'intestazione delle tabelle nelle pagine successive. Una fattura il cui foglio di stile nasconde tutto non produce alcuna pagina.

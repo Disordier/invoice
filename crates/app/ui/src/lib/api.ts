@@ -31,8 +31,11 @@ const SERVED: ReadonlySet<string> = new Set([
   'count_files',
   'delete_invoices',
   'stylesheets',
+  'import_stylesheet',
+  'remove_stylesheet',
   'get_settings',
   'set_setting',
+  'reset_settings',
 ]);
 
 function isAppError(error: unknown): error is AppError {
@@ -76,6 +79,11 @@ const tauri: Api = {
     const filters = [{ name: 'Pagina HTML', extensions: ['html'] }];
     const options = { title: 'Esporta HTML', defaultPath: defaultName, filters };
     return (await checked('dialog', save(options))) ?? undefined;
+  },
+  pickStylesheet: async () => {
+    const filters = [{ name: 'Foglio di stile XSLT', extensions: ['xsl', 'xslt'] }];
+    const options = { title: 'Scegli un foglio di stile', filters };
+    return (await checked('dialog', open(options))) ?? undefined;
   },
   htmlName: (fileName) => call('html_name', { fileName }),
   libraryState: () => call('library_state'),

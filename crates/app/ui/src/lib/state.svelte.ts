@@ -5,6 +5,7 @@ import { Latest, toAppError } from './answers';
 import { DEFAULT_COLUMNS, parseColumns, type Columns } from './columns';
 import { formatCount } from './format';
 import { PreviewState } from './preview.svelte';
+import { applyTheme, type Theme } from './theme';
 import type {
   Api,
   DeleteReport,
@@ -106,6 +107,8 @@ export class AppState {
 
   /** Widths chosen for the filters and the list; the window can have less room. */
   columns: Columns = $state.raw(DEFAULT_COLUMNS);
+  /** Changed with `setTheme` only. */
+  theme: Theme = $state('system');
 
   readonly preview: PreviewState;
 
@@ -188,17 +191,22 @@ export class AppState {
       const path = await this.#api.pickFolder();
       if (path === undefined) return;
       await this.#api.openFolder(path);
-      clearTimeout(this.#typing);
-      this.text = '';
-      this.filter = {};
-      this.parties.supplier = { facets: [], search: '' };
-      this.parties.customer = { facets: [], search: '' };
-      this.current = null;
-      this.listed = false;
-      this.problem = undefined;
-      this.#forgetSelection();
+      this.#forgetFolder();
       await this.#openLibrary();
     });
+  }
+
+  /** What is on view of a folder that is not the open one any more. */
+  #forgetFolder(): void {
+    clearTimeout(this.#typing);
+    this.text = '';
+    this.filter = {};
+    this.parties.supplier = { facets: [], search: '' };
+    this.parties.customer = { facets: [], search: '' };
+    this.current = null;
+    this.listed = false;
+    this.problem = undefined;
+    this.#forgetSelection();
   }
 
   async startScan(): Promise<void> {
@@ -786,19 +794,65 @@ export class AppState {
     let settings: Record<string, string> = {};
     try {
       settings = await this.#api.getSettings();
+      this.theme = applyTheme(settings.theme);
     } catch {
       // The defaults are good enough.
     }
     this.columns = parseColumns(settings.columns) ?? this.columns;
-    this.applyTheme(settings.theme);
     await this.preview.load(settings);
   }
 
-  /** `light`, `dark`, or else that of the system. */
-  applyTheme(theme: string | undefined): void {
-    const root = document.documentElement;
-    if (theme === 'light' || theme === 'dark') root.dataset.theme = theme;
-    else delete root.dataset.theme;
+  /** Applies a theme at once, and remembers it. */
+  setTheme(theme: string): void {
+    this.theme = applyTheme(theme);
+    // Not worth a message: it is chosen again in a moment.
+    this.#api.setSetting('theme', this.theme).catch(() => {});
+  }
+
+  /** The backend forgets the folder and the preferences, and so does the window. */
+  async resetSettings(): Promise<void> {
+    const done = await this.#guard(async () => {
+      await this.#api.resetSettings();
+      return true;
+    });
+    if (!done) return;
+    // Whatever was heard meanwhile is forgotten with the rest.
+    this.#forgetFolder();
+    this.#forgetList();
+    // Before asking: what is heard meanwhile must not ask for a list.
+    this.library = { scanning: false };
+    this.columns = DEFAULT_COLUMNS;
+    this.theme = applyTheme(undefined);
+    this.preview.reset();
+    await this.#guard(() => this.#loadLibrary());
+  }
+
+  /** Nothing of the list stays, and no answer on its way is taken. */
+  #forgetList(): void {
+    for (const timer of Object.values(this.#searching)) clearTimeout(timer);
+    for (const question of Object.values(this.#questions)) void question.ask(async () => {});
+    this.#query++;
+    this.#requests = new Map();
+    this.#incoming = undefined;
+    this.#pages = new Map();
+    this.#visible = [0, 0];
+    this.#target = undefined;
+    this.#flags.clear();
+    this.#echoes = 0;
+    this.#doubtful = false;
+    this.total = 0;
+    this.loading = false;
+    this.listing++;
+    this.years = [];
+    this.months = [];
+    this.progress = undefined;
+    this.report = undefined;
+    this.removal = undefined;
+    this.printing = undefined;
+  }
+
+  appInfo() {
+    return this.#api.appInfo();
   }
 
   /** Remembers the widths of the three columns. */

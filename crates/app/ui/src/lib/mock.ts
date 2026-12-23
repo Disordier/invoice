@@ -391,6 +391,7 @@ export function createMock(control: MockControl = createControl()): Api {
   return {
     pickFolder: async () => '/home/prova/Altre fatture',
     pickSavePath: async (defaultName) => `/home/prova/${defaultName}`,
+    pickStylesheet: async () => '/home/prova/Ministeriale.xsl',
     htmlName: async (fileName) => `${fileName || 'fattura'}.html`,
     libraryState: async () => {
       if (control.scan === 'stuck' && !asked && settings.folder !== undefined) startScan();
@@ -525,12 +526,17 @@ export function createMock(control: MockControl = createControl()): Api {
     stylesheets: async () => [...stylesheets],
     importStylesheet: async (path) => {
       const name = path.replace(/^.*[/\\]/, '').replace(/\.xslt?$/i, '');
+      if (stylesheets.some((stylesheet) => stylesheet.name === name)) {
+        const message = `Il foglio di stile è già importato con il nome «${name}».`;
+        throw { code: 'foglio_gia_importato', message } satisfies AppError;
+      }
       const stylesheet = { id: ++lastStylesheet, name };
       stylesheets.push(stylesheet);
       return stylesheet;
     },
     removeStylesheet: async (id) => {
       stylesheets = stylesheets.filter((stylesheet) => stylesheet.id !== id);
+      if (settings.view === JSON.stringify({ kind: 'custom', id })) delete settings.view;
     },
     getSettings: async () => ({ ...settings }),
     setSetting: async (key, value) => {

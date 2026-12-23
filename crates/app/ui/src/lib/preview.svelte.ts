@@ -77,6 +77,26 @@ export class PreviewState {
     }
   }
 
+  /** Imports the file that the user chooses, if any. */
+  async importStylesheet(): Promise<void> {
+    const path = await this.#api.pickStylesheet();
+    if (path === undefined) return;
+    await this.#api.importStylesheet(path);
+    await this.loadStylesheets();
+  }
+
+  /** If it was in use, the invoices are shown with the Semplificata. */
+  async removeStylesheet(id: number): Promise<void> {
+    await this.#api.removeStylesheet(id);
+    await this.loadStylesheets();
+  }
+
+  /** As before any setting. The stylesheets stay. */
+  reset(): void {
+    this.view = { kind: 'semplificata' };
+    this.zoom = 100;
+  }
+
   /** Asks for the page of an invoice; the previous one is not shown any more. */
   async show(id: InvoiceId | undefined, view: ViewRef): Promise<void> {
     this.page = undefined;

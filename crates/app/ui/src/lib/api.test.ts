@@ -15,9 +15,27 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-test('a command that the backend does not have yet is refused', async () => {
-  await expect(api.importStylesheet('/x.xsl')).rejects.toMatchObject({ code: 'non_disponibile' });
-  expect(invoke).not.toHaveBeenCalled();
+test('the commands of the settings are served', async () => {
+  invoke.mockResolvedValue(undefined);
+  await api.importStylesheet('/x.xsl');
+  await api.removeStylesheet(3);
+  await api.resetSettings();
+  expect(invoke.mock.calls).toEqual([
+    ['import_stylesheet', { path: '/x.xsl' }],
+    ['remove_stylesheet', { id: 3 }],
+    ['reset_settings', undefined],
+  ]);
+});
+
+test('the stylesheet is asked with the dialog of the system', async () => {
+  open.mockResolvedValueOnce('/home/prova/foglio.xsl');
+  expect(await api.pickStylesheet()).toBe('/home/prova/foglio.xsl');
+  expect(open).toHaveBeenLastCalledWith({
+    title: 'Scegli un foglio di stile',
+    filters: [{ name: 'Foglio di stile XSLT', extensions: ['xsl', 'xslt'] }],
+  });
+  open.mockResolvedValueOnce(null);
+  expect(await api.pickStylesheet()).toBeUndefined();
 });
 
 test('a command that the backend has is called', async () => {

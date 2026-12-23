@@ -141,6 +141,8 @@ export interface Api {
   pickFolder(title?: string): Promise<string | undefined>;
   /** Asks where to save an HTML file; the system asks before replacing one. */
   pickSavePath(defaultName: string): Promise<string | undefined>;
+  /** Asks for a stylesheet file; undefined if none is chosen. */
+  pickStylesheet(): Promise<string | undefined>;
   /** The name to propose for the export of an invoice file, safe for a file. */
   htmlName(fileName: string): Promise<string>;
   libraryState(): Promise<LibraryState>;

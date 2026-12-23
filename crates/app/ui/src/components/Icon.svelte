@@ -39,6 +39,7 @@
   stroke-linecap="round"
   stroke-linejoin="round"
   aria-hidden="true"
+  data-icon={name}
 >
   <path d={PATHS[name]} />
 </svg>

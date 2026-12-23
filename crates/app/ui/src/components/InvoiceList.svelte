@@ -1,6 +1,7 @@
 <script lang="ts">
   import { formatCount } from '../lib/format';
   import { keyOf, type AppState, type SelectMode } from '../lib/state.svelte';
+  import Icon from './Icon.svelte';
   import InvoiceRow, { ROW_HEIGHT } from './InvoiceRow.svelte';
   import ListActions from './ListActions.svelte';
   import SearchField from './SearchField.svelte';
@@ -147,13 +148,17 @@
   </div>
 
   <!-- Bar of the list: the actions on the selection are at its end. -->
-  <div class="flex h-11 items-center gap-2 border-t border-base-300 bg-base-200 px-3 text-sm">
+  <!-- In a narrow column the buttons show their icons only. -->
+  <div class="@container flex h-11 items-center gap-2 border-t border-base-300 bg-base-200 px-3 text-sm">
     <span role="status" aria-label="Fatture in elenco" class="shrink-0 tabular-nums">{count}</span>
     {#if selected > 0}
       <span class="truncate font-medium tabular-nums"
         >{selected === 1 ? '1 selezionata' : `${formatCount(selected)} selezionate`}</span
       >
-      <button type="button" class="btn btn-ghost btn-xs" onclick={() => app.deselect()}>Deseleziona</button>
+      <button type="button" class="btn btn-ghost btn-xs" title="Deseleziona" onclick={() => app.deselect()}>
+        <Icon name="close" class="size-4 @min-[30rem]:hidden" />
+        <span class="@max-[30rem]:sr-only">Deseleziona</span>
+      </button>
     {/if}
     <div class="ml-auto flex min-w-0 items-center gap-1">
       <ListActions {app} />
