@@ -1,0 +1,352 @@
+# Visualizzatore di fatture elettroniche in Rust — design
+
+Data: 2026-12-23 · Stato: in attesa di approvazione
+
+## 1. Intento
+
+Costruire un'app desktop che sostituisca il visualizzatore Java in uso, in
+tutte le azioni che l'utente può compiere, e che in più scarichi da sola le
+fatture dalle caselle PEC. Motivo: non dipendere più dall'app Java e togliere
+il passaggio manuale "apri la PEC, salva l'allegato, apri il visualizzatore".
+
+Tutte le fatture arrivano dallo SdI sulla PEC. L'app è distribuita anche a
+terzi, con sorgenti e pacchetti pubblici su GitHub. Volume atteso: decine di
+migliaia di fatture, sia nella cartella di lavoro sia nello storico PEC.
+
+## 2. Obiettivi, non-obiettivi, anti-obiettivi
+
+**Obiettivi**
+
+- Ogni azione disponibile nell'originale è disponibile qui (elenco al §5),
+  tranne quelle escluse sotto.
+- Client PEC integrato che scarica le fatture in automatico (§6).
+- Distribuzione pubblica su Windows, Linux e macOS tramite GitHub.
+- Fluida con decine di migliaia di fatture.
+- Fogli di stile propri, con le due viste "Semplificata" e "Completa".
+- Motore usabile anche da riga di comando.
+
+**Non-obiettivi** (esclusi d'accordo con l'utente)
+
+- Feed di notizie RSS.
+- Tutorial animato.
+- Schermata delle condizioni d'uso dell'originale.
+- Qualunque collegamento al produttore dell'originale: nessuno scaricamento dai suoi
+  server, nessun suo foglio di stile, nessun indicatore del suo
+  "standard", nessuna interpretazione dei suoi codici proprietari.
+- Servizio in background ad app chiusa.
+- Invio di fatture o di PEC; qualunque scrittura sulla casella.
+
+**Anti-obiettivi**
+
+- Non deve essere una traduzione del codice dell'originale (vedi §3).
+- Non deve mai modificare la casella PEC (niente cancellazioni, spostamenti,
+  flag di lettura).
+- Non deve mai eliminare file senza conferma esplicita.
+
+## 3. Vincoli
+
+**Licenza dell'originale.** La licenza dell'originale vieta di decompilare,
+tradurre, adattare il software e di riprodurne i contenuti. Quindi:
+
+- il codice si scrive da zero, partendo dal comportamento osservabile e dalle
+  specifiche pubbliche FatturaPA (Agenzia delle Entrate / SdI);
+- nessun bytecode decompilato come riferimento;
+- nome, logo, icone, font e testi propri: nessuna risorsa grafica o testuale
+  presa dal jar;
+- i fogli di stile "Semplificata" e "Completa" si scrivono da zero a partire
+  dal tracciato pubblico FatturaPA, senza derivarli dal foglio dell'originale;
+- il foglio di stile ministeriale (pubblicato dall'Agenzia delle Entrate) è
+  incluso come terza vista, previa verifica che sia ridistribuibile;
+- la cartella `.files` (installer originale e suo foglio di stile) non entra
+  mai nel repository pubblico: va in `.gitignore` dal primo commit.
+
+**Distribuzione pubblica.** Repository pubblico su GitHub. Licenza proposta:
+doppia MIT / Apache-2.0 *(decisione del progettista, da confermare
+dall'utente prima della prima pubblicazione)*. Tutte le dipendenze devono
+avere licenze compatibili.
+
+Il nome dell'app è provvisorio (`invoice`); va scelto prima della prima
+distribuzione *(decisione del progettista: non blocca lo sviluppo)*.
+
+**Fogli di stile.** Il ministeriale è XSLT 1.x senza estensioni; i nostri si
+scrivono in XSLT 1.0: basta un motore XSLT 1.0.
+
+**Dati sensibili.** Le password PEC stanno nel portachiavi del sistema
+operativo, mai in file di configurazione o nei log.
+
+## 4. Approcci considerati
+
+| | Descrizione | Esito |
+|---|---|---|
+| **A** | Tauri: motore Rust, interfaccia web in finestra nativa | **Scelto** |
+| A1 | Come A, interfaccia in Rust/WASM (Leptos) | Scartato: nessun vantaggio per l'utente, compilazione più lenta, ecosistema più piccolo |
+| A2 | Dioxus desktop | Scartato: strumenti di packaging più giovani |
+| B | Interfaccia nativa Rust (Slint/egui/iced) + riquadro web per l'anteprima | Scartato: riquadro web fragile, stampa e anteprima PDF da costruire a mano |
+| C | Server Rust locale + browser | Scartato: non è un'app desktop |
+
+Motivo della scelta: l'app ruota attorno a un'anteprima HTML da mostrare,
+ingrandire e stampare, e la finestra web di Tauri lo fa nativamente.
+
+**Decisioni dell'utente:** strada A; interfaccia con daisyUI; macOS tra le
+piattaforme; distribuzione pubblica su GitHub; fogli di stile riscritti e
+distribuiti con l'app, nessun collegamento al produttore dell'originale; viste
+Semplificata e Completa mantenute.
+**Decisioni del progettista:** Svelte + TypeScript + Tailwind sotto daisyUI.
+
+## 5. Funzioni (parità con l'originale)
+
+### 5.1 Cartella di lavoro e caricamento
+
+- L'utente sceglie una cartella di lavoro; l'app la ricorda.
+- Scansione ricorsiva *(decisione del progettista)* dei file:
+  `.xml`, `.xml.p7m`, `.tsd`, `.eml`, `.msg`.
+- `.p7m`/`.tsd`: si estrae il contenuto firmato/marcato. `.eml`/`.msg`: si
+  estraggono le fatture allegate, anche dentro la busta PEC (`postacert.eml`).
+- Un file con più `FatturaElettronicaBody` è un lotto: ogni corpo è una voce
+  dell'elenco, etichettata "Documento N del lotto".
+- Formati riconosciuti: FatturaPA ordinaria (v1.0, 1.1, 1.2.x) e semplificata.
+- **Indice permanente.** I dati di elenco di ogni fattura stanno in un
+  indice su disco (SQLite). All'avvio e con "Aggiorna" l'app confronta la
+  cartella con l'indice (percorso, dimensione, data di modifica) e legge solo
+  i file nuovi o cambiati; toglie dall'indice quelli spariti. L'elenco è
+  disponibile subito dall'indice mentre l'aggiornamento procede.
+- Prima indicizzazione con barra di avanzamento, interrompibile e
+  riprendibile. Al termine: numero di documenti non importati per errore, con
+  elenco consultabile.
+- Obiettivo: con 50.000 fatture indicizzate, avvio ed elenco utilizzabili in
+  meno di 2 secondi, filtri con risposta sotto i 200 ms *(soglie: decisione
+  del progettista)*.
+
+### 5.2 Elenco e filtri
+
+Per ogni fattura: numero, data, tipo documento (TD01…TD28 con descrizione),
+cedente/prestatore (denominazione, P.IVA), cessionario/committente
+(denominazione, P.IVA o CF), causale, numero di allegati, e indicatori:
+firmata, marcata temporalmente, proveniente da PEC, parte di un lotto,
+contrassegnata.
+
+L'elenco è virtualizzato (si disegnano solo le righe visibili) e filtri e
+ricerca sono interrogazioni sull'indice.
+
+**Identità di una fattura.** Una fattura è identificata dall'impronta (hash)
+del contenuto del file, non dal percorso. Se lo stesso file è presente più
+volte nella cartella di lavoro (per esempio salvato a mano e poi scaricato
+dalla PEC), l'elenco lo mostra una volta sola. Il contrassegno è legato
+all'identità; l'eliminazione rimuove tutte le copie, e la conferma lo dice
+*(decisione del progettista)*.
+
+Filtri combinabili: anno, mese, cedente/prestatore, cessionario/committente
+(entrambi con ricerca testuale e voce "tutti"), contrassegnate / non
+contrassegnate / tutte, ricerca testuale libera. Contatore delle fatture
+visibili.
+
+L'utente può contrassegnare/decontrassegnare una fattura; lo stato persiste
+tra le sessioni.
+
+Selezione multipla per stampa ed eliminazione.
+
+### 5.3 Anteprima
+
+- La fattura selezionata viene trasformata in HTML con il foglio di stile
+  scelto e mostrata nel riquadro di anteprima.
+- Selettore della vista, tre voci sempre presenti: **Semplificata**
+  (predefinita), **Completa**, **Ministeriale**; più gli eventuali fogli
+  importati dall'utente.
+- Zoom (cursore, ritorno al 100%), ricarica.
+- Mostra il nome del file su disco.
+
+**Le due viste proprie** (fogli di stile scritti da noi, inclusi nell'app):
+
+- *Semplificata*: quello che serve per leggere la fattura come un documento
+  commerciale. Cedente e cessionario (denominazione, identificativi fiscali,
+  sede), tipo documento, numero, data, causale; righe (descrizione, quantità,
+  unità di misura, prezzo unitario, sconti, aliquota, importo); riepilogo IVA
+  per aliquota/natura; totale documento; pagamento (modalità, scadenze,
+  importi, IBAN); riferimenti a DDT e ordini; bollo, ritenuta e cassa
+  previdenziale se presenti.
+- *Completa*: tutto quanto la Semplificata mostra, più ogni altro campo
+  valorizzato del tracciato: dati di trasmissione, rappresentante fiscale,
+  terzo intermediario, iscrizione REA e albo, contatti, contratti,
+  convenzioni, ricezione, fatture collegate, SAL, trasporto, veicoli, codici
+  articolo, periodi, `AltriDatiGestionali` (mostrati così come sono: tipo
+  dato, testo, numero, data), dettagli bancari completi, elenco allegati.
+- Entrambe gestiscono fattura ordinaria e semplificata, e sono impaginate
+  per la stampa su A4.
+- L'elenco esatto dei campi della Semplificata è una proposta del
+  progettista: l'utente lo rivede sulla prima anteprima reale.
+
+### 5.4 Gestione dei fogli di stile
+
+- I tre fogli inclusi si aggiornano con gli aggiornamenti dell'app; nessuno
+  scaricamento separato.
+- Importa un file `.xsl` qualsiasi come vista aggiuntiva; un foglio non
+  valido viene rifiutato con messaggio. Le viste importate si possono
+  rimuovere.
+
+### 5.5 Firme e marche temporali
+
+Per `.p7m` (CAdES), XML con firma XAdES e `.tsd`, pannello "Dati di firma"
+con, per ogni firma: firmatario (soggetto del certificato), emittente, data
+di firma, esito (valida / non valida). Per le marche: data e policy.
+
+"Valida" significa: integrità crittografica della firma sul contenuto. La
+verifica della catena fino a una CA fidata e della revoca è fuori ambito
+nella prima versione e l'interfaccia lo dichiara *(decisione del
+progettista)*.
+
+### 5.6 Allegati
+
+- Elenco degli allegati della fattura (nome, formato).
+- Anteprima: PDF e immagini (jpg, png, bmp); per gli altri formati messaggio
+  "anteprima non disponibile".
+- Esporta uno o tutti gli allegati in una cartella scelta. Gestisce allegati
+  compressi (`AlgoritmoCompressione` ZIP).
+
+### 5.7 Azioni sui file
+
+- Stampa della fattura visualizzata.
+- Stampa delle fatture selezionate (più documenti in una volta), con scelta
+  di stampante, copie e orientamento tramite la finestra di stampa di
+  sistema.
+- Esporta la fattura visualizzata in HTML.
+- Apri la cartella del file nel file manager.
+- Elimina i file delle fatture selezionate, con conferma che riporta il
+  numero di file; i file vanno nel cestino di sistema *(decisione del
+  progettista; l'originale eliminava definitivamente)*.
+
+### 5.8 Impostazioni e contorno
+
+- Cartella di lavoro, fogli di stile, caselle PEC.
+- Nessuna impostazione proxy: nell'originale serviva solo a scaricare i fogli
+  di stile, cosa che qui non esiste. Gli aggiornamenti dell'app usano il
+  proxy di sistema *(decisione del progettista)*.
+- Aggiornamenti: l'app controlla le nuove versioni pubblicate su GitHub e
+  propone l'installazione; il controllo è disattivabile.
+- Ripristino delle impostazioni predefinite, con conferma.
+- Legenda delle icone, finestra "Informazioni" (versione), uscita.
+- File di log dell'applicazione.
+
+## 6. Client PEC (nuovo)
+
+- **Caselle:** una o più, IMAP su TLS, qualunque gestore. Per ogni casella:
+  nome, server, porta, utente, cartella IMAP (predefinita INBOX), attiva
+  sì/no. Pulsante "Prova connessione".
+- **Quando:** all'avvio, con il pulsante "Scarica dalla PEC", e a intervallo
+  configurabile mentre l'app è aperta (predefinito 15 minuti, disattivabile)
+  *(valore predefinito: decisione del progettista)*.
+- **Cosa:** apre la busta PEC (`postacert.eml`) e riconosce i messaggi SdI di
+  consegna fattura: file fattura (`.xml` o `.xml.p7m`, nome nel formato SdI
+  `IT<codice>_<progressivo>`) più file di metadati (`_MT_`). Salva entrambi.
+  Ricevute e notifiche SdI senza fattura vengono ignorate.
+- **Dove:** nella cartella di lavoro, sottocartella `PEC/<nome casella>/`.
+  Compaiono nell'elenco come le altre, con l'indicatore "da PEC".
+- **Niente doppioni:** l'app ricorda quali messaggi ha già elaborato (per
+  casella e per cartella di lavoro: UIDVALIDITY + UID) e non riscarica. Se
+  una fattura con lo stesso contenuto esiste già in qualunque punto della
+  cartella di lavoro, non viene salvata di nuovo.
+- **Riscaricare:** cambiando cartella di lavoro lo scaricamento riparte da
+  zero per quella cartella. Una fattura scaricata e poi eliminata non torna
+  da sola; l'azione "Riscarica tutto" (per casella, anche da riga di comando)
+  azzera la memoria dei messaggi elaborati e riprende lo storico *(decisione
+  del progettista)*.
+- **Sola lettura:** la casella si apre in modalità di sola lettura (`EXAMINE`);
+  nessun flag, nessuno spostamento, nessuna cancellazione.
+- **Esito:** notifica "N nuove fatture scaricate"; gli errori di connessione
+  o autenticazione sono mostrati per casella senza bloccare le altre.
+- Primo collegamento: scarica tutto lo storico della cartella IMAP, a
+  blocchi, con avanzamento, interrompibile e riprendibile da dove era
+  arrivato *(decisione del progettista)*.
+
+## 7. Struttura
+
+Un workspace Cargo con tre parti:
+
+- **`core`** (libreria): lettura FatturaPA, estrazione da p7m/tsd/eml/msg,
+  verifica firme, trasformazione XSLT, allegati, client PEC, archivio dello
+  stato. Nessuna dipendenza dall'interfaccia. Qui stanno i test.
+- **`cli`**: `list`, `render`, `verify`, `attachments`, `pec fetch`. Sottile,
+  chiama `core`.
+- **`app`** (Tauri): comandi che espongono `core` all'interfaccia;
+  interfaccia in Svelte + TypeScript + Tailwind + daisyUI.
+
+Disposizione della finestra (tre colonne ridimensionabili):
+
+```
+┌──────────────────────────────────────────────────────────────────────┐
+│ [☰ Impostazioni] [Cartella ▸ …/fatture] [↻] [⇩ PEC]      [Legenda][i]│
+├──────────────┬────────────────────────┬──────────────────────────────┤
+│ Anni  | Mesi │ [Tutte ▾] [Cerca…]  42 │ IT0123_00001.xml.p7m         │
+│ Cedenti      │ ☐ 12/11 FT 104  ACME ✎★│ [Vista ▾][🖶][⇪][📁][Firma]   │
+│ [Cerca…]     │ ☐ 10/11 NC 7    BETA 📎│ [Zoom ───●──]                │
+│  • Tutti     │ ☐ 03/11 FT 98   ACME   │ ┌──────────────────────────┐ │
+│  ACME srl    │ …                      │ │                          │ │
+│ Cessionari   │                        │ │   anteprima fattura      │ │
+│ [Cerca…]     │                        │ │                          │ │
+│  • Tutti     │ [🖶 selezionate] [🗑]   │ └──────────────────────────┘ │
+│  …           │                        │ Allegati (2): [▸][Esporta]   │
+└──────────────┴────────────────────────┴──────────────────────────────┘
+```
+
+L'anteprima sta in un `iframe` isolato (sandbox, senza script) perché l'HTML
+deriva da file ricevuti dall'esterno.
+
+Stato persistente nella cartella dati dell'app, in SQLite: indice delle
+fatture, impostazioni, fatture contrassegnate, messaggi PEC già elaborati,
+fogli di stile importati.
+
+## 8. Errori
+
+- Un file illeggibile non interrompe il caricamento: viene contato e
+  elencato.
+- Fallimento della trasformazione XSLT: messaggio nel riquadro di anteprima
+  con il motivo; l'app resta usabile.
+- Errori PEC per casella, mai bloccanti per l'interfaccia.
+- Nessuna operazione distruttiva senza conferma.
+
+## 9. Verifica
+
+- Test del `core` su un insieme di fatture di esempio: i file di esempio
+  pubblici dell'Agenzia delle Entrate (ordinaria, semplificata, lotto,
+  firmata CAdES e XAdES), più messaggi PEC SdI sintetici.
+- Client PEC provato contro un server IMAP locale di test.
+- Test di confronto HTML ("golden") per le tre viste.
+- Test di carico: cartella sintetica da 50.000 fatture, misurando le soglie
+  del §5.1.
+- Build, test e pacchetti sui tre sistemi tramite GitHub Actions; i pacchetti
+  si pubblicano come GitHub Releases.
+
+## 10. Ordine di costruzione
+
+1. `core`: lettura fatture, lotti, p7m, indice → `cli list`.
+2. XSLT, fogli di stile Semplificata e Completa, `cli render`; allegati.
+3. Firme e marche.
+4. App: cartella, elenco, filtri, anteprima, zoom.
+5. Stampa, esportazione, eliminazione, contrassegni, fogli di stile
+   importati.
+6. Email `.eml`/`.msg` da disco.
+7. Client PEC.
+8. Pacchetti per Windows, Linux, macOS; aggiornamenti automatici; firma del
+   codice; pubblicazione su GitHub.
+
+## 11. Lasciato a chi costruisce
+
+- Scelta delle librerie Rust (XML, XSLT 1.0, CMS/CAdES, XAdES, IMAP, MIME,
+  formato `.msg`, portachiavi), purché funzionino sui tre sistemi. Per
+  l'XSLT il candidato naturale è libxslt; va verificato il packaging su
+  Windows e macOS.
+- Schema dell'indice SQLite.
+- Formati dei pacchetti e architetture per ciascun sistema.
+- Client PEC: si riusano librerie Rust esistenti per IMAP e per il formato
+  email (candidate per IMAP: async-imap, io-imap; da verificare lo stato di
+  manutenzione). Non esiste un client PEC pronto in Rust. Progetti in altri
+  linguaggi (gist di 3v1n0, pec_ruby, go-pec, moduli OCA per Odoo) si usano
+  solo come riferimento per il comportamento, non come codice da copiare; in
+  particolare nulla da progetti AGPL.
+- Come realizzare la stampa multipla (documento unico concatenato o lavori
+  separati).
+- Anteprima PDF su Linux, dove la finestra web di sistema non la offre
+  nativamente (es. pdf.js).
+- Aspetto grafico di dettaglio entro daisyUI; tema chiaro e scuro.
+- Firma del codice: macOS richiede un account Apple Developer, Windows un
+  certificato di firma; entrambi li procura l'utente. Finché mancano, i
+  pacchetti escono non firmati e la pagina di rilascio lo dice.

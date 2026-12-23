@@ -1,0 +1,7 @@
+/target
+/.files/
+/.claude/
+/.superpowers/
+node_modules/
+*.sqlite
+*.sqlite-*
