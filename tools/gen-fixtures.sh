@@ -37,6 +37,10 @@ sign ordinaria.xml ordinaria_ber.xml.p7m -stream -indef
 # One letter of the supplier's name changed after signing.
 LC_ALL=C sed 's/ALFA SRL/ALFA SRI/' ordinaria.xml.p7m > ordinaria_manomessa.xml.p7m
 
+# Signed, but not an invoice.
+printf '%%PDF-1.4\n%% contratto di prova\n%%%%EOF\n' > "$work/contratto.pdf"
+sign "$work/contratto.pdf" contratto.pdf.p7m
+
 # With the signingCertificateV2 attribute, as real CAdES signatures have.
 sign ordinaria.xml ordinaria_pss.xml.p7m -cades -keyopt rsa_padding_mode:pss
 sign_as test_signer_ec ordinaria.xml ordinaria_ec.xml.p7m -cades

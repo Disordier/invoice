@@ -113,11 +113,29 @@ fn p7m_illeggibile_in_base64_troncato() {
 
 #[test]
 fn non_xml_dentro() {
-    let result = unwrap_file("a.pdf.p7m", &signed(Some(b"%PDF-1.7 segreto")));
-    let Err(UnwrapError::Unsupported(message)) = result else {
-        panic!("expected Unsupported, got {result:?}");
-    };
-    assert_eq!(message, "Il file non contiene una fattura in formato XML.");
+    let twice = signed(Some(&fx("contratto.pdf.p7m")));
+    for (name, bytes) in [
+        ("a.pdf.p7m", signed(Some(b"%PDF-1.7 segreto"))),
+        ("contratto.pdf.p7m", fx("contratto.pdf.p7m")),
+        ("contratto.pdf.p7m.p7m", twice),
+        ("a.p7m", signed(Some(b""))),
+        ("a.pdf.tsd", timestamped(b"%PDF-1.7")),
+    ] {
+        let error = unwrap_file(name, &bytes).unwrap_err();
+        assert_eq!(error, UnwrapError::NotAnInvoice, "{name}");
+        assert_eq!(
+            error.to_string(),
+            "Il file non contiene una fattura in formato XML."
+        );
+    }
+}
+
+/// The outer envelope is readable, the one inside is damaged beyond recognition.
+#[test]
+fn busta_interna_danneggiata() {
+    let inner = &fx("ordinaria_b64.xml.p7m")[1..];
+    let result = unwrap_file("a.xml.p7m.p7m", &signed(Some(inner)));
+    assert!(matches!(result, Err(UnwrapError::Malformed(_))));
 }
 
 #[test]

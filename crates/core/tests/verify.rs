@@ -906,7 +906,9 @@ fn file_illeggibili() {
         let result = verify(name, &bytes);
         let refused = matches!(
             result,
-            Err(UnwrapError::Unsupported(_) | UnwrapError::Malformed(_))
+            Err(UnwrapError::NotAnInvoice
+                | UnwrapError::Unsupported(_)
+                | UnwrapError::Malformed(_))
         );
         assert!(refused, "{name}: {result:?}");
     }

@@ -46,6 +46,9 @@ pub struct Unwrapped {
 /// The messages are user-facing and never carry file content.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum UnwrapError {
+    /// The envelopes are readable, but what they hold is not XML.
+    #[error("{}", NOT_XML)]
+    NotAnInvoice,
     #[error("{0}")]
     Unsupported(String),
     #[error("{0}")]
@@ -63,7 +66,9 @@ fn malformed() -> UnwrapError {
 /// Extracts the XML from a plain, signed or timestamped file.
 ///
 /// The content decides the type; `file_name` only tells apart a damaged
-/// envelope from a file that never was one.
+/// envelope from a file that never was one. Without any envelope, content that
+/// is not XML is unsupported rather than [`UnwrapError::NotAnInvoice`]: it may
+/// be an invoice ruined on the disk.
 pub fn unwrap_file(file_name: &str, bytes: &[u8]) -> Result<Unwrapped, UnwrapError> {
     walk(file_name, bytes, |_, _| ())
 }
@@ -83,6 +88,8 @@ pub(crate) fn walk(
     mut visit: impl FnMut(&Envelope, Option<&[u8]>),
 ) -> Result<Unwrapped, UnwrapError> {
     let mut data = Cow::Borrowed(bytes);
+    // Loses an extension with each envelope.
+    let mut name = file_name;
     let mut container = Container::Xml;
     let (mut signed, mut timestamped) = (false, false);
 
@@ -96,11 +103,10 @@ pub(crate) fn walk(
             });
         }
         let Some(der) = as_der(&data) else {
-            let damaged = layers == 0 && has_envelope_extension(file_name);
-            return Err(if damaged {
-                malformed()
-            } else {
-                unsupported(NOT_XML)
+            return Err(match layers {
+                _ if without_envelope_extension(name).is_some() => malformed(),
+                0 => unsupported(NOT_XML),
+                _ => UnwrapError::NotAnInvoice,
             });
         };
         if layers == MAX_LAYERS {
@@ -119,6 +125,7 @@ pub(crate) fn walk(
         if layers == 0 {
             container = envelope.kind;
         }
+        name = without_envelope_extension(name).unwrap_or(name);
         data = Cow::Owned(content);
     }
     Err(unsupported(TOO_DEEP))
@@ -129,9 +136,13 @@ fn is_xml(data: &[u8]) -> bool {
     data.trim_ascii_start().starts_with(b"<")
 }
 
-fn has_envelope_extension(file_name: &str) -> bool {
-    let name = file_name.to_ascii_lowercase();
-    name.ends_with(".p7m") || name.ends_with(".tsd")
+/// The rest of the name, if it ends as that of an envelope.
+fn without_envelope_extension(name: &str) -> Option<&str> {
+    let (stem, extension) = name.rsplit_once('.')?;
+    let known = ["p7m", "tsd"]
+        .iter()
+        .any(|e| extension.eq_ignore_ascii_case(e));
+    known.then_some(stem)
 }
 
 /// The data as a BER or DER structure, decoding it from base64 (bare or with

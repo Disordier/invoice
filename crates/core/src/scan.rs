@@ -11,7 +11,7 @@ use walkdir::WalkDir;
 use crate::index::{FileRecord, FileStatus, Index, IndexError, Stamp};
 use crate::input::{ReadError, read_invoice_file};
 use crate::parse::{ParseError, parse_summaries};
-use crate::unwrap::unwrap_file;
+use crate::unwrap::{UnwrapError, unwrap_file};
 
 /// Files written in one transaction.
 const BATCH: usize = 500;
@@ -189,6 +189,9 @@ fn index_file(
     };
 
     let message = match unwrap_file(relative, &bytes) {
+        Err(UnwrapError::NotAnInvoice) => {
+            return save_not_invoice(index, record, report);
+        }
         Err(error) => error.to_string(),
         Ok(unwrapped) => {
             record.container = Some(unwrapped.container);
@@ -212,9 +215,7 @@ fn index_file(
                     return Ok(());
                 }
                 Err(ParseError::NotAnInvoice) => {
-                    record.status = FileStatus::NotInvoice;
-                    report.skipped_not_invoice += 1;
-                    return index.save_file(&record);
+                    return save_not_invoice(index, record, report);
                 }
                 // These messages are ours and carry no file content.
                 Err(error) => error.to_string(),
@@ -225,6 +226,19 @@ fn index_file(
     index.save_file(&record)?;
     report.errors.push((relative.into(), message));
     Ok(())
+}
+
+/// Records a readable file, signed or not, that is something else.
+fn save_not_invoice(
+    index: &Index,
+    record: FileRecord,
+    report: &mut ScanReport,
+) -> Result<(), IndexError> {
+    report.skipped_not_invoice += 1;
+    index.save_file(&FileRecord {
+        status: FileStatus::NotInvoice,
+        ..record
+    })
 }
 
 /// Records a file whose content is not available.

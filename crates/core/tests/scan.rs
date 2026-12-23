@@ -486,3 +486,21 @@ fn elenco_degli_errori() {
     env.scan();
     assert!(env.ix.errors().unwrap().is_empty());
 }
+
+#[test]
+fn firmati_che_non_sono_fatture() {
+    let env = Env::new();
+    env.add("contratto.pdf.p7m", "contratto.pdf.p7m");
+    env.add("ricevuta.xml", "metadati_MT.xml");
+    let whole = fx("ordinaria.xml.p7m");
+    env.write("troncata.xml.p7m", &whole[..whole.len() / 2]);
+    // Not XML and not signed either: possibly an invoice ruined on the disk.
+    env.write("azzerata.xml", &[0; 100]);
+
+    let r = env.scan();
+    assert_eq!((r.added, r.skipped_not_invoice, r.errors.len()), (0, 2, 2));
+    let errors = env.ix.errors().unwrap();
+    let paths: Vec<_> = errors.iter().map(|(path, _)| path.as_str()).collect();
+    assert_eq!(paths, ["azzerata.xml", "troncata.xml.p7m"]);
+    assert!(errors[1].1.contains("danneggiato"));
+}
