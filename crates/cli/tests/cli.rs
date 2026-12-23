@@ -1,15 +1,568 @@
-use std::process::Command;
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Output};
+
+use assert_cmd::cargo::cargo_bin;
+use serde_json::Value;
+use tempfile::TempDir;
+
+const NOTE_VALID: &str = "Nota: \"valida\" indica solo che il documento non è stato modificato dopo la firma. La catena di certificati, la revoca e la scadenza non vengono verificate.";
+const NOTE_NAME: &str =
+    "Nota: il nome del firmatario è quello dichiarato nel certificato e non è stato verificato.";
+
+fn fixture(name: &str) -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../core/tests/fixtures")
+        .join(name)
+}
+
+/// A working folder with the given fixtures, and room for the index beside it.
+struct Folder {
+    temp: TempDir,
+}
+
+impl Folder {
+    fn new(fixtures: &[&str]) -> Folder {
+        let temp = tempfile::tempdir().unwrap();
+        fs::create_dir(temp.path().join("fatture")).unwrap();
+        for name in fixtures {
+            fs::copy(fixture(name), temp.path().join("fatture").join(name)).unwrap();
+        }
+        Folder { temp }
+    }
+
+    /// The five invoices of the list tests.
+    fn standard() -> Folder {
+        Folder::new(&["ordinaria.xml", "ordinaria.xml.p7m", "lotto.xml"])
+    }
+
+    fn path(&self) -> PathBuf {
+        self.temp.path().join("fatture")
+    }
+
+    fn run(&self, command: &str, extra: &[&str]) -> Output {
+        let db = self.temp.path().join("index.sqlite");
+        let mut args = vec![command.into(), self.path().into_os_string()];
+        args.push("--db".into());
+        args.push(db.into_os_string());
+        args.extend(extra.iter().map(Into::into));
+        invoice(&args)
+    }
+}
+
+fn invoice<S: AsRef<std::ffi::OsStr>>(args: &[S]) -> Output {
+    Command::new(cargo_bin("invoice"))
+        .args(args)
+        .output()
+        .expect("failed to run the invoice binary")
+}
+
+fn on_file(command: &str, file: &Path, extra: &[&str]) -> Output {
+    let mut args = vec![command.into(), file.as_os_str().to_owned()];
+    args.extend(extra.iter().map(std::ffi::OsString::from));
+    invoice(&args)
+}
+
+fn code(output: &Output) -> i32 {
+    output.status.code().expect("killed by a signal")
+}
+
+fn out(output: &Output) -> String {
+    String::from_utf8(output.stdout.clone()).unwrap()
+}
+
+fn err(output: &Output) -> String {
+    String::from_utf8(output.stderr.clone()).unwrap()
+}
+
+fn json(output: &Output) -> Value {
+    assert!(!output.stdout.contains(&0x1b), "ANSI codes in JSON");
+    serde_json::from_slice(&output.stdout).expect("stdout is not JSON")
+}
 
 #[test]
 fn version_flag_prints_name_and_version() {
-    let output = Command::new(env!("CARGO_BIN_EXE_invoice"))
-        .arg("--version")
-        .output()
-        .expect("failed to run the invoice binary");
-
+    let output = invoice(&["--version"]);
     assert!(output.status.success());
     assert_eq!(
-        String::from_utf8_lossy(&output.stdout),
+        out(&output),
         format!("invoice {}\n", env!("CARGO_PKG_VERSION"))
     );
+}
+
+#[test]
+fn list_shows_one_row_per_invoice_and_the_scan_on_stderr() {
+    let folder = Folder::standard();
+    let output = folder.run("list", &[]);
+    assert_eq!(code(&output), 0, "{}", err(&output));
+    let text = out(&output);
+    assert_eq!(text.lines().count(), 5, "{text}");
+    let row = text
+        .lines()
+        .find(|l| l.contains("42/A") && l.ends_with("ordinaria.xml"))
+        .unwrap();
+    assert_eq!(
+        row,
+        "15/03/2026  TD01  42/A  ALFA SRL  ROSSI MARIO  ordinaria.xml"
+    );
+    assert!(
+        text.lines()
+            .any(|l| l.contains("[F]") && l.ends_with("ordinaria.xml.p7m"))
+    );
+    assert!(text.contains("[L 3/3]"), "{text}");
+    assert!(err(&output).contains("3 aggiunti"), "{}", err(&output));
+    assert!(err(&output).contains("0 saltati per errori"));
+}
+
+#[test]
+fn list_filters_and_pages() {
+    let folder = Folder::standard();
+    let rows = |extra: &[&str]| {
+        let output = folder.run("list", extra);
+        assert_eq!(code(&output), 0, "{}", err(&output));
+        out(&output).lines().count()
+    };
+    assert_eq!(rows(&["--text", "42"]), 2);
+    assert_eq!(rows(&["--year", "2026", "--month", "5"]), 3);
+    assert_eq!(rows(&["--year", "2019"]), 0);
+    assert_eq!(rows(&["--supplier", "IT01234567890"]), 5);
+    assert_eq!(rows(&["--customer", "nessuno"]), 0);
+    assert_eq!(rows(&["--flagged"]), 0);
+    assert_eq!(rows(&["--unflagged"]), 5);
+    assert_eq!(rows(&["--limit", "2"]), 2);
+    assert_eq!(rows(&["--limit", "2", "--offset", "4"]), 1);
+}
+
+#[test]
+fn list_as_json() {
+    let folder = Folder::standard();
+    let output = folder.run("list", &["--json"]);
+    assert_eq!(code(&output), 0);
+    let rows = json(&output);
+    let rows = rows.as_array().unwrap();
+    assert_eq!(rows.len(), 5);
+    let row = rows.iter().find(|r| r["path"] == "ordinaria.xml").unwrap();
+    assert_eq!(row["number"], "42/A");
+    assert_eq!(row["date"], "2026-03-15");
+    assert_eq!(row["body"], 1);
+    assert_eq!(row["supplier"]["name"], "ALFA SRL");
+
+    let none = folder.run("list", &["--json", "--year", "2019"]);
+    assert_eq!(json(&none), serde_json::json!([]));
+}
+
+#[test]
+fn list_counts_the_files_skipped_and_lists_them_on_request() {
+    let folder = Folder::new(&["ordinaria.xml", "rotto.xml", "metadati_MT.xml"]);
+    let output = folder.run("list", &[]);
+    assert_eq!(code(&output), 0);
+    assert_eq!(out(&output).lines().count(), 1);
+    assert!(
+        err(&output).contains("1 saltati per errori"),
+        "{}",
+        err(&output)
+    );
+    assert!(!err(&output).contains("rotto.xml"));
+
+    // A file that has not changed is not read again, so a fresh folder.
+    let output = Folder::new(&["rotto.xml"]).run("list", &["--errors"]);
+    assert_eq!(code(&output), 0);
+    assert!(err(&output).contains("rotto.xml: "), "{}", err(&output));
+}
+
+#[test]
+fn scan_reports_what_it_did() {
+    let folder = Folder::standard();
+    let output = folder.run("scan", &[]);
+    assert_eq!(code(&output), 0, "{}", err(&output));
+    assert!(out(&output).contains("3 aggiunti"), "{}", out(&output));
+    assert!(out(&folder.run("scan", &[])).contains("3 invariati"));
+}
+
+#[test]
+fn a_missing_folder_is_a_runtime_error() {
+    let folder = Folder::new(&[]);
+    fs::remove_dir(folder.path()).unwrap();
+    for command in ["scan", "list"] {
+        let output = folder.run(command, &[]);
+        assert_eq!(code(&output), 1);
+        assert!(err(&output).contains("cartella"), "{}", err(&output));
+    }
+    assert!(!folder.temp.path().join("index.sqlite").exists());
+}
+
+#[test]
+fn text_output_has_no_control_characters_from_invoices_or_names() {
+    let folder = Folder::new(&[]);
+    let xml = fs::read_to_string(fixture("ordinaria.xml"))
+        .unwrap()
+        .replace("ALFA SRL", "ALFA&#10;FINTA\u{9b}31mSRL");
+    let name = if cfg!(unix) {
+        "a\u{1b}[31m\nb.xml"
+    } else {
+        "a.xml"
+    };
+    fs::write(folder.path().join(name), xml).unwrap();
+
+    let output = folder.run("list", &[]);
+    let text = out(&output);
+    assert_eq!(text.lines().count(), 1, "{text:?}");
+    assert!(text.contains("ALFA?FINTA?SRL"), "{text:?}");
+    assert!(
+        text.chars().all(|c| c == '\n' || !c.is_control()),
+        "{text:?}"
+    );
+
+    let output = folder.run("list", &["--json"]);
+    assert!(!out(&output).contains('\u{9b}'));
+    assert_eq!(
+        json(&output)[0]["supplier"]["name"],
+        "ALFA\nFINTA\u{9b}31mSRL"
+    );
+}
+
+#[test]
+fn render_writes_html_on_stdout() {
+    for file in ["ordinaria.xml", "ordinaria.xml.p7m"] {
+        for view in ["semplificata", "completa"] {
+            let output = on_file("render", &fixture(file), &["--view", view]);
+            assert_eq!(code(&output), 0, "{}", err(&output));
+            assert!(out(&output).contains("<html"));
+            assert!(out(&output).contains("42/A"));
+        }
+    }
+}
+
+#[test]
+fn render_takes_one_body_counting_from_one() {
+    let output = on_file("render", &fixture("lotto.xml"), &["--body", "3"]);
+    assert_eq!(code(&output), 0, "{}", err(&output));
+    assert!(out(&output).contains("Servizio 3"));
+    assert!(!out(&output).contains("Servizio 1"));
+    for body in ["9", "0"] {
+        let output = on_file("render", &fixture("lotto.xml"), &["--body", body]);
+        assert_eq!(code(&output), 1);
+        assert!(out(&output).is_empty());
+        assert!(err(&output).contains("non esiste"), "{}", err(&output));
+    }
+}
+
+#[test]
+fn render_to_a_file_does_not_overwrite_without_force() {
+    let temp = tempfile::tempdir().unwrap();
+    let target = temp.path().join("out.html");
+    let target = target.to_str().unwrap();
+    let file = fixture("ordinaria.xml");
+    assert_eq!(code(&on_file("render", &file, &["-o", target])), 0);
+    assert!(fs::read_to_string(target).unwrap().contains("42/A"));
+
+    fs::write(target, "mio").unwrap();
+    let output = on_file("render", &file, &["-o", target]);
+    assert_eq!(code(&output), 1);
+    assert!(err(&output).contains("--force"));
+    assert_eq!(fs::read_to_string(target).unwrap(), "mio");
+
+    assert_eq!(
+        code(&on_file("render", &file, &["-o", target, "--force"])),
+        0
+    );
+    assert!(fs::read_to_string(target).unwrap().contains("42/A"));
+}
+
+#[test]
+fn render_with_a_stylesheet_of_the_user() {
+    let temp = tempfile::tempdir().unwrap();
+    let xsl = temp.path().join("mio.xsl");
+    fs::write(
+        &xsl,
+        r#"<xsl:stylesheet version="1.0" xmlns:xsl="http://www.w3.org/1999/XSL/Transform">
+<xsl:template match="/"><html><body>foglio mio</body></html></xsl:template></xsl:stylesheet>"#,
+    )
+    .unwrap();
+    let xsl = xsl.to_str().unwrap();
+    let file = fixture("ordinaria.xml");
+
+    for extra in [
+        &["--xsl", xsl][..],
+        &["--view", "ministeriale", "--xsl", xsl],
+    ] {
+        let output = on_file("render", &file, extra);
+        assert_eq!(code(&output), 0, "{}", err(&output));
+        assert!(out(&output).contains("foglio mio"));
+    }
+
+    let output = on_file("render", &file, &["--view", "completa", "--xsl", xsl]);
+    assert_eq!(code(&output), 2);
+}
+
+#[test]
+fn the_ministerial_view_needs_the_official_stylesheet() {
+    let output = on_file(
+        "render",
+        &fixture("ordinaria.xml"),
+        &["--view", "ministeriale"],
+    );
+    assert_eq!(code(&output), 2);
+    let message = err(&output);
+    assert!(message.contains("--xsl"), "{message}");
+    assert!(message.contains("Agenzia delle Entrate"), "{message}");
+    assert!(!message.contains("http"));
+}
+
+#[test]
+fn verify_states_the_result_and_its_limits() {
+    let output = on_file("verify", &fixture("ordinaria.xml.p7m"), &[]);
+    assert_eq!(code(&output), 0, "{}", err(&output));
+    let text = out(&output);
+    for label in [
+        "Tipo: CAdES",
+        "Soggetto: ",
+        "Emittente: ",
+        "Data: ",
+        "Esito: valida",
+    ] {
+        assert!(text.contains(label), "{label}: {text}");
+    }
+    assert!(text.contains(" UTC"), "{text}");
+    let last: Vec<_> = text.lines().rev().take(2).collect();
+    assert_eq!(last, [NOTE_NAME, NOTE_VALID]);
+}
+
+#[test]
+fn verify_exit_codes() {
+    let tampered = fixture("ordinaria_manomessa.xml.p7m");
+    let output = on_file("verify", &tampered, &[]);
+    assert_eq!(code(&output), 0);
+    assert!(
+        out(&output).contains("Esito: NON valida"),
+        "{}",
+        out(&output)
+    );
+    assert_eq!(code(&on_file("verify", &tampered, &["--strict"])), 3);
+
+    let xades = fixture("ordinaria_xades.xml");
+    let output = on_file("verify", &xades, &["--strict"]);
+    assert_eq!(code(&output), 3);
+    assert!(out(&output).contains("Esito: non verificata: "));
+
+    let good = fixture("ordinaria.xml.p7m");
+    assert_eq!(code(&on_file("verify", &good, &["--strict"])), 0);
+
+    let output = on_file("verify", &fixture("ordinaria.xml"), &["--strict"]);
+    assert_eq!(code(&output), 0);
+    assert!(out(&output).starts_with("Nessuna firma presente.\n"));
+    assert!(out(&output).contains(NOTE_VALID));
+}
+
+#[test]
+fn verify_as_json() {
+    let output = on_file("verify", &fixture("ordinaria.xml.p7m"), &["--json"]);
+    let report = json(&output);
+    assert_eq!(report["signatures"][0]["type"], "CAdES");
+    assert_eq!(report["signatures"][0]["result"], "valida");
+    assert_eq!(report["timestamps"], serde_json::json!([]));
+}
+
+fn extract(file: &Path, target: &Path) -> Output {
+    on_file(
+        "attachments",
+        file,
+        &["--extract", target.to_str().unwrap()],
+    )
+}
+
+fn names(dir: &Path) -> Vec<String> {
+    let mut names: Vec<_> = fs::read_dir(dir)
+        .unwrap()
+        .map(|e| e.unwrap().file_name().into_string().unwrap())
+        .collect();
+    names.sort();
+    names
+}
+
+#[test]
+fn attachments_are_listed() {
+    let file = fixture("allegati.xml");
+    let output = on_file("attachments", &file, &[]);
+    assert_eq!(code(&output), 0, "{}", err(&output));
+    assert_eq!(out(&output).lines().count(), 4);
+    let rows = json(&on_file("attachments", &file, &["--json"]));
+    assert_eq!(rows[0]["index"], 1);
+    assert_eq!(rows[0]["name"], "nota.txt");
+    assert_eq!(rows[0]["size"], 4);
+    let output = on_file("attachments", &file, &["--body", "2"]);
+    assert_eq!(code(&output), 1);
+}
+
+#[test]
+fn attachments_are_extracted_inside_the_folder_without_overwriting() {
+    let temp = tempfile::tempdir().unwrap();
+    let target = temp.path().join("a/b");
+    let file = fixture("allegati.xml");
+
+    let output = extract(&file, &target);
+    assert_eq!(code(&output), 0, "{}", err(&output));
+    assert_eq!(out(&output).lines().count(), 4);
+    assert_eq!(
+        names(&target),
+        ["dati.txt", "doc.pdf", "evil.sh", "nota.txt"]
+    );
+    assert_eq!(names(temp.path()), ["a"]);
+    assert_eq!(names(&temp.path().join("a")), ["b"]);
+
+    fs::write(target.join("nota.txt"), "mio").unwrap();
+    assert_eq!(code(&extract(&file, &target)), 0);
+    assert_eq!(code(&extract(&file, &target)), 0);
+    assert_eq!(fs::read_to_string(target.join("nota.txt")).unwrap(), "mio");
+    assert_eq!(
+        fs::read_to_string(target.join("nota (2).txt")).unwrap(),
+        "ciao"
+    );
+    assert!(target.join("nota (3).txt").exists());
+}
+
+#[cfg(unix)]
+#[test]
+fn extraction_never_writes_through_a_symlink() {
+    let temp = tempfile::tempdir().unwrap();
+    let target = temp.path().join("dentro");
+    fs::create_dir(&target).unwrap();
+    let outside = temp.path().join("fuori.txt");
+    std::os::unix::fs::symlink(&outside, target.join("nota.txt")).unwrap();
+
+    assert_eq!(code(&extract(&fixture("allegati.xml"), &target)), 0);
+    assert!(!outside.exists());
+    assert!(target.join("nota (2).txt").exists());
+}
+
+#[test]
+fn a_broken_attachment_does_not_stop_the_others() {
+    let temp = tempfile::tempdir().unwrap();
+    let file = temp.path().join("guasta.xml");
+    let xml = fs::read_to_string(fixture("allegati.xml"))
+        .unwrap()
+        .replace("JVBERi0xLjQ=", "non base64!");
+    fs::write(&file, xml).unwrap();
+    let target = temp.path().join("estratti");
+
+    let output = extract(&file, &target);
+    assert_eq!(code(&output), 1);
+    assert!(err(&output).contains("Allegato 2: impossibile decodificare il contenuto."));
+    assert_eq!(names(&target), ["dati.txt", "evil.sh", "nota.txt"]);
+}
+
+#[test]
+fn a_missing_file_is_a_runtime_error() {
+    for command in ["render", "verify", "attachments"] {
+        let output = on_file(command, Path::new("non-esiste.xml"), &[]);
+        assert_eq!(code(&output), 1, "{command}");
+        assert!(
+            err(&output).contains("Impossibile leggere il file"),
+            "{}",
+            err(&output)
+        );
+    }
+}
+
+#[test]
+fn help_is_in_italian() {
+    let commands: [&[&str]; 6] = [
+        &["--help"],
+        &["scan", "--help"],
+        &["list", "--help"],
+        &["render", "--help"],
+        &["verify", "--help"],
+        &["attachments", "-h"],
+    ];
+    for args in commands {
+        let output = invoice(args);
+        assert_eq!(code(&output), 0);
+        let text = out(&output);
+        assert!(text.contains("Uso: invoice"), "{text}");
+        assert!(text.contains("Opzioni:"), "{text}");
+        assert!(text.contains("Mostra questo aiuto"), "{text}");
+        for english in [
+            "Usage",
+            "Options",
+            "Arguments",
+            "Commands:",
+            "Print ",
+            "[default",
+            "possible values",
+            "[OPTIONS]",
+            "COMMAND",
+        ] {
+            assert!(!text.contains(english), "{english}: {text}");
+        }
+    }
+    let root = out(&invoice(&["--help"]));
+    assert!(root.contains("Comandi:"));
+    assert!(root.contains("Codici di uscita:"), "{root}");
+    assert!(root.contains("70"));
+    let render = out(&invoice(&["render", "--help"]));
+    assert!(render.contains("non esegua script"), "{render}");
+}
+
+#[test]
+fn usage_errors_are_in_italian_and_exit_with_2() {
+    let cases: [(&[&str], &str); 8] = [
+        (&[], "Uso: invoice"),
+        (&["boh"], "Comando non riconosciuto: 'boh'."),
+        (&["verify"], "Mancano argomenti obbligatori"),
+        (
+            &["verify", "x", "--boh"],
+            "Argomento non riconosciuto: '--boh'.",
+        ),
+        (&["list", "x", "--month", "13"], "Valore non valido '13'"),
+        (&["list", "x", "--limit"], "Manca il valore"),
+        (
+            &["list", "x", "--flagged", "--unflagged"],
+            "non può essere usata insieme",
+        ),
+        (
+            &["render", "x", "--view", "boh"],
+            "Valori ammessi: semplificata, completa, ministeriale.",
+        ),
+    ];
+    for (args, expected) in cases {
+        let output = invoice(args);
+        assert_eq!(code(&output), 2, "{args:?}");
+        assert!(
+            err(&output).contains(expected),
+            "{args:?}: {}",
+            err(&output)
+        );
+        for english in ["error:", "Usage", "For more information"] {
+            assert!(!err(&output).contains(english), "{}", err(&output));
+        }
+    }
+}
+
+#[test]
+fn error_messages_have_no_control_characters() {
+    let hostile = "a\u{1b}[31m\nb";
+    for args in [
+        &["verify", hostile][..],
+        &["verify", "x", hostile],
+        &[hostile],
+    ] {
+        let message = err(&invoice(args));
+        assert_eq!(message.lines().count(), 1, "{message:?}");
+        assert!(message.contains("a??b"), "{message:?}");
+        assert!(!message.contains('\u{1b}'), "{message:?}");
+    }
+}
+
+/// The trigger exists in debug builds only.
+#[cfg(debug_assertions)]
+#[test]
+fn a_panic_prints_a_fixed_line() {
+    let output = Command::new(cargo_bin("invoice"))
+        .args(["verify", "x"])
+        .env("INVOICE_TEST_PANIC", "contenuto riservato")
+        .output()
+        .unwrap();
+    assert_eq!(code(&output), 70);
+    assert_eq!(err(&output), "Errore interno imprevisto.\n");
+    assert!(out(&output).is_empty());
 }
