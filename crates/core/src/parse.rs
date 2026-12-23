@@ -1,14 +1,13 @@
 //! Reads FatturaPA XML. Elements are matched by local name, so any namespace
 //! prefix is accepted.
 
-use std::borrow::Cow;
 use std::sync::Arc;
 
 use chrono::NaiveDate;
-use encoding_rs::{Encoding, UTF_8};
 use roxmltree::{Document, Node, ParsingOptions};
 
 use crate::model::{DocFormat, InvoiceSummary, Party};
+use crate::text::decode;
 
 const XMLDSIG_NS: &str = "http://www.w3.org/2000/09/xmldsig#";
 pub(crate) const BODY: &str = "FatturaElettronicaBody";
@@ -130,42 +129,6 @@ fn with_utf8_declaration(text: &str) -> Vec<u8> {
         None => text,
     };
     format!(r#"<?xml version="1.0" encoding="UTF-8"?>{content}"#).into_bytes()
-}
-
-/// Decodes according to the BOM or, failing that, the XML declaration.
-pub(crate) fn decode(xml: &[u8]) -> Result<Cow<'_, str>, ParseError> {
-    let (encoding, bom_length) = match Encoding::for_bom(xml) {
-        Some(found) => found,
-        None => (declared_encoding(xml)?, 0),
-    };
-    encoding
-        .decode_without_bom_handling_and_without_replacement(&xml[bom_length..])
-        .ok_or_else(|| {
-            ParseError::Malformed(format!("caratteri non validi per {}", encoding.name()))
-        })
-}
-
-fn declared_encoding(xml: &[u8]) -> Result<&'static Encoding, ParseError> {
-    let Some(label) = encoding_label(xml) else {
-        return Ok(UTF_8);
-    };
-    Encoding::for_label(label)
-        .ok_or_else(|| ParseError::Malformed("codifica non supportata".into()))
-}
-
-/// The value of `encoding="…"` in the XML declaration, if any.
-fn encoding_label(xml: &[u8]) -> Option<&[u8]> {
-    let declaration = xml.strip_prefix(b"<?xml ")?;
-    let end = declaration.iter().position(|&b| b == b'>')?;
-    let declaration = &declaration[..end];
-    let key = b"encoding";
-    let at = declaration.windows(key.len()).position(|w| w == key)?;
-    let value = declaration[at + key.len()..]
-        .trim_ascii_start()
-        .strip_prefix(b"=")?
-        .trim_ascii_start();
-    let (&quote, value) = value.split_first()?;
-    value.split(|&b| b == quote).next()
 }
 
 /// Parses with DTDs refused, which rules out entity expansion and XXE.

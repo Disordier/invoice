@@ -14,6 +14,7 @@ use der::{Any, Decode, Tag, Tagged};
 
 use crate::ber;
 use crate::model::Container;
+use crate::text::{is_xml, without_padding};
 
 const ID_SIGNED_DATA: ObjectIdentifier = ObjectIdentifier::new_unwrap("1.2.840.113549.1.7.2");
 const ID_TIMESTAMPED_DATA: ObjectIdentifier =
@@ -131,11 +132,6 @@ pub(crate) fn walk(
     Err(unsupported(TOO_DEEP))
 }
 
-fn is_xml(data: &[u8]) -> bool {
-    let data = data.strip_prefix(b"\xEF\xBB\xBF").unwrap_or(data);
-    data.trim_ascii_start().starts_with(b"<")
-}
-
 /// The rest of the name, if it ends as that of an envelope.
 fn without_envelope_extension(name: &str) -> Option<&str> {
     let (stem, extension) = name.rsplit_once('.')?;
@@ -160,14 +156,6 @@ fn as_der(data: &[u8]) -> Option<Cow<'_, [u8]>> {
         .collect();
     let decoded = STANDARD.decode(base64).ok()?;
     (decoded.first() == Some(&DER_SEQUENCE)).then_some(Cow::Owned(decoded))
-}
-
-/// `data` without the white space and NUL bytes at its end, which mail and
-/// download tools may add to a file.
-fn without_padding(data: &[u8]) -> &[u8] {
-    let is_padding = |b: &u8| b.is_ascii_whitespace() || *b == 0;
-    let end = data.iter().rposition(|b| !is_padding(b));
-    &data[..end.map_or(0, |last| last + 1)]
 }
 
 /// Opens one envelope. Padding after it is ignored, any other data is an error.

@@ -7,13 +7,14 @@ use super::certificate::{Certificate, readable_name, unknown_name};
 use super::{SignatureInfo, SignatureKind, not_verified};
 use crate::ber::{self, elements};
 use crate::parse::{self, child, children, text_of};
+use crate::text::decode;
 
 const XMLDSIG_NS: &str = "http://www.w3.org/2000/09/xmldsig#";
 const XADES: &str = "verifica XAdES non disponibile in questa versione";
 
 /// The signatures embedded in the XML; `None` if it cannot be parsed.
 pub(super) fn xades_signatures(xml: &[u8]) -> Option<Vec<SignatureInfo>> {
-    let text = parse::decode(xml).ok()?;
+    let text = decode(xml).ok()?;
     let document = parse::parse_document(&text).ok()?;
     let signatures = document
         .descendants()

@@ -11,6 +11,7 @@ mod parse;
 mod render;
 mod save;
 mod scan;
+mod text;
 mod unwrap;
 mod verify;
 

@@ -10,7 +10,8 @@ use base64::engine::general_purpose::{GeneralPurpose, PAD_INDIFFERENT};
 use roxmltree::Node;
 use zip::{CompressionMethod, ZipArchive};
 
-use crate::parse::{BODY, ParseError, child, children, decode, format_of, parse_document, text_of};
+use crate::parse::{BODY, ParseError, child, children, format_of, parse_document, text_of};
+use crate::text::decode;
 
 /// Largest size a compressed attachment may expand to.
 const MAX_DECOMPRESSED: u64 = 200 * 1024 * 1024;
