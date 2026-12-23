@@ -19,7 +19,7 @@ use html5ever::driver::Parser;
 use html5ever::serialize::{HtmlSerializer, Serializer};
 use html5ever::tendril::{StrTendril, TendrilSink};
 use html5ever::tree_builder::{ElementFlags, NodeOrText, QuirksMode, TreeSink};
-use html5ever::{Attribute, LocalName, QualName, local_name, ns, parse_fragment};
+use html5ever::{Attribute, LocalName, ParseOpts, QualName, local_name, ns, parse_fragment};
 
 // The largest page of a real invoice seen so far is under 200 kB, with less than
 // 30 levels.
@@ -30,8 +30,13 @@ const MAX_SIZE: usize = 16 << 20;
 const MAX_DEPTH: usize = 512;
 /// Elements and pieces of text. A few bytes can open again hundreds of elements.
 const MAX_NODES: usize = 1 << 20;
-/// How much is read, in bytes, between two checks of the limits.
-const STEP: usize = 1024;
+/// Attributes of all the elements, and of one: the parser compares those of an
+/// element with those of each one still open.
+const MAX_ATTRIBUTES: usize = 1 << 20;
+const MAX_ATTRIBUTES_OF_ONE: usize = 64;
+/// How much is read, in bytes, between two checks of the limits. A tag of a few
+/// bytes can copy as many attributes as [`MAX_DEPTH`] elements have.
+const STEP: usize = 64;
 
 #[rustfmt::skip]
 const ELEMENTS: [&str; 77] = [
@@ -90,23 +95,38 @@ pub(crate) fn sanitize(html: &str, deadline: Instant) -> Result<String, Unfit> {
 
 /// Parses the page a step at a time, because the parser cannot be stopped.
 fn read(html: &str, deadline: Instant) -> Result<Vec<Node>, Unfit> {
-    if html.len() > MAX_SIZE {
-        return Err(Unfit::TooLarge);
+    let mut parser = parser();
+    if feed(&mut parser, html, deadline) {
+        Ok(parser.finish())
+    } else {
+        Err(Unfit::TooLarge)
     }
+}
+
+fn parser() -> Parser<Tree> {
     let context = QualName::new(None, ns!(html), local_name!("div"));
-    let options = Default::default();
-    let mut parser: Parser<Tree> =
-        parse_fragment(Tree::default(), options, context, Vec::new(), false);
-    let mut rest = html;
+    let mut options = ParseOpts::default();
+    // It would do it at each step.
+    options.tokenizer.discard_bom = false;
+    parse_fragment(Tree::default(), options, context, Vec::new(), false)
+}
+
+/// Whether the page is within the limits.
+fn feed(parser: &mut Parser<Tree>, html: &str, deadline: Instant) -> bool {
+    if html.len() > MAX_SIZE {
+        return false;
+    }
+    // The mark of the order of the bytes.
+    let mut rest = html.strip_prefix('\u{feff}').unwrap_or(html);
     while !rest.is_empty() {
         let (step, after) = rest.split_at(rest.floor_char_boundary(STEP));
         parser.process(step.into());
         rest = after;
         if parser.tokenizer.sink.sink.too_large.get() || Instant::now() > deadline {
-            return Err(Unfit::TooLarge);
+            return false;
         }
     }
-    Ok(parser.finish())
+    true
 }
 
 enum Visit {
@@ -237,13 +257,25 @@ const DOCUMENT: usize = 0;
 /// What the parser builds: the nodes are known by their position.
 struct Tree {
     nodes: RefCell<Vec<Node>>,
+    /// How many attributes the parser has given, with their size in bytes. The
+    /// refused ones too: the parser copies them all for each element it opens
+    /// again.
+    attributes: Cell<usize>,
+    attribute_bytes: Cell<usize>,
     too_large: Cell<bool>,
+    /// The elements as they come from the parser.
+    #[cfg(test)]
+    seen: RefCell<Vec<(QualName, Vec<Attribute>)>>,
 }
 
 impl Default for Tree {
     fn default() -> Tree {
         let tree = Tree {
             nodes: RefCell::default(),
+            attributes: Cell::new(0),
+            attribute_bytes: Cell::new(0),
+            #[cfg(test)]
+            seen: RefCell::default(),
             too_large: Cell::new(false),
         };
         tree.add(no_name(), Data::Document);
@@ -270,6 +302,17 @@ impl Tree {
             self.too_large.set(true);
         }
         nodes.len() - 1
+    }
+
+    fn count(&self, attributes: &[Attribute]) {
+        let size = |a: &Attribute| a.name.local.len() + a.value.len();
+        let count = self.attributes.get() + attributes.len();
+        let bytes = self.attribute_bytes.get() + attributes.iter().map(size).sum::<usize>();
+        self.attributes.set(count);
+        self.attribute_bytes.set(bytes);
+        if attributes.len() > MAX_ATTRIBUTES_OF_ONE || count > MAX_ATTRIBUTES || bytes > MAX_SIZE {
+            self.too_large.set(true);
+        }
     }
 
     /// Puts `child` in `parent`, at the end or before one of its children.
@@ -326,6 +369,11 @@ impl TreeSink for Tree {
         mut attributes: Vec<Attribute>,
         flags: ElementFlags,
     ) -> usize {
+        #[cfg(test)]
+        self.seen
+            .borrow_mut()
+            .push((name.clone(), attributes.clone()));
+        self.count(&attributes);
         // Now, so that they do not take up memory.
         attributes.retain(|attribute| is_allowed(&name, attribute));
         attributes.shrink_to_fit();
@@ -402,31 +450,4 @@ impl TreeSink for Tree {
 }
 
 #[cfg(test)]
-mod tests {
-    use std::time::Duration;
-
-    use super::*;
-
-    fn try_page(html: &str) -> Result<String, Unfit> {
-        sanitize(html, Instant::now() + Duration::from_secs(60))
-    }
-
-    #[test]
-    fn a_page_has_limits() {
-        assert!(try_page(&"a ".repeat(1 << 20)).is_ok());
-        // Too much to read.
-        assert_eq!(try_page(&"a".repeat(MAX_SIZE + 1)), Err(Unfit::TooLarge));
-        // Too much to write.
-        let escaped = "&".repeat(MAX_SIZE / 4);
-        assert_eq!(try_page(&escaped), Err(Unfit::TooLarge));
-        // The parser opens again the elements left open, in each paragraph.
-        let open: String = (0..400).map(|i| format!("<b id={i}>")).collect();
-        let page = format!("<p>{open}{}", "<p>x".repeat(10_000));
-        assert_eq!(try_page(&page), Err(Unfit::TooLarge));
-    }
-
-    #[test]
-    fn a_page_has_the_time_that_is_left() {
-        assert_eq!(sanitize("<p>x</p>", Instant::now()), Err(Unfit::TooLarge));
-    }
-}
+mod tests;

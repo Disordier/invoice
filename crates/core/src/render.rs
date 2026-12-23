@@ -92,7 +92,7 @@ pub fn render(xml: &[u8], body_index: Option<u32>, view: &View) -> Result<String
     };
     on_engine_thread(|| {
         let deadline = Instant::now() + TIMEOUT;
-        let page = transform(&xml, &stylesheet)?;
+        let page = transform(&xml, &stylesheet, deadline)?;
         match view {
             View::Semplificata | View::Completa => Ok(page),
             View::Custom(_) => sanitize(&page, deadline).map_err(|unfit| {
@@ -147,7 +147,7 @@ fn on_engine_thread<T: Send>(
     })
 }
 
-fn transform(xml: &[u8], xsl: &[u8]) -> Result<String, RenderError> {
+fn transform(xml: &[u8], xsl: &[u8], deadline: Instant) -> Result<String, RenderError> {
     // The engine's own messages are in English and may quote the invoice.
     let failed =
         || RenderError::Transform("il foglio di stile non è applicabile a questa fattura".into());
@@ -158,7 +158,7 @@ fn transform(xml: &[u8], xsl: &[u8]) -> Result<String, RenderError> {
     let options = parse_options(xml);
     let source = parse(xml, names, &options).map_err(|_| failed())?;
     let limits = Limits {
-        timeout: Some(TIMEOUT),
+        timeout: Some(deadline.saturating_duration_since(Instant::now())),
         stack: Some(STACK_LIMIT),
         ..Limits::default()
     };
@@ -287,7 +287,12 @@ mod tests {
         ];
         for invoice in invoices {
             for sheet in [synthetic, &odd, simple, complete] {
-                let raw = transform(&to_utf8(invoice).unwrap(), sheet.as_bytes()).unwrap();
+                let raw = transform(
+                    &to_utf8(invoice).unwrap(),
+                    sheet.as_bytes(),
+                    Instant::now() + TIMEOUT,
+                )
+                .unwrap();
                 let clean = render(invoice, None, &View::Custom(sheet.into())).unwrap();
                 assert_eq!(words(&clean), words(&raw));
             }

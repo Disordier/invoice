@@ -144,9 +144,11 @@ e l'indirizzo può contenere dati della fattura. Per `View::Custom` il risultato
 - se non resta testo, `render` dà errore.
 
 Il parser impiega un tempo che cresce con il quadrato della profondità, e poche righe di foglio possono produrre una pagina
-enorme. Perciò legge 1 KiB alla volta e fra un passo e l'altro si controllano i limiti: 16 MiB letti e altrettanti scritti,
-512 livelli, 2^20 nodi, e i 20 secondi che valgono per trasformazione e pulizia insieme. Oltre, `render` dà errore. La pagina
-più grande vista di una fattura vera sta sotto i 200 kB e i 30 livelli.
+enorme. Perciò legge 64 byte alla volta e fra un passo e l'altro si controllano i limiti: 16 MiB letti e altrettanti scritti,
+512 livelli, 2^20 nodi, 2^20 attributi (64 per elemento, 16 MiB in tutto) e la scadenza di 20 secondi, comune a
+trasformazione e pulizia. Gli attributi si contano tutti, anche quelli scartati: il parser li copia ogni volta che riapre un
+elemento di formattazione rimasto aperto. Oltre i limiti, `render` dà errore.
+La pagina più grande vista di una fattura vera sta sotto i 200 kB e i 30 livelli.
 
 Il crate `ammonia`, usato all'inizio, è stato tolto: elimina con il testo ogni elemento HTML che ha il nome di uno SVG o
 MathML (`<text>`, `<line>`, `<list>`, `<min>`…), non si può configurare diversamente né interrompere. Con lui escono dal
