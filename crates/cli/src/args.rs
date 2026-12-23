@@ -127,7 +127,11 @@ pub struct ListArgs {
     pub offset: u32,
     #[arg(long, help = "Scrive il risultato in formato JSON")]
     pub json: bool,
-    #[arg(long, help = "Elenca i file saltati per errori in questa scansione")]
+    #[arg(
+        long,
+        help = "Elenca i file saltati per errori: solo quelli incontrati leggendo, \
+                in questa esecuzione, file nuovi o modificati"
+    )]
     pub errors: bool,
 }
 
@@ -159,7 +163,7 @@ pub struct RenderArgs {
         short,
         long,
         value_name = "FILE",
-        help = "Scrive l'HTML in un file invece che a video"
+        help = "Scrive l'HTML in un file; senza, l'output va rediretto"
     )]
     pub output: Option<PathBuf>,
     #[arg(long, help = "Sovrascrive il file di --output, se esiste")]

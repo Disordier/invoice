@@ -5,7 +5,7 @@ use std::io::{self, Write};
 use std::ops::ControlFlow;
 use std::path::{Path, PathBuf};
 
-use directories::BaseDirs;
+use etcetera::base_strategy::{BaseStrategy, choose_native_strategy};
 use invoice_core::{DocFormat, Filter, Index, Party, Row, ScanReport, doc_type_label, scan};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
@@ -41,6 +41,15 @@ pub fn list_command(args: &ListArgs, out: &mut dyn Write) -> Result<u8, Failure>
     let rows = index
         .query(&filter, args.limit, args.offset)
         .map_err(|e| Failure::runtime(e.to_string()))?;
+    let matching = index
+        .count(&filter)
+        .map_err(|e| Failure::runtime(e.to_string()))?;
+    if u64::from(args.offset) + (rows.len() as u64) < matching {
+        warn(&format!(
+            "Righe mostrate: {} di {matching} corrispondenti (vedi --limit e --offset).",
+            rows.len()
+        ));
+    }
     if args.json {
         let rows: Value = rows.iter().map(row_json).collect();
         writeln!(out, "{}", terminal::json(&rows))?;
@@ -65,10 +74,10 @@ fn scanned_index(args: &ScanArgs) -> Result<(Index, ScanReport), Failure> {
     let db = match &args.db {
         Some(db) => db.clone(),
         None => {
-            let dirs = BaseDirs::new().ok_or_else(|| {
+            let dirs = choose_native_strategy().map_err(|_| {
                 Failure::runtime("Cartella dei dati utente non trovata: usare --db.")
             })?;
-            default_db(dirs.data_dir(), &args.folder).map_err(|_| unreadable())?
+            default_db(&dirs.data_dir(), &args.folder).map_err(|_| unreadable())?
         }
     };
     let failed = || Failure::runtime(format!("Impossibile usare l'indice «{}».", db.display()));

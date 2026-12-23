@@ -1,7 +1,7 @@
 //! The `render` command.
 
 use std::fs::{self, OpenOptions};
-use std::io::{ErrorKind, Write};
+use std::io::{ErrorKind, IsTerminal, Write};
 use std::path::Path;
 
 use invoice_core::{View, render};
@@ -13,7 +13,13 @@ const NEEDS_OFFICIAL: &str = "La vista ministeriale richiede il foglio di stile 
     che non è incluso nel programma: scaricarlo dal sito dell'Agenzia delle Entrate \
     e indicarlo con --xsl <file>.";
 
+const NOT_ON_TERMINAL: &str = "L'HTML non viene scritto sul terminale: \
+    usare -o <file> oppure redirigere l'output.";
+
 pub fn command(args: &RenderArgs, out: &mut dyn Write) -> Result<u8, Failure> {
+    if would_flood_the_terminal(args.output.as_deref(), std::io::stdout().is_terminal()) {
+        return Err(Failure::usage(NOT_ON_TERMINAL));
+    }
     let view = view(args.view.as_deref(), args.xsl.as_deref())?;
     let xml = document::xml(&args.file)?;
     let body = document::body_index(&xml, args.body)?;
@@ -23,6 +29,11 @@ pub fn command(args: &RenderArgs, out: &mut dyn Write) -> Result<u8, Failure> {
         None => out.write_all(html.as_bytes())?,
     }
     Ok(0)
+}
+
+/// Markup built from an invoice goes to a file or to another program.
+fn would_flood_the_terminal(output: Option<&Path>, stdout_is_terminal: bool) -> bool {
+    output.is_none() && stdout_is_terminal
 }
 
 fn view(name: Option<&str>, xsl: Option<&Path>) -> Result<View, Failure> {
@@ -60,4 +71,18 @@ fn save(path: &Path, bytes: &[u8], force: bool) -> Result<(), Failure> {
         let _ = fs::remove_file(path);
         failed()
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn html_is_never_dumped_on_a_terminal() {
+        let file = Some(Path::new("out.html"));
+        assert!(would_flood_the_terminal(None, true));
+        assert!(!would_flood_the_terminal(None, false));
+        assert!(!would_flood_the_terminal(file, true));
+        assert!(!would_flood_the_terminal(file, false));
+    }
 }

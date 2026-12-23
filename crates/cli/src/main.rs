@@ -21,7 +21,7 @@ use terminal::{Out, clean, warn};
 const RUNTIME_ERROR: u8 = 1;
 const USAGE_ERROR: u8 = 2;
 const NOT_VALID: u8 = 3;
-const INTERNAL_ERROR: i32 = 70;
+const INTERNAL_ERROR: u8 = 70;
 
 /// Why a command stopped; the message is for the user.
 struct Failure {
@@ -54,25 +54,39 @@ impl From<std::io::Error> for Failure {
 
 fn main() -> ExitCode {
     // A panic message may quote an invoice: it must never reach the terminal.
-    std::panic::set_hook(Box::new(|_| {
+    // The hook does nothing else, so that a panic on a thread of the library
+    // still becomes its error.
+    std::panic::set_hook(Box::new(|_| {}));
+    let code = std::panic::catch_unwind(command_line).unwrap_or_else(|_| {
         warn("Errore interno imprevisto.");
-        std::process::exit(INTERNAL_ERROR);
-    }));
+        INTERNAL_ERROR
+    });
+    ExitCode::from(code)
+}
+
+/// The whole program, returning its exit code.
+fn command_line() -> u8 {
     #[cfg(debug_assertions)]
     if let Ok(message) = std::env::var("INVOICE_TEST_PANIC") {
         panic!("{message}");
+    }
+    // Stands for the XSLT thread of the library, which is joined and handled.
+    #[cfg(debug_assertions)]
+    if let Ok(message) = std::env::var("INVOICE_TEST_THREAD_PANIC") {
+        assert!(
+            std::thread::spawn(move || panic!("{message}"))
+                .join()
+                .is_err()
+        );
     }
 
     let mut out = BufWriter::new(Out::new(std::io::stdout().lock()));
     let result = run(std::env::args_os().collect(), &mut out)
         .and_then(|code| Ok(out.flush().map(|()| code)?));
-    match result {
-        Ok(code) => ExitCode::from(code),
-        Err(failure) => {
-            warn(&clean(&failure.message));
-            ExitCode::from(failure.code)
-        }
-    }
+    result.unwrap_or_else(|failure| {
+        warn(&clean(&failure.message));
+        failure.code
+    })
 }
 
 fn run(arguments: Vec<OsString>, out: &mut dyn Write) -> Result<u8, Failure> {

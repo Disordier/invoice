@@ -134,6 +134,31 @@ fn list_filters_and_pages() {
 }
 
 #[test]
+fn list_says_when_the_limit_cuts_the_result() {
+    let folder = Folder::standard();
+    let cut = |extra: &[&str]| {
+        let output = folder.run("list", extra);
+        assert_eq!(code(&output), 0, "{}", err(&output));
+        err(&output)
+            .lines()
+            .find(|l| l.starts_with("Righe mostrate"))
+            .map(str::to_owned)
+    };
+    assert_eq!(
+        cut(&["--limit", "2"]).as_deref(),
+        Some("Righe mostrate: 2 di 5 corrispondenti (vedi --limit e --offset).")
+    );
+    // The total is that of the filter, not of the index.
+    assert_eq!(
+        cut(&["--limit", "1", "--text", "42", "--json"]).as_deref(),
+        Some("Righe mostrate: 1 di 2 corrispondenti (vedi --limit e --offset).")
+    );
+    assert_eq!(cut(&["--limit", "5"]), None);
+    assert_eq!(cut(&["--limit", "2", "--offset", "4"]), None);
+    assert_eq!(cut(&[]), None);
+}
+
+#[test]
 fn list_as_json() {
     let folder = Folder::standard();
     let output = folder.run("list", &["--json"]);
@@ -499,6 +524,8 @@ fn help_is_in_italian() {
     assert!(root.contains("Comandi:"));
     assert!(root.contains("Codici di uscita:"), "{root}");
     assert!(root.contains("70"));
+    let list = out(&invoice(&["list", "--help"]));
+    assert!(list.contains("file nuovi o modificati"), "{list}");
     let render = out(&invoice(&["render", "--help"]));
     assert!(render.contains("non esegua script"), "{render}");
 }
@@ -565,4 +592,21 @@ fn a_panic_prints_a_fixed_line() {
     assert_eq!(code(&output), 70);
     assert_eq!(err(&output), "Errore interno imprevisto.\n");
     assert!(out(&output).is_empty());
+}
+
+/// The library turns the panic of its own threads into an error: the process
+/// must go on, and the panic message must not show.
+#[cfg(debug_assertions)]
+#[test]
+fn a_handled_panic_on_another_thread_is_silent_and_not_fatal() {
+    let output = Command::new(cargo_bin("invoice"))
+        .args(["verify", "non-esiste.xml"])
+        .env("INVOICE_TEST_THREAD_PANIC", "contenuto riservato")
+        .output()
+        .unwrap();
+    assert_eq!(code(&output), 1);
+    assert_eq!(
+        err(&output),
+        "Impossibile leggere il file «non-esiste.xml».\n"
+    );
 }

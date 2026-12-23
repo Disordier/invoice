@@ -11,7 +11,7 @@ path = "src/main.rs"
 [dependencies]
 chrono = { version = "0.4.46", default-features = false, features = ["std"] }
 clap = { version = "4", features = ["derive"] }
-directories = "6.0.0"
+etcetera = "0.11.0"
 invoice-core = { version = "0.1.0", path = "../core" }
 serde_json = "1.0.157"
 sha2 = "0.11.3"
