@@ -6,7 +6,19 @@ import { listen } from '@tauri-apps/api/event';
 import type { Api, AppError, ScanProgress, ScanReport } from './types';
 
 /** The commands that the backend has: a new one is to be added here. */
-const SERVED: ReadonlySet<string> = new Set(['app_info']);
+const SERVED: ReadonlySet<string> = new Set([
+  'app_info',
+  'library_state',
+  'open_folder',
+  'start_scan',
+  'cancel_scan',
+  'scan_errors',
+  'list_invoices',
+  'years',
+  'months',
+  'facets',
+  'set_flag',
+]);
 
 function isAppError(error: unknown): error is AppError {
   return typeof error === 'object' && error !== null && 'code' in error && 'message' in error;

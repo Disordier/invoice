@@ -15,7 +15,7 @@ afterEach(() => {
 });
 
 test('a command that the backend does not have yet is refused', async () => {
-  await expect(api.listInvoices({}, 0, 50)).rejects.toMatchObject({ code: 'non_disponibile' });
+  await expect(api.stylesheets()).rejects.toMatchObject({ code: 'non_disponibile' });
   expect(invoke).not.toHaveBeenCalled();
 });
 

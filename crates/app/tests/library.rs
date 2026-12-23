@@ -1,0 +1,721 @@
+use std::fs;
+use std::hash::{DefaultHasher, Hash, Hasher};
+use std::path::{Path, PathBuf};
+use std::sync::Mutex;
+use std::sync::mpsc::{Receiver, Sender, channel};
+use std::time::{Duration, Instant};
+
+use invoice_app::backend::{
+    AppError, Backend, Event, FacetKind, Filter, InvoicePage, Row, ScanReport,
+};
+use invoice_core::{Index, IndexError, Store};
+use serde_json::json;
+use tempfile::{TempDir, tempdir};
+
+#[allow(dead_code)]
+#[path = "../../core/tests/common/load_gen.rs"]
+mod load_gen;
+
+/// How long to wait for what must happen sooner or later.
+const PATIENCE: Duration = Duration::from_secs(60);
+
+const FIXTURES: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../core/tests/fixtures");
+
+/// A temporary folder with the invoices in `fatture` and the application's data
+/// in `dati`.
+struct Lab {
+    temp: TempDir,
+}
+
+/// A backend with what it says. Fields are dropped in this order: the gate must
+/// open before the backend waits for its scan.
+struct App {
+    /// Each `ScanProgress` waits for a message here, until this is dropped.
+    gate: Option<Sender<()>>,
+    backend: Backend,
+    events: Receiver<Event>,
+}
+
+impl Lab {
+    fn empty() -> Lab {
+        let lab = Lab {
+            temp: tempdir().unwrap(),
+        };
+        fs::create_dir(lab.root()).unwrap();
+        fs::create_dir(lab.temp.path().join("dati")).unwrap();
+        lab
+    }
+
+    /// Four files with six invoices, one that is not an invoice, a broken one.
+    fn with_fixtures() -> Lab {
+        let lab = Lab::empty();
+        for (fixture, path) in [
+            ("ordinaria.xml", "ordinaria.xml"),
+            ("lotto.xml", "2026/lotto.xml"),
+            ("semplificata.xml", "2026/semplificata.xml"),
+            ("ordinaria.xml.p7m", "PEC/ordinaria.xml.p7m"),
+            ("metadati_MT.xml", "metadati_MT.xml"),
+            ("rotto.xml", "rotto.xml"),
+        ] {
+            copy_fixture(fixture, &lab.root().join(path));
+        }
+        lab
+    }
+
+    fn with_many(files: usize) -> Lab {
+        let lab = Lab::empty();
+        load_gen::write(&lab.root(), files).unwrap();
+        lab
+    }
+
+    fn root(&self) -> PathBuf {
+        self.temp.path().join("fatture")
+    }
+
+    fn app(&self) -> App {
+        let mut app = self.gated();
+        app.gate = None;
+        app
+    }
+
+    fn gated(&self) -> App {
+        let data = self.temp.path().join("dati");
+        let store = Store::open(&data.join("app.sqlite")).unwrap();
+        let backend =
+            Backend::with_indexes(store, Box::new(move |folder| index_path(&data, folder)));
+        let (gate, gate_receiver) = channel();
+        let gate_receiver = Mutex::new(gate_receiver);
+        let (sender, events) = channel();
+        backend.set_events(Box::new(move |event| {
+            let _ = sender.send(event.clone());
+            if let Event::ScanProgress { .. } = event {
+                let _ = gate_receiver.lock().unwrap().recv();
+            }
+        }));
+        App {
+            gate: Some(gate),
+            backend,
+            events,
+        }
+    }
+
+    fn index(&self, folder: &Path) -> Index {
+        Index::open(&index_path(&self.temp.path().join("dati"), folder).unwrap()).unwrap()
+    }
+}
+
+/// Like the default one, but in a folder of the test.
+fn index_path(data: &Path, folder: &Path) -> Result<PathBuf, IndexError> {
+    let mut hasher = DefaultHasher::new();
+    fs::canonicalize(folder)
+        .map_err(IndexError::Folder)?
+        .hash(&mut hasher);
+    Ok(data.join(format!("index-{:016x}.sqlite", hasher.finish())))
+}
+
+fn copy_fixture(fixture: &str, to: &Path) {
+    fs::create_dir_all(to.parent().unwrap()).unwrap();
+    fs::copy(Path::new(FIXTURES).join(fixture), to).unwrap();
+}
+
+fn copy_folder(from: &Path, to: &Path) {
+    fs::create_dir(to).unwrap();
+    for entry in fs::read_dir(from).unwrap() {
+        let entry = entry.unwrap();
+        let target = to.join(entry.file_name());
+        if entry.file_type().unwrap().is_dir() {
+            copy_folder(&entry.path(), &target);
+        } else {
+            fs::copy(entry.path(), target).unwrap();
+        }
+    }
+}
+
+impl App {
+    fn open(&self, folder: &Path) {
+        self.backend.open_folder(folder.to_str().unwrap()).unwrap();
+    }
+
+    fn next(&self) -> Event {
+        self.events.recv_timeout(PATIENCE).expect("no event")
+    }
+
+    fn wait_progress(&self) {
+        while !matches!(self.next(), Event::ScanProgress { .. }) {}
+    }
+
+    /// Waits for the end of a scan, and that the interface is told to reload.
+    fn wait_finished(&self) -> ScanReport {
+        let report = loop {
+            if let Event::ScanFinished(report) = self.next() {
+                break report;
+            }
+        };
+        assert_eq!(self.next(), Event::LibraryChanged);
+        report
+    }
+
+    fn list(&self, filter: Filter) -> InvoicePage {
+        self.backend.list_invoices(filter, 0, 50).unwrap()
+    }
+
+    fn flagged(&self) -> u64 {
+        let filter = Filter {
+            flagged: Some(true),
+            ..Filter::default()
+        };
+        self.list(filter).total
+    }
+
+    fn row(&self, file_name: &str) -> Row {
+        let rows = self.list(Filter::default()).rows;
+        rows.into_iter().find(|r| r.file_name == file_name).unwrap()
+    }
+
+    /// Everything said until the backend is gone, its threads included.
+    fn close(self) -> Vec<Event> {
+        let App {
+            gate,
+            backend,
+            events,
+        } = self;
+        drop(gate);
+        drop(backend);
+        // Ends only when nobody can say anything more.
+        events.iter().collect()
+    }
+}
+
+fn code<T: std::fmt::Debug>(result: Result<T, AppError>) -> &'static str {
+    result.unwrap_err().code
+}
+
+#[test]
+fn apre_e_scandisce() {
+    let lab = Lab::with_fixtures();
+    let app = lab.app();
+    let state = app.backend.library_state();
+    assert_eq!(json!(state), json!({ "scanning": false }));
+    assert_eq!(
+        code(app.backend.list_invoices(Filter::default(), 0, 50)),
+        "nessuna_cartella"
+    );
+    assert_eq!(code(app.backend.start_scan()), "nessuna_cartella");
+    app.backend.cancel_scan();
+
+    app.open(&lab.root());
+    let report = app.wait_finished();
+    assert_eq!(
+        json!(report),
+        json!({ "added": 4, "updated": 0, "removed": 0, "unchanged": 0,
+                "notInvoices": 1, "errors": 1, "interrupted": false })
+    );
+    assert!(!app.backend.library_state().scanning);
+
+    let page = app.list(Filter::default());
+    assert_eq!((page.total, page.rows.len()), (6, 6));
+    let batch: Vec<&Row> = page
+        .rows
+        .iter()
+        .filter(|row| row.file_name == "lotto.xml")
+        .collect();
+    assert_eq!(batch.len(), 3);
+    assert!(batch.iter().all(|row| row.body_count == 3));
+    assert!(batch.iter().all(|row| row.path == "2026/lotto.xml"));
+    let ordinary = app.row("ordinaria.xml");
+    assert_eq!(ordinary.doc_type_title.as_deref(), Some("Fattura"));
+    assert!(!ordinary.signed && !ordinary.from_pec);
+    let signed = app.row("ordinaria.xml.p7m");
+    assert!(signed.signed && signed.from_pec);
+
+    let page = app
+        .backend
+        .list_invoices(Filter::default(), 3, 5000)
+        .unwrap();
+    assert_eq!((page.total, page.rows.len()), (6, 3));
+
+    let errors = app.backend.scan_errors().unwrap();
+    assert_eq!(errors.len(), 1);
+    assert_eq!(errors[0].path, "rotto.xml");
+    assert!(!errors[0].message.is_empty());
+}
+
+/// The keys are those of `Row` in `ui/src/lib/types.ts`.
+#[test]
+fn una_riga_ha_i_campi_del_contratto() {
+    let lab = Lab::with_fixtures();
+    let app = lab.app();
+    app.open(&lab.root());
+    app.wait_finished();
+
+    let mut row = app.row("ordinaria.xml");
+    row.causale = Some("c".into());
+    row.supplier.vat_id = Some("IT1".into());
+    row.supplier.tax_code = Some("CF".into());
+    let json = json!(row);
+    let keys = |value: &serde_json::Value| -> Vec<String> {
+        let mut keys: Vec<_> = value.as_object().unwrap().keys().cloned().collect();
+        keys.sort();
+        keys
+    };
+    assert_eq!(
+        keys(&json),
+        [
+            "attachments",
+            "bodyCount",
+            "causale",
+            "customer",
+            "date",
+            "docType",
+            "docTypeTitle",
+            "fileName",
+            "flagged",
+            "fromPec",
+            "id",
+            "number",
+            "path",
+            "signed",
+            "supplier",
+            "timestamped"
+        ]
+    );
+    assert_eq!(keys(&json["id"]), ["body", "hash"]);
+    assert_eq!(keys(&json["supplier"]), ["name", "taxCode", "vatId"]);
+    let date = json["date"].as_str().unwrap();
+    assert!(date.len() == 10 && date.as_bytes()[4] == b'-', "{date}");
+
+    // What is missing is left out: `undefined`, not `null`.
+    row.date = None;
+    row.causale = None;
+    row.doc_type_title = None;
+    row.supplier.vat_id = None;
+    row.supplier.tax_code = None;
+    let json = json!(row);
+    for key in ["date", "causale", "docTypeTitle"] {
+        assert!(json.get(key).is_none(), "{key}");
+    }
+    assert_eq!(keys(&json["supplier"]), ["name"]);
+
+    let filter: Filter = serde_json::from_value(json!({
+        "year": 2026, "month": 3, "supplierId": "s", "customerId": "c", "flagged": true,
+        "text": "t"
+    }))
+    .unwrap();
+    assert_eq!(filter.supplier_id.as_deref(), Some("s"));
+    assert_eq!(filter.customer_id.as_deref(), Some("c"));
+    let kinds: [FacetKind; 2] = serde_json::from_value(json!(["supplier", "customer"])).unwrap();
+    let facets = app
+        .backend
+        .facets(kinds[0], Filter::default(), None)
+        .unwrap();
+    assert_eq!(keys(&json!(facets[0])), ["count", "id", "label"]);
+}
+
+#[test]
+fn ricorda_la_cartella() {
+    let lab = Lab::with_fixtures();
+    let app = lab.app();
+    app.open(&lab.root());
+    app.wait_finished();
+    app.close();
+
+    let app = lab.gated();
+    let state = app.backend.library_state();
+    assert_eq!(state.folder.as_deref(), lab.root().to_str());
+    assert_eq!(state.folder_problem, None);
+    // The scan cannot go past its first file.
+    app.wait_progress();
+    assert_eq!(app.list(Filter::default()).total, 6);
+    assert!(app.backend.library_state().scanning);
+
+    let mut app = app;
+    app.gate = None;
+    assert_eq!(app.wait_finished().unchanged, 6);
+}
+
+#[test]
+fn cartella_sparita() {
+    let lab = Lab::with_fixtures();
+    let app = lab.app();
+    app.open(&lab.root());
+    app.wait_finished();
+    let hash = app.row("ordinaria.xml").id.hash;
+    let away = lab.temp.path().join("altrove");
+
+    // While the application is open, and then before it is.
+    fs::rename(lab.root(), &away).unwrap();
+    let missing = |app: &App| {
+        let state = app.backend.library_state();
+        assert_eq!(state.folder.as_deref(), lab.root().to_str());
+        assert!(state.folder_problem.is_some_and(|p| !p.is_empty()));
+        assert!(!state.scanning);
+        let list = app.backend.list_invoices(Filter::default(), 0, 50);
+        assert_eq!(code(list), "nessuna_cartella");
+        assert_eq!(code(app.backend.set_flag(&hash, true)), "nessuna_cartella");
+        assert_eq!(code(app.backend.start_scan()), "cartella");
+    };
+    missing(&app);
+    app.close();
+    let app = lab.app();
+    missing(&app);
+
+    // It is back: updating is enough, and the index has kept everything.
+    fs::rename(&away, lab.root()).unwrap();
+    app.backend.start_scan().unwrap();
+    assert_eq!(app.wait_finished().unchanged, 6);
+    assert_eq!(app.backend.library_state().folder_problem, None);
+    assert_eq!(app.list(Filter::default()).total, 6);
+}
+
+#[test]
+fn una_cartella_che_non_si_apre_lascia_la_precedente() {
+    let lab = Lab::with_fixtures();
+    let app = lab.app();
+    app.open(&lab.root());
+    app.wait_finished();
+    for path in ["no", "fatture/ordinaria.xml"] {
+        let path = lab.temp.path().join(path);
+        let error = app.backend.open_folder(path.to_str().unwrap()).unwrap_err();
+        assert_eq!(error.code, "cartella");
+    }
+    let state = app.backend.library_state();
+    assert_eq!(state.folder.as_deref(), lab.root().to_str());
+    assert_eq!(app.list(Filter::default()).total, 6);
+}
+
+#[test]
+fn indice_di_un_altra_cartella() {
+    let lab = Lab::with_fixtures();
+    let app = lab.app();
+    app.open(&lab.root());
+    app.wait_finished();
+    let hash = app.row("ordinaria.xml").id.hash;
+    app.backend.set_flag(&hash, true).unwrap();
+    assert_eq!(app.next(), Event::LibraryChanged);
+
+    // A copy: the first folder is still there and keeps its index.
+    let copy = lab.temp.path().join("copia");
+    copy_folder(&lab.root(), &copy);
+    app.open(&copy);
+    assert_eq!(app.wait_finished().added, 4);
+    assert_eq!(app.flagged(), 0);
+
+    // Moved, with the application open.
+    app.open(&lab.root());
+    app.wait_finished();
+    let moved = lab.temp.path().join("spostata");
+    fs::rename(lab.root(), &moved).unwrap();
+    app.open(&moved);
+    let report = app.wait_finished();
+    assert_eq!((report.added, report.unchanged), (0, 6));
+    assert_eq!(app.flagged(), 1);
+    app.close();
+
+    // Moved while it was closed.
+    let again = lab.temp.path().join("spostata ancora");
+    fs::rename(&moved, &again).unwrap();
+    let app = lab.app();
+    assert!(app.backend.library_state().folder_problem.is_some());
+    app.open(&again);
+    let report = app.wait_finished();
+    assert_eq!((report.added, report.unchanged), (0, 6));
+    assert_eq!(app.flagged(), 1);
+}
+
+/// An unplugged drive looks like a folder that was moved.
+#[test]
+fn un_altra_cartella_non_prende_l_indice_di_quella_assente() {
+    let lab = Lab::with_fixtures();
+    let app = lab.app();
+    app.open(&lab.root());
+    app.wait_finished();
+    let hash = app.row("ordinaria.xml").id.hash;
+    app.backend.set_flag(&hash, true).unwrap();
+    let away = lab.temp.path().join("staccata");
+    fs::rename(lab.root(), &away).unwrap();
+
+    let other = lab.temp.path().join("altra");
+    copy_fixture("ordinaria.xml", &other.join("diversa.xml"));
+    app.open(&other);
+    app.wait_finished();
+    assert_eq!(app.list(Filter::default()).total, 1);
+    assert_eq!(app.flagged(), 0);
+
+    fs::rename(&away, lab.root()).unwrap();
+    app.open(&lab.root());
+    assert_eq!(app.wait_finished().unchanged, 6);
+    assert_eq!(app.flagged(), 1);
+}
+
+#[test]
+fn annulla() {
+    let lab = Lab::with_many(3000);
+    let mut app = lab.gated();
+    app.open(&lab.root());
+    app.wait_progress();
+    let start = Instant::now();
+    app.backend.cancel_scan();
+    app.gate = None;
+    let report = app.wait_finished();
+    assert!(start.elapsed() < Duration::from_secs(2));
+    assert!(report.interrupted);
+    assert!(report.added < 3000);
+    assert!(!app.backend.library_state().scanning);
+
+    app.backend.start_scan().unwrap();
+    let rest = app.wait_finished();
+    assert!(!rest.interrupted);
+    assert_eq!(rest.added + rest.unchanged, 3000);
+    let expected: u64 = (0..3000).map(load_gen::bodies).sum();
+    let page = app
+        .backend
+        .list_invoices(Filter::default(), 0, 5000)
+        .unwrap();
+    assert_eq!((page.total, page.rows.len()), (expected, 500));
+}
+
+#[test]
+fn una_scansione_alla_volta() {
+    let lab = Lab::with_fixtures();
+    let app = lab.gated();
+    app.open(&lab.root());
+    app.wait_progress();
+    app.backend.start_scan().unwrap();
+    app.backend.start_scan().unwrap();
+    let events = app.close();
+    let finished = events
+        .iter()
+        .filter(|event| matches!(event, Event::ScanFinished(_)));
+    assert_eq!(finished.count(), 1);
+}
+
+/// Asking for a scan while the cancelled one is still stopping is not lost.
+#[test]
+fn si_riavvia_subito_dopo_l_annullamento() {
+    let lab = Lab::with_many(500);
+    let app = lab.app();
+    app.open(&lab.root());
+    app.wait_progress();
+    app.backend.cancel_scan();
+    app.backend.start_scan().unwrap();
+    assert!(app.wait_finished().interrupted);
+    let report = app.wait_finished();
+    assert!(!report.interrupted);
+    assert_eq!(report.added + report.unchanged, 500);
+}
+
+#[test]
+fn cambiare_cartella_ferma_la_scansione() {
+    let lab = Lab::with_many(2000);
+    let other = lab.temp.path().join("altra");
+    copy_fixture("ordinaria.xml", &other.join("ordinaria.xml"));
+    let app = lab.app();
+    app.open(&lab.root());
+    app.wait_progress();
+    let start = Instant::now();
+    app.open(&other);
+    assert!(start.elapsed() < Duration::from_secs(1));
+    // The first scan has said all it had to before the second starts.
+    assert!(app.wait_finished().interrupted);
+    let report = app.wait_finished();
+    assert_eq!((report.added, report.interrupted), (1, false));
+    assert_eq!(app.list(Filter::default()).total, 1);
+}
+
+/// Dropping the backend stops the scan: `close` would hear it go on.
+#[test]
+fn la_scansione_finisce_con_il_backend() {
+    let lab = Lab::with_many(2000);
+    let app = lab.app();
+    app.open(&lab.root());
+    app.wait_progress();
+    let events = app.close();
+    assert_eq!(events.last(), Some(&Event::LibraryChanged));
+    assert!(
+        events
+            .iter()
+            .any(|event| matches!(event, Event::ScanFinished(report) if report.interrupted))
+    );
+}
+
+#[test]
+fn filtri_e_faccette() {
+    let lab = Lab::with_many(300);
+    let app = lab.app();
+    app.open(&lab.root());
+    app.wait_finished();
+    for row in app.list(Filter::default()).rows.iter().step_by(3) {
+        app.backend.set_flag(&row.id.hash, true).unwrap();
+    }
+    let index = lab.index(&lab.root());
+    let sample = app.list(Filter::default()).rows.swap_remove(0);
+    let date = sample.date.unwrap();
+    let year: i32 = date[..4].parse().unwrap();
+    let month: u32 = date[5..7].parse().unwrap();
+
+    let years = app.backend.years().unwrap();
+    assert_eq!(years, index.years().unwrap());
+    assert!(years.contains(&year));
+    let months = app.backend.months(year).unwrap();
+    assert_eq!(months, index.months(year).unwrap());
+    assert!(months.contains(&month));
+
+    // Every combination of the six filters, all of which the sample satisfies.
+    let mut selective = 0;
+    for bits in 0..64 {
+        let on = |bit: u32| bits & (1 << bit) != 0;
+        let filter = Filter {
+            year: on(0).then_some(year),
+            month: on(1).then_some(month),
+            supplier_id: on(2).then(|| sample.supplier.vat_id.clone().unwrap()),
+            customer_id: on(3).then(|| sample.customer.vat_id.clone().unwrap()),
+            flagged: on(4).then_some(true),
+            text: on(5).then(|| sample.causale.clone().unwrap()),
+        };
+        let expected = invoice_core::Filter {
+            year: filter.year,
+            month: filter.month,
+            supplier_id: filter.supplier_id.clone(),
+            customer_id: filter.customer_id.clone(),
+            flagged: filter.flagged,
+            text: filter.text.clone(),
+        };
+        let total = app.list(filter.clone()).total;
+        assert_eq!(total, index.count(&expected).unwrap(), "{bits:06b}");
+        assert!(total > 0, "{bits:06b}");
+        selective += usize::from(total < 330);
+
+        for (kind, facets) in [
+            (FacetKind::Supplier, index.suppliers(&expected, None)),
+            (FacetKind::Customer, index.customers(&expected, None)),
+        ] {
+            let found = app.backend.facets(kind, filter.clone(), None).unwrap();
+            let found: Vec<_> = found
+                .into_iter()
+                .map(|f| (f.id, f.label, f.count))
+                .collect();
+            let facets = facets.unwrap().into_iter();
+            assert_eq!(
+                found,
+                facets.map(|f| (f.id, f.label, f.count)).collect::<Vec<_>>()
+            );
+        }
+    }
+    assert_eq!(selective, 63);
+
+    let name = Some(sample.supplier.name.as_str());
+    let found = app
+        .backend
+        .facets(FacetKind::Supplier, Filter::default(), name)
+        .unwrap();
+    assert_eq!(found.len(), 1);
+    assert_eq!(Some(&found[0].id), sample.supplier.vat_id.as_ref());
+}
+
+#[test]
+fn contrassegna_durante_la_scansione() {
+    let lab = Lab::with_many(2000);
+    let app = lab.app();
+    app.open(&lab.root());
+    app.wait_progress();
+    let mut during = 0;
+    for turn in 0.. {
+        let flagged = turn % 2 == 0;
+        let start = Instant::now();
+        app.backend.set_flag(&"0".repeat(64), flagged).unwrap();
+        assert!(start.elapsed() < Duration::from_secs(1));
+        if !app.backend.library_state().scanning {
+            break;
+        }
+        during += 1;
+    }
+    assert!(during > 0);
+    let events = app.close();
+    // One for each flag, and one of the scan.
+    let changed = events.iter().filter(|e| **e == Event::LibraryChanged);
+    assert_eq!(changed.count(), during + 2);
+    let finished = events.iter().find_map(|event| match event {
+        Event::ScanFinished(report) => Some(report),
+        _ => None,
+    });
+    assert_eq!(finished.unwrap().added, 2000);
+}
+
+#[test]
+fn avanzamento_non_inonda() {
+    let lab = Lab::with_many(2000);
+    let app = lab.app();
+    let start = Instant::now();
+    app.open(&lab.root());
+    let mut progress = Vec::new();
+    loop {
+        match app.next() {
+            Event::ScanProgress { done, total } => progress.push((done, total)),
+            Event::ScanFinished(_) => break,
+            Event::LibraryChanged => {}
+        }
+    }
+    let tenths = start.elapsed().as_millis() as usize / 100;
+    assert!(!progress.is_empty());
+    assert!(
+        progress.len() <= tenths + 1,
+        "{} in {tenths}",
+        progress.len()
+    );
+    assert!(progress.iter().all(|(_, total)| *total == 2000));
+    assert!(progress.is_sorted_by(|a, b| a.0 < b.0));
+}
+
+#[test]
+fn la_prima_copia_che_esiste_ancora() {
+    let lab = Lab::empty();
+    for name in ["a.xml", "b.xml"] {
+        copy_fixture("ordinaria.xml", &lab.root().join(name));
+    }
+    let app = lab.app();
+    app.open(&lab.root());
+    app.wait_finished();
+    let hash = app.row("a.xml").id.hash;
+    let session = app.backend.session().unwrap();
+    let content = fs::read(Path::new(FIXTURES).join("ordinaria.xml")).unwrap();
+
+    let source = session.source(&hash).unwrap();
+    assert_eq!(source.path, lab.root().join("a.xml"));
+    assert_eq!(source.file_name, "a.xml");
+    assert_eq!(source.bytes, content);
+
+    fs::remove_file(lab.root().join("a.xml")).unwrap();
+    let source = session.source(&hash).unwrap();
+    assert_eq!(source.file_name, "b.xml");
+    assert_eq!(source.bytes, content);
+
+    fs::remove_file(lab.root().join("b.xml")).unwrap();
+    assert_eq!(session.source(&hash).unwrap_err().code, "file_assente");
+    let unknown = session.source(&"0".repeat(64)).unwrap_err();
+    assert_eq!(unknown.code, "file_assente");
+}
+
+#[cfg(unix)]
+#[test]
+fn un_collegamento_che_esce_dalla_cartella_non_si_legge() {
+    use std::os::unix::fs::symlink;
+
+    let lab = Lab::empty();
+    copy_fixture("ordinaria.xml", &lab.root().join("sub/a.xml"));
+    let app = lab.app();
+    app.open(&lab.root());
+    app.wait_finished();
+    let hash = app.row("a.xml").id.hash;
+    let session = app.backend.session().unwrap();
+    assert!(session.source(&hash).is_ok());
+
+    // The file, and then its folder, replaced by a link to the same content.
+    let outside = lab.temp.path().join("fuori");
+    fs::rename(lab.root().join("sub"), &outside).unwrap();
+    fs::create_dir(lab.root().join("sub")).unwrap();
+    symlink(outside.join("a.xml"), lab.root().join("sub/a.xml")).unwrap();
+    assert_eq!(session.source(&hash).unwrap_err().code, "file_assente");
+    fs::remove_dir_all(lab.root().join("sub")).unwrap();
+    symlink(&outside, lab.root().join("sub")).unwrap();
+    assert_eq!(session.source(&hash).unwrap_err().code, "file_assente");
+}

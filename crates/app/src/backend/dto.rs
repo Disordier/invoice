@@ -1,6 +1,7 @@
 //! The types exchanged with the interface, mirrored in `ui/src/lib/types.ts`.
+//! What is `None` is left out: there it is `undefined`.
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -8,4 +9,212 @@ pub struct AppInfo {
     pub version: String,
     pub log_path: String,
     pub data_path: String,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LibraryState {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub folder: Option<String>,
+    /// Why the folder cannot be used, or could not be brought up to date.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub folder_problem: Option<String>,
+    pub scanning: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct InvoiceId {
+    /// SHA-256 of the file.
+    pub hash: String,
+    /// Position of the invoice in the file.
+    pub body: u32,
+}
+
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Filter {
+    pub year: Option<i32>,
+    pub month: Option<u32>,
+    pub supplier_id: Option<String>,
+    pub customer_id: Option<String>,
+    pub flagged: Option<bool>,
+    pub text: Option<String>,
+}
+
+impl From<Filter> for invoice_core::Filter {
+    fn from(filter: Filter) -> Self {
+        invoice_core::Filter {
+            year: filter.year,
+            month: filter.month,
+            supplier_id: filter.supplier_id,
+            customer_id: filter.customer_id,
+            flagged: filter.flagged,
+            text: filter.text,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Party {
+    pub name: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub vat_id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub tax_code: Option<String>,
+}
+
+impl From<&invoice_core::Party> for Party {
+    fn from(party: &invoice_core::Party) -> Party {
+        Party {
+            name: party.name.clone(),
+            vat_id: party.vat_id.clone(),
+            tax_code: party.tax_code.clone(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Row {
+    pub id: InvoiceId,
+    /// Relative to the working folder, `/` separated; like `file_name`, it can
+    /// be empty while a scan is moving things.
+    pub path: String,
+    pub file_name: String,
+    pub number: String,
+    /// YYYY-MM-DD
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub date: Option<String>,
+    pub doc_type: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub doc_type_title: Option<String>,
+    pub supplier: Party,
+    pub customer: Party,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub causale: Option<String>,
+    pub attachments: u32,
+    pub body_count: u32,
+    pub signed: bool,
+    pub timestamped: bool,
+    pub from_pec: bool,
+    pub flagged: bool,
+}
+
+impl From<invoice_core::Row> for Row {
+    fn from(row: invoice_core::Row) -> Row {
+        let summary = row.summary;
+        let title = invoice_core::doc_type_title(&summary.doc_type);
+        Row {
+            id: InvoiceId {
+                hash: row.content_hash,
+                body: summary.body_index,
+            },
+            path: row.path.to_string_lossy().into_owned(),
+            file_name: file_name(&row.path),
+            number: summary.number,
+            date: summary.date.map(|date| date.to_string()),
+            doc_type_title: title.map(str::to_owned),
+            doc_type: summary.doc_type,
+            supplier: summary.supplier.as_ref().into(),
+            customer: summary.customer.as_ref().into(),
+            causale: summary.causale,
+            attachments: summary.attachment_count,
+            body_count: summary.body_count,
+            signed: row.signed,
+            timestamped: row.timestamped,
+            from_pec: row.from_pec,
+            flagged: row.flagged,
+        }
+    }
+}
+
+/// The last part of a path of the index.
+pub(super) fn file_name(path: &std::path::Path) -> String {
+    let name = path.file_name().unwrap_or_default();
+    name.to_string_lossy().into_owned()
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct InvoicePage {
+    /// Invoices selected by the filter, in all the pages.
+    pub total: u64,
+    pub rows: Vec<Row>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum FacetKind {
+    Supplier,
+    Customer,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Facet {
+    pub id: String,
+    pub label: String,
+    pub count: u64,
+}
+
+impl From<invoice_core::Facet> for Facet {
+    fn from(facet: invoice_core::Facet) -> Facet {
+        Facet {
+            id: facet.id,
+            label: facet.label,
+            count: facet.count,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ScanError {
+    /// Relative to the working folder, `/` separated.
+    pub path: String,
+    pub message: String,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ScanProgress {
+    pub done: u64,
+    pub total: u64,
+}
+
+/// What a scan did, in numbers of files.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ScanReport {
+    pub added: u64,
+    pub updated: u64,
+    pub removed: u64,
+    pub unchanged: u64,
+    pub not_invoices: u64,
+    pub errors: u64,
+    pub interrupted: bool,
+}
+
+impl From<invoice_core::ScanReport> for ScanReport {
+    fn from(report: invoice_core::ScanReport) -> ScanReport {
+        ScanReport {
+            added: report.added,
+            updated: report.updated,
+            removed: report.removed,
+            unchanged: report.unchanged,
+            not_invoices: report.skipped_not_invoice,
+            errors: report.errors.len() as u64,
+            interrupted: report.interrupted,
+        }
+    }
+}
+
+/// What the backend tells without being asked.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Event {
+    ScanProgress { done: u64, total: u64 },
+    ScanFinished(ScanReport),
+    LibraryChanged,
 }
