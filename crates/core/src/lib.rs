@@ -1,4 +1,10 @@
 //! Engine of the FatturaPA e-invoice viewer: all the logic lives here.
+//!
+//! The library installs no panic hook. An application embedding it must install
+//! one (see [`std::panic::set_hook`]): the message of a panic may quote the text
+//! of an invoice, and the default hook writes it to the standard error, from
+//! where it can reach logs. This applies also to panics that the library
+//! catches and turns into errors.
 
 mod attachments;
 mod b64;

@@ -102,16 +102,33 @@ fn save(path: &Path, bytes: &[u8], force: bool) -> Result<(), Failure> {
 }
 
 /// Writes beside `path` and renames over it: a failure leaves the old file
-/// whole, and a symbolic link is replaced rather than written through.
+/// whole, and a symbolic link is replaced rather than written through. On Unix
+/// the new file has the permissions of the old one.
 fn replace(path: &Path, bytes: &[u8]) -> io::Result<()> {
     let folder = path
         .parent()
         .filter(|p| !p.as_os_str().is_empty())
         .unwrap_or(Path::new("."));
-    let temporary = write_new_file(folder, "invoice-render.tmp", bytes)?;
-    fs::rename(&temporary, path).inspect_err(|_| {
+    let temporary = write_new_file(folder, "invoice-render.tmp", &[])?;
+    let written = fill(&temporary, path, bytes).and_then(|()| fs::rename(&temporary, path));
+    written.inspect_err(|_| {
         let _ = fs::remove_file(&temporary);
     })
+}
+
+/// Writes the empty file `temporary`, which is going to replace `old`.
+fn fill(temporary: &Path, old: &Path, bytes: &[u8]) -> io::Result<()> {
+    let mut file = OpenOptions::new().write(true).open(temporary)?;
+    // Before the content, which the old file may have kept private.
+    #[cfg(unix)]
+    if let Ok(metadata) = fs::metadata(old) {
+        use std::os::unix::fs::PermissionsExt;
+        let mode = metadata.permissions().mode() & 0o777;
+        file.set_permissions(fs::Permissions::from_mode(mode))?;
+    }
+    #[cfg(not(unix))]
+    let _ = old;
+    file.write_all(bytes)
 }
 
 #[cfg(test)]

@@ -431,6 +431,29 @@ fn render_with_force_replaces_a_link_instead_of_writing_through_it() {
     assert_eq!(names(temp.path()), ["altro.txt", "out.html"]);
 }
 
+#[cfg(unix)]
+#[test]
+fn render_with_force_keeps_the_permissions() {
+    use std::os::unix::fs::PermissionsExt;
+    let temp = tempfile::tempdir().unwrap();
+    let target = temp.path().join("out.html");
+    for mode in [0o600, 0o400, 0o664] {
+        let _ = fs::remove_file(&target);
+        fs::write(&target, "mio").unwrap();
+        fs::set_permissions(&target, fs::Permissions::from_mode(mode)).unwrap();
+        let output = on_file(
+            "render",
+            &fixture("ordinaria.xml"),
+            &["-o", target.to_str().unwrap(), "--force"],
+        );
+        assert_eq!(code(&output), 0, "{}", err(&output));
+        assert!(fs::read_to_string(&target).unwrap().contains("42/A"));
+        let found = fs::metadata(&target).unwrap().permissions().mode() & 0o777;
+        assert_eq!(found, mode, "{found:o}");
+        assert_eq!(names(temp.path()), ["out.html"]);
+    }
+}
+
 #[test]
 fn render_with_a_stylesheet_of_the_user() {
     let temp = tempfile::tempdir().unwrap();

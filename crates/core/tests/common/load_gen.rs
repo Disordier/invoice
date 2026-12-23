@@ -198,7 +198,7 @@ fn supplier_name(supplier: usize) -> String {
     format!("{sector} Fittizia {supplier:03} S.r.l.")
 }
 
-/// Office code 000 does not exist, so these are nobody's VAT numbers.
+/// Numbers that follow an obviously synthetic pattern.
 fn supplier_vat(supplier: usize) -> String {
     format!("99000000{supplier:03}")
 }

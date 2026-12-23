@@ -1,0 +1,3 @@
+# Compared byte by byte with what the stylesheets produce, and the stylesheets.
+tests/golden/** -text
+xsl/** -text
