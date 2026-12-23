@@ -316,3 +316,94 @@ fn a_capped_name_survives_a_multi_file_zip() {
     let (name, _) = read_first(&zipped(&"a".repeat(300), &zip)).unwrap();
     assert_eq!(name, format!("{}.zip", "a".repeat(146)));
 }
+
+#[test]
+fn safe_names_never_lose_the_stem() {
+    let dots = ". ".repeat(100) + "x";
+    assert_eq!(safe_file_name(&dots, None, 0), "x");
+    assert_eq!(safe_file_name(&dots, Some("pdf"), 0), "x.pdf");
+    assert_eq!(safe_file_name(".bashrc", None, 0), "bashrc");
+    assert_eq!(safe_file_name(" . .profile", None, 0), "profile");
+    assert_eq!(safe_file_name("...", None, 4), "allegato_4");
+    assert_eq!(safe_file_name("...", Some("pdf"), 4), "allegato_4.pdf");
+}
+
+/// Names built from hostile fragments by a fixed-seed xorshift generator.
+#[test]
+fn safe_names_hold_their_guarantees_on_hostile_input() {
+    const FRAGMENTS: [&str; 24] = [
+        ".", "..", " ", "\t", "\u{a0}", "/", "\\", ":", "*", "\0", "\n", "\u{85}", "\u{202e}",
+        "CON", "nul", "com1", "LPT9", "zip", "a", "pdf", "è", "€", "😀", "_",
+    ];
+    let mut state: u64 = 0x2545_f491_4f6c_dd1d;
+    let mut next = move |bound: u64| {
+        state ^= state << 13;
+        state ^= state >> 7;
+        state ^= state << 17;
+        state % bound
+    };
+    let formats = [None, Some("pdf"), Some("..."), Some("../X M L"), Some("")];
+
+    for round in 0..600 {
+        let mut name = String::new();
+        for _ in 0..next(12) {
+            let fragment = FRAGMENTS[next(FRAGMENTS.len() as u64) as usize];
+            let times = if next(5) == 0 { next(200) + 1 } else { 1 };
+            name.push_str(&fragment.repeat(times as usize));
+        }
+        let format = formats[next(formats.len() as u64) as usize];
+        let result = safe_file_name(&name, format, round);
+        let context = format!("{name:?} {format:?} -> {result:?}");
+
+        assert!(
+            !result.is_empty() && result != "." && result != "..",
+            "{context}"
+        );
+        assert!(!result.contains(['/', '\\']), "{context}");
+        assert!(!result.chars().any(char::is_control), "{context}");
+        // A leading dot would mean a hidden file with nothing but an extension.
+        assert!(!result.starts_with('.'), "{context}");
+        assert!(!result.ends_with(['.', ' ']), "{context}");
+        assert!(
+            result.chars().count() <= 150 && result.len() <= 255,
+            "{context}"
+        );
+    }
+}
+
+fn named_zip(name: &str, format: Option<&str>, files: &[(&str, &[u8])]) -> String {
+    let format = format.map_or(String::new(), |f| {
+        format!("<FormatoAttachment>{f}</FormatoAttachment>")
+    });
+    let xml = invoice(&format!(
+        "<NomeAttachment>{name}</NomeAttachment>\
+         <AlgoritmoCompressione>ZIP</AlgoritmoCompressione>{format}\
+         <Attachment>{}</Attachment>",
+        STANDARD.encode(zip_of(files))
+    ));
+    read_first(&xml).unwrap().0
+}
+
+#[test]
+fn an_expanded_file_is_not_named_like_a_zip() {
+    let one: &[(&str, &[u8])] = &[("dentro", b"1")];
+    assert_eq!(named_zip("x.zip", Some("PDF"), one), "x.pdf");
+    assert_eq!(named_zip("x.pdf.zip", None, one), "x.pdf");
+    assert_eq!(named_zip("x.pdf.zip", Some("PDF"), one), "x.pdf");
+    assert_eq!(named_zip("x.zip", None, one), "x");
+    assert_eq!(named_zip("x.ZIP.Zip", None, one), "x");
+    assert_eq!(named_zip("x.zip", Some("ZIP"), one), "x");
+    assert_eq!(named_zip("x", Some("zip"), one), "x");
+    assert_eq!(named_zip("CON.zip", None, one), "_CON");
+    // Truncation can uncover a `.zip` in the middle of a long name.
+    let long = format!("{}.zip and more", "a".repeat(146));
+    assert_eq!(named_zip(&long, None, one), "a".repeat(146));
+}
+
+#[test]
+fn a_returned_zip_is_named_like_one() {
+    let two: &[(&str, &[u8])] = &[("a", b"1"), ("b", b"2")];
+    assert_eq!(named_zip("x", None, two), "x.zip");
+    assert_eq!(named_zip("x.zip", None, two), "x.zip");
+    assert_eq!(named_zip("x.zip", Some("ZIP"), two), "x.zip");
+}

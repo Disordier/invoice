@@ -97,7 +97,8 @@ fn read_with_limit(
         let &node = nodes.get(index as usize).ok_or(AttachmentError::NotFound)?;
         let name = field(node, "NomeAttachment").unwrap_or_default();
         let format = field(node, "FormatoAttachment");
-        let file_name = safe_file_name(&name, format.as_deref(), index);
+        let format = format.as_deref();
+        let file_name = safe_file_name(&name, format, index);
         let bytes = data(node)?;
 
         let zipped = field(node, "AlgoritmoCompressione")
@@ -107,7 +108,7 @@ fn read_with_limit(
         }
         Ok(match single_file(&bytes, limit)? {
             Some(content) => Attachment {
-                file_name,
+                file_name: expanded_name(&name, format, index),
                 bytes: content,
             },
             None => Attachment {
@@ -193,28 +194,54 @@ pub fn safe_file_name(name: &str, format: Option<&str>, index: u32) -> String {
     while clean.contains("..") {
         clean = clean.replace("..", "");
     }
-    let mut clean = trim_name(&clean).to_string();
-    if clean.is_empty() {
-        clean = format!("allegato_{index}");
-    }
-    if extension_at(&clean).is_none() {
-        let extension: String = format
-            .unwrap_or_default()
-            .chars()
-            .filter(char::is_ascii_alphanumeric)
-            .take(10)
-            .collect();
-        if !extension.is_empty() {
-            clean = format!("{clean}.{}", extension.to_ascii_lowercase());
+    let extension: String = format
+        .unwrap_or_default()
+        .chars()
+        .filter(char::is_ascii_alphanumeric)
+        .take(10)
+        .collect::<String>()
+        .to_ascii_lowercase();
+    let finish = |name: &str| {
+        let mut name = name.to_string();
+        if extension_at(&name).is_none() && !extension.is_empty() {
+            name = format!("{name}.{extension}");
         }
-    }
+        let capped = cap(&name);
+        if is_device_name(&capped) {
+            cap(&format!("_{capped}"))
+        } else {
+            capped
+        }
+    };
 
-    let capped = cap(&clean);
-    if is_device_name(&capped) {
-        cap(&format!("_{capped}"))
+    let named = finish(trim_name(&clean));
+    // Checked last, so that no earlier step can leave an empty name or a bare
+    // extension.
+    if named.is_empty() || named.starts_with('.') {
+        finish(&format!("allegato_{index}"))
     } else {
-        capped
+        named
     }
+}
+
+/// The name of a file taken out of a ZIP, which must not claim to be one.
+fn expanded_name(name: &str, format: Option<&str>, index: u32) -> String {
+    let mut plain = safe_file_name(name, None, index);
+    while let Some(stem) = without_zip_extension(&plain) {
+        plain = safe_file_name(stem, None, index);
+    }
+    let named = safe_file_name(&plain, format, index);
+    // `FormatoAttachment` may itself say ZIP.
+    if without_zip_extension(&named).is_some() {
+        plain
+    } else {
+        named
+    }
+}
+
+fn without_zip_extension(name: &str) -> Option<&str> {
+    let (stem, extension) = name.split_at(extension_at(name)?);
+    extension.eq_ignore_ascii_case(".zip").then_some(stem)
 }
 
 /// Separators, characters Windows refuses, control characters and the
@@ -232,10 +259,10 @@ fn is_forbidden(c: char) -> bool {
         )
 }
 
-/// Windows silently drops trailing dots and spaces.
+/// Windows silently drops trailing dots and spaces; a leading dot would hide
+/// the file.
 fn trim_name(name: &str) -> &str {
-    name.trim_start()
-        .trim_end_matches(|c: char| c == '.' || c.is_whitespace())
+    name.trim_matches(|c: char| c == '.' || c.is_whitespace())
 }
 
 /// Position of the dot that starts the extension, if the name has one.
@@ -277,12 +304,11 @@ fn is_device_name(name: &str) -> bool {
 }
 
 fn with_zip_extension(name: String) -> String {
-    let (stem, extension) = name.split_at(extension_at(&name).unwrap_or(name.len()));
-    if extension.eq_ignore_ascii_case(".zip") {
-        name
-    } else {
-        cap(&format!("{stem}.zip"))
+    if without_zip_extension(&name).is_some() {
+        return name;
     }
+    let stem = &name[..extension_at(&name).unwrap_or(name.len())];
+    cap(&format!("{stem}.zip"))
 }
 
 #[cfg(test)]
