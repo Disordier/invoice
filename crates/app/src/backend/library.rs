@@ -1,6 +1,7 @@
 //! The working folder: opening it, scanning it on a thread of its own, and what
 //! the list shows.
 
+use std::collections::HashSet;
 use std::fs;
 use std::io::ErrorKind;
 use std::ops::ControlFlow;
@@ -92,6 +93,9 @@ pub struct Session {
     state: AtomicU8,
     /// Why the last scan failed.
     failure: Mutex<Option<String>>,
+    /// What the last scan could not import and the index does not hold:
+    /// folders that cannot be listed, names that are not valid Unicode.
+    unlisted: Mutex<Vec<ScanError>>,
 }
 
 const IDLE: u8 = 0;
@@ -347,11 +351,9 @@ impl Backend {
         }
     }
 
+    /// The files of the folder that are not imported, by path.
     pub fn scan_errors(&self) -> Result<Vec<ScanError>, AppError> {
-        let errors = self.session()?.index().errors()?.into_iter();
-        Ok(errors
-            .map(|(path, message)| ScanError { path, message })
-            .collect())
+        Ok(self.session()?.errors()?)
     }
 
     /// A page of the list, of 500 rows at most.
@@ -444,7 +446,20 @@ impl Session {
             db_path,
             state: AtomicU8::new(IDLE),
             failure: Mutex::default(),
+            unlisted: Mutex::default(),
         })
+    }
+
+    /// What is not imported: the files in error in the index, whichever scan
+    /// read them, and what the last scan could not even list.
+    fn errors(&self) -> Result<Vec<ScanError>, IndexError> {
+        let held = self.index().errors()?.into_iter();
+        let mut errors: Vec<_> = held
+            .map(|(path, message)| ScanError { path, message })
+            .collect();
+        errors.extend(lock(&self.unlisted).iter().cloned());
+        errors.sort_by(|a, b| a.path.cmp(&b.path));
+        Ok(errors)
     }
 
     /// The working folder.
@@ -556,7 +571,7 @@ fn check_folder(folder: &Path) -> Result<(), AppError> {
 fn run_scan(session: &Session, events: &Events) {
     // A panic must not leave the interface waiting. The hook has logged it.
     let result = catch_unwind(AssertUnwindSafe(|| scan_session(session, events)));
-    let (report, failure) = match result {
+    let (mut report, failure) = match result {
         Ok(Ok(report)) => (report, None),
         Ok(Err(error)) => (stopped(), Some(AppError::from(error).message)),
         Err(_) => (
@@ -564,6 +579,8 @@ fn run_scan(session: &Session, events: &Events) {
             Some("L'aggiornamento si è interrotto per un errore imprevisto.".to_owned()),
         ),
     };
+    // Not those of this scan only: a file is not read again until it changes.
+    report.errors = session.errors().map_or(0, |errors| errors.len() as u64);
     *lock(&session.failure) = failure;
     session.state.store(IDLE, Ordering::Release);
     events.emit(Event::ScanFinished(report));
@@ -598,7 +615,24 @@ fn scan_session(session: &Session, events: &Events) -> Result<ScanReport, IndexE
         }
         ControlFlow::Continue(())
     })?;
+    *lock(&session.unlisted) = unlisted(&index, &report.errors)?;
     Ok(report.into())
+}
+
+/// Those of the errors of a scan that the index does not hold.
+fn unlisted(index: &Index, errors: &[(PathBuf, String)]) -> Result<Vec<ScanError>, IndexError> {
+    let held: HashSet<String> = index.errors()?.into_iter().map(|(path, _)| path).collect();
+    let unlisted = errors.iter().filter_map(|(path, message)| {
+        let parts: Vec<_> = path.iter().map(|part| part.to_string_lossy()).collect();
+        let shown = parts.join("/");
+        // A name that is not Unicode can look like one that the index holds.
+        let listed = path.to_str().is_some() && held.contains(&shown);
+        (!listed).then(|| ScanError {
+            path: shown,
+            message: message.clone(),
+        })
+    });
+    Ok(unlisted.collect())
 }
 
 #[cfg(test)]

@@ -193,6 +193,7 @@ pub struct ScanReport {
     pub removed: u64,
     pub unchanged: u64,
     pub not_invoices: u64,
+    /// What is not imported when the scan ends, not only what it read.
     pub errors: u64,
     pub interrupted: bool,
 }

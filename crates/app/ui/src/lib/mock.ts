@@ -13,6 +13,7 @@
 // - `theme` is the setting at the start. In the browser: `?theme=dark`.
 // - `scan: 'stuck'` is a scan that starts with the first question and stops half
 //   way, until it is cancelled. In the browser: `?scan=stuck`.
+// - `scanErrors` are the files not imported: every scan counts them.
 // - `page: 'hostile'` makes every invoice a page that tries to run a script, to
 //   load an image, to go elsewhere and to send a form. In the browser:
 //   `?page=hostile`.
@@ -29,6 +30,7 @@ import type {
   InvoiceId,
   Party,
   Row,
+  ScanError,
   ScanProgress,
   ScanReport,
   Signatures,
@@ -111,8 +113,14 @@ export type MockControl = {
   theme?: string;
   scan?: 'stuck';
   page?: 'hostile';
+  scanErrors?: ScanError[];
   unreadable: Set<string>;
 };
+
+const SCAN_ERRORS: ScanError[] = [
+  { path: '2024/rovinata.xml', message: 'il file XML non è valido' },
+  { path: 'PEC/vuota.xml.p7m', message: 'la busta della firma non è leggibile' },
+];
 
 /** `query` is that of the address of the page. */
 export function createControl(query = ''): MockControl {
@@ -348,6 +356,8 @@ export function createMock(control: MockControl = createControl()): Api {
     }));
   }
 
+  const notImported = () => control.scanErrors ?? SCAN_ERRORS;
+
   function startScan() {
     if (settings.folder === undefined || control.folderProblem) {
       const message = control.folderProblem ?? 'Nessuna cartella aperta.';
@@ -367,7 +377,7 @@ export function createMock(control: MockControl = createControl()): Api {
     if (scan === undefined) return;
     clearInterval(scan);
     scan = undefined;
-    const report = { added: 0, updated: 0, removed: 0, unchanged: scanned, notInvoices: 0, errors: 2, interrupted };
+    const report = { added: 0, updated: 0, removed: 0, unchanged: scanned, notInvoices: 0, errors: notImported().length, interrupted };
     for (const handler of onFinished) handler(report);
     for (const handler of onChanged) handler();
   }
@@ -410,10 +420,7 @@ export function createMock(control: MockControl = createControl()): Api {
     },
     startScan: async () => startScan(),
     cancelScan: async () => endScan(true),
-    scanErrors: async () => [
-      { path: '2024/rovinata.xml', message: 'il file XML non è valido' },
-      { path: 'PEC/vuota.xml.p7m', message: 'la busta della firma non è leggibile' },
-    ],
+    scanErrors: async () => [...notImported()],
     listInvoices: async (filter, offset, limit) => {
       const selected = select(filter);
       const page = selected.slice(offset, offset + limit);

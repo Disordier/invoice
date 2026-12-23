@@ -674,3 +674,71 @@ fn un_collegamento_che_esce_dalla_cartella_non_si_legge() {
     symlink(&outside, lab.root().join("sub")).unwrap();
     assert_eq!(session.source(&hash).unwrap_err().code, "file_assente");
 }
+
+/// A file in error is not read again until it changes: it is still not imported.
+#[test]
+fn i_file_non_importati_si_contano_anche_dopo_la_prima_scansione() {
+    let lab = Lab::with_fixtures();
+    let app = lab.app();
+    app.open(&lab.root());
+    assert_eq!(app.wait_finished().errors, 1);
+    app.backend.start_scan().unwrap();
+    let report = app.wait_finished();
+    assert_eq!((report.unchanged, report.errors), (6, 1));
+    let errors = app.backend.scan_errors().unwrap();
+    assert_eq!(errors.len(), 1);
+    assert_eq!(errors[0].path, "rotto.xml");
+    app.close();
+
+    // And at the next start.
+    let app = lab.app();
+    app.backend.library_state();
+    assert_eq!(app.wait_finished().errors, 1);
+
+    // Until it is gone.
+    fs::remove_file(lab.root().join("rotto.xml")).unwrap();
+    app.backend.start_scan().unwrap();
+    assert_eq!(app.wait_finished().errors, 0);
+    assert!(app.backend.scan_errors().unwrap().is_empty());
+}
+
+/// What cannot be listed is not in the index: it is listed for the scan that
+/// found it. Linux only: elsewhere such a name cannot be made.
+#[cfg(target_os = "linux")]
+#[test]
+fn si_elencano_anche_le_cartelle_illeggibili_e_i_nomi_non_validi() {
+    use std::ffi::OsStr;
+    use std::os::unix::ffi::OsStrExt;
+    use std::os::unix::fs::PermissionsExt;
+
+    let lab = Lab::with_fixtures();
+    // Two names that look the same once shown.
+    for name in [&b"a\xff.xml"[..], b"a\xfe.xml"] {
+        fs::write(lab.root().join(OsStr::from_bytes(name)), "").unwrap();
+    }
+    let closed = lab.root().join("chiusa");
+    fs::create_dir(&closed).unwrap();
+    let mode = |mode| fs::set_permissions(&closed, fs::Permissions::from_mode(mode)).unwrap();
+    mode(0o000);
+    // Permissions do not stop the superuser.
+    let listed = fs::read_dir(&closed).is_ok();
+    let expected = if listed { 3 } else { 4 };
+
+    let app = lab.app();
+    app.open(&lab.root());
+    assert_eq!(app.wait_finished().errors, expected);
+    app.backend.start_scan().unwrap();
+    assert_eq!(app.wait_finished().errors, expected);
+    let errors = app.backend.scan_errors().unwrap();
+    mode(0o755);
+    let paths: Vec<&str> = errors.iter().map(|error| error.path.as_str()).collect();
+    assert_eq!(paths.len() as u64, expected);
+    assert!(paths.contains(&"rotto.xml"));
+    assert!(paths.contains(&"a\u{fffd}.xml"));
+    assert_eq!(listed, !paths.contains(&"chiusa"));
+    assert!(paths.is_sorted());
+
+    // Gone with the next scan that does not find them.
+    app.backend.start_scan().unwrap();
+    assert_eq!(app.wait_finished().errors, 3);
+}

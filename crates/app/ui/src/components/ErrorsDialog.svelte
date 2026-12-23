@@ -18,7 +18,7 @@
   <div class="modal-box flex max-h-[80vh] max-w-2xl flex-col p-0">
     <div class="px-6 pt-5 pb-3">
       <h2 id="errors-title" class="text-lg font-semibold">File non importati</h2>
-      <p class="text-sm opacity-75">Questi file della cartella non si possono leggere come fatture.</p>
+      <p class="text-sm opacity-75">Questi file e cartelle non si possono leggere.</p>
     </div>
     <!-- It scrolls: the keyboard must get to it. -->
     <!-- svelte-ignore a11y_no_noninteractive_tabindex -->
@@ -27,7 +27,8 @@
         <p class="py-6 text-center"><span class="loading loading-spinner"></span></p>
       {:then list}
         <ul class="divide-y divide-base-300">
-          {#each list.slice(0, MOST) as { path, message } (path)}
+          <!-- No key: names that are not Unicode can be shown alike. -->
+          {#each list.slice(0, MOST) as { path, message }}
             <li class="py-2 text-sm">
               <div class="font-medium wrap-anywhere">{path}</div>
               <div class="wrap-anywhere opacity-75">{message}</div>
