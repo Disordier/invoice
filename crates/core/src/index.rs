@@ -24,7 +24,7 @@ use crate::model::{Container, DocFormat, InvoiceSummary, Party};
 const SCHEMA_VERSION: i64 = 6;
 
 /// How long to wait for another process that is using the database.
-const BUSY_TIMEOUT: Duration = Duration::from_secs(5);
+pub(crate) const BUSY_TIMEOUT: Duration = Duration::from_secs(5);
 
 /// Most text that one file may put in `invoices`, in bytes of UTF-8. The parties
 /// are written once in a file but stored with every invoice, twice: without a
@@ -235,12 +235,12 @@ pub struct Index {
 /// §2.2): the header of a database must not be read while it is in this list.
 static OPEN: Mutex<Vec<PathBuf>> = Mutex::new(Vec::new());
 
-fn open_databases() -> MutexGuard<'static, Vec<PathBuf>> {
+pub(crate) fn open_databases() -> MutexGuard<'static, Vec<PathBuf>> {
     OPEN.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
 /// Keeps a path in `OPEN`.
-struct Registration(PathBuf);
+pub(crate) struct Registration(pub(crate) PathBuf);
 
 impl Drop for Registration {
     fn drop(&mut self) {
@@ -261,7 +261,7 @@ impl Index {
         // Held until the end, or another thread could open it after the check.
         let mut open = open_databases();
         let known = fs::canonicalize(db_path).is_ok_and(|path| open.contains(&path));
-        if !known && let Found::Unknown { logged } = look_at(db_path)? {
+        if !known && let Found::Unknown { logged } = look_at(db_path, APPLICATION_ID)? {
             identify(db_path, logged)?;
         }
         let connection = Connection::open(db_path)?;
@@ -646,11 +646,11 @@ impl Index {
 }
 
 /// What a file is, as far as it can be told without SQLite.
-enum Found {
+pub(crate) enum Found {
     /// No file, or an empty one: there is no data to protect.
     Nothing,
-    /// A database with our application id.
-    Index,
+    /// A database with the application id that was looked for.
+    Ours,
     /// Any other database.
     Unknown {
         /// Whether it uses a write-ahead log.
@@ -660,7 +660,7 @@ enum Found {
 
 /// Reads the header of the file. SQLite would do more: opening a database whose
 /// program was killed completes or undoes what that program was writing.
-fn look_at(db_path: &Path) -> Result<Found, IndexError> {
+pub(crate) fn look_at(db_path: &Path, ours: i32) -> Result<Found, IndexError> {
     // Also for folders and devices.
     let unreadable = || IndexError::Database(rusqlite::Error::InvalidPath(db_path.to_owned()));
     let real = match fs::canonicalize(db_path) {
@@ -683,8 +683,8 @@ fn look_at(db_path: &Path) -> Result<Found, IndexError> {
     }
     // https://www.sqlite.org/fileformat.html#the_database_header
     let (write_version, application_id) = (header[18], &header[68..72]);
-    if application_id == APPLICATION_ID.to_be_bytes() {
-        return Ok(Found::Index);
+    if application_id == ours.to_be_bytes() {
+        return Ok(Found::Ours);
     }
     // Beside the file itself or, on Windows, beside the link that leads to it.
     let has_side_file = [real.as_path(), db_path].into_iter().any(|path| {
@@ -704,6 +704,16 @@ fn look_at(db_path: &Path) -> Result<Found, IndexError> {
 
 /// Fails if a database without our application id is not to be used as an index.
 fn identify(db_path: &Path, logged: bool) -> Result<(), IndexError> {
+    let connection = open_to_identify(db_path, logged)?;
+    let transaction = connection.unchecked_transaction()?;
+    match contents(&transaction)? {
+        Contents::Current | Contents::ToBuild => Ok(()),
+        Contents::Foreign => Err(IndexError::NotAnIndex),
+    }
+}
+
+/// Opens a database that may not be ours, only to read what it holds.
+pub(crate) fn open_to_identify(db_path: &Path, logged: bool) -> rusqlite::Result<Connection> {
     // Read-only when possible. With a write-ahead log it would leave behind the
     // side files that SQLite creates to read; nothing is written anyway.
     let access = if logged {
@@ -713,11 +723,7 @@ fn identify(db_path: &Path, logged: bool) -> Result<(), IndexError> {
     };
     let connection = Connection::open_with_flags(db_path, access)?;
     connection.busy_timeout(BUSY_TIMEOUT)?;
-    let transaction = connection.unchecked_transaction()?;
-    match contents(&transaction)? {
-        Contents::Current | Contents::ToBuild => Ok(()),
-        Contents::Foreign => Err(IndexError::NotAnIndex),
-    }
+    Ok(connection)
 }
 
 /// What a database is, as far as opening it as an index is concerned.
@@ -807,7 +813,7 @@ fn prepare(connection: &Connection) -> Result<bool, IndexError> {
 
 /// SQLite does not wait on its own for the lock that the change of mode takes,
 /// which another process opening a new index at the same time may hold.
-fn use_write_ahead_log(connection: &Connection) -> rusqlite::Result<()> {
+pub(crate) fn use_write_ahead_log(connection: &Connection) -> rusqlite::Result<()> {
     let start = Instant::now();
     loop {
         match connection.pragma_update(None, "journal_mode", "WAL") {

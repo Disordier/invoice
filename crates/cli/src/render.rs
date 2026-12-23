@@ -4,7 +4,7 @@ use std::fs::{self, OpenOptions};
 use std::io::{self, ErrorKind, IsTerminal, Write};
 use std::path::Path;
 
-use invoice_core::{View, render, write_new_file};
+use invoice_core::{RenderError, View, render, stylesheet_text, write_new_file};
 
 use crate::args::RenderArgs;
 use crate::{Failure, document};
@@ -23,9 +23,14 @@ pub fn command(args: &RenderArgs, out: &mut dyn Write) -> Result<u8, Failure> {
             "Il file di --output è il file di ingresso: scegliere un altro nome.",
         ));
     }
-    let view = view(args.view.as_deref(), args.xsl.as_deref())?;
+    if args.view.is_some() && args.xsl.is_some() {
+        return Err(Failure::usage(
+            "--xsl e --view non si usano insieme: --xsl sostituisce la vista.",
+        ));
+    }
     let xml = document::xml(&args.file)?;
     let body = document::body_index(&xml, args.body)?;
+    let view = view(args.view.as_deref(), args.xsl.as_deref())?;
     let html = render(&xml, Some(body), &view).map_err(|e| Failure::runtime(e.to_string()))?;
     match &args.output {
         Some(path) => save(path, html.as_bytes(), args.force)?,
@@ -39,16 +44,20 @@ fn would_flood_the_terminal(output: Option<&Path>, stdout_is_terminal: bool) -> 
     output.is_none() && stdout_is_terminal
 }
 
+/// The stylesheet of the user, if given, or else the view called `name`.
 fn view(name: Option<&str>, xsl: Option<&Path>) -> Result<View, Failure> {
-    let xsl = xsl.map(Path::to_path_buf);
-    match (name, xsl) {
-        (None, Some(path)) => Ok(View::Custom(path)),
-        (Some(_), Some(_)) => Err(Failure::usage(
-            "--xsl e --view non si usano insieme: --xsl sostituisce la vista.",
-        )),
-        (Some("completa"), None) => Ok(View::Completa),
-        (_, None) => Ok(View::Semplificata),
-    }
+    Ok(match (xsl, name) {
+        (Some(path), _) => {
+            let unreadable = |_| RenderError::Stylesheet("non leggibile dal disco".into());
+            let text = fs::read(path)
+                .map_err(unreadable)
+                .and_then(|xsl| stylesheet_text(&xsl))
+                .map_err(|e| Failure::runtime(e.to_string()))?;
+            View::Custom(text.into())
+        }
+        (None, Some("completa")) => View::Completa,
+        (None, _) => View::Semplificata,
+    })
 }
 
 /// Whether `output` exists and is the file at `input`, however either is named.

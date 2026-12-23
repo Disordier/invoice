@@ -130,7 +130,7 @@ pub(crate) fn to_utf8(xml: &[u8]) -> Result<Vec<u8>, ParseError> {
     Ok(with_utf8_declaration(&text))
 }
 
-fn with_utf8_declaration(text: &str) -> Vec<u8> {
+pub(crate) fn with_utf8_declaration(text: &str) -> Vec<u8> {
     let content = match text.strip_prefix("<?xml ") {
         Some(rest) => rest.split_once("?>").map_or(text, |(_, after)| after),
         None => text,

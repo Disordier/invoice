@@ -589,6 +589,25 @@ fn render_with_a_stylesheet_of_the_user() {
 }
 
 #[test]
+fn render_with_a_stylesheet_that_cannot_be_read() {
+    let temp = tempfile::tempdir().unwrap();
+    let missing = temp.path().join("manca.xsl");
+    let file = fixture("ordinaria.xml");
+
+    // A folder is there but cannot be read as a file.
+    for xsl in [missing.as_path(), temp.path()] {
+        let output = on_file("render", &file, &["--xsl", xsl.to_str().unwrap()]);
+        assert_eq!(code(&output), 1, "{}", err(&output));
+        assert!(
+            err(&output).contains("foglio di stile non leggibile dal disco"),
+            "{}",
+            err(&output)
+        );
+        assert!(output.stdout.is_empty());
+    }
+}
+
+#[test]
 fn verify_states_the_result_and_its_limits() {
     let output = on_file("verify", &fixture("ordinaria.xml.p7m"), &[]);
     assert_eq!(code(&output), 0, "{}", err(&output));

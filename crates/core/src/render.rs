@@ -4,7 +4,8 @@
 //! outside this file knows which engine is used.
 
 use std::borrow::Cow;
-use std::path::{Path, PathBuf};
+use std::path::Path;
+use std::sync::Arc;
 use std::time::Duration;
 
 use oxslt::catalog::ResourceLoader;
@@ -15,7 +16,8 @@ use oxslt::xslt::compile::{StylesheetError, compile_with};
 use oxslt::xslt::exec::{Limits, Transform};
 use oxslt::xslt::ir::{Method, Stylesheet};
 
-use crate::parse::{ParseError, extract_body, to_utf8};
+use crate::parse::{ParseError, extract_body, to_utf8, with_utf8_declaration};
+use crate::text::decode;
 
 const XSLT_NS: &str = "http://www.w3.org/1999/XSL/Transform";
 /// Would let the text of an invoice through as markup.
@@ -51,8 +53,9 @@ pub enum View {
     Semplificata,
     /// Every field that has a value.
     Completa,
-    /// A stylesheet supplied by the user, read from this path.
-    Custom(PathBuf),
+    /// A stylesheet supplied by the user: its text, not its path. The content
+    /// of a file is turned into it by [`stylesheet_text`].
+    Custom(Arc<str>),
 }
 
 /// Why an invoice could not be rendered.
@@ -82,9 +85,7 @@ pub fn render(xml: &[u8], body_index: Option<u32>, view: &View) -> Result<String
     let stylesheet = match view {
         View::Semplificata => Cow::Borrowed(SEMPLIFICATA.as_bytes()),
         View::Completa => Cow::Borrowed(COMPLETA.as_bytes()),
-        View::Custom(path) => std::fs::read(path)
-            .map_err(|_| RenderError::Stylesheet("non leggibile dal disco".into()))?
-            .into(),
+        View::Custom(text) => Cow::Borrowed(text.as_bytes()),
     };
     on_engine_thread(|| transform(&xml, &stylesheet))
 }
@@ -93,6 +94,17 @@ pub fn render(xml: &[u8], body_index: Option<u32>, view: &View) -> Result<String
 #[doc(hidden)]
 pub fn own_stylesheets() -> [&'static str; 2] {
     [SEMPLIFICATA, COMPLETA]
+}
+
+/// The text of the stylesheet file with content `xsl`, whatever its encoding,
+/// for [`View::Custom`].
+pub fn stylesheet_text(xsl: &[u8]) -> Result<String, RenderError> {
+    let invalid = || {
+        RenderError::Stylesheet("non valido: caratteri non validi o codifica non supportata".into())
+    };
+    let text = decode(xsl).map_err(|_| invalid())?;
+    // The declaration may name the encoding that the text no longer has.
+    String::from_utf8(with_utf8_declaration(&text)).map_err(|_| invalid())
 }
 
 /// Checks that a stylesheet can be used, without running it.

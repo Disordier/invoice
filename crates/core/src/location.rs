@@ -1,4 +1,5 @@
-//! Where the index of a working folder is kept unless the user says otherwise.
+//! Where the databases are kept unless the user says otherwise: the index of
+//! each working folder and the store of the application.
 
 use std::fs::{self, DirBuilder};
 use std::io::{self, ErrorKind};
@@ -8,6 +9,7 @@ use etcetera::base_strategy::{BaseStrategy, choose_native_strategy};
 use sha2::{Digest, Sha256};
 
 use crate::index::IndexError;
+use crate::store::StoreError;
 
 /// The default database of `folder`: one for each folder, however its path is
 /// written, in the application folder among the user's data. That folder is
@@ -16,15 +18,26 @@ use crate::index::IndexError;
 /// On Windows it is under the local application data, which does not follow the
 /// user to other computers.
 pub fn default_index_path(folder: &Path) -> Result<PathBuf, IndexError> {
-    let dirs =
-        choose_native_strategy().map_err(|_| IndexError::DataFolder(ErrorKind::NotFound.into()))?;
+    let data = data_dir().map_err(IndexError::DataFolder)?;
+    index_path_in(&data, folder)
+}
+
+/// The database of [`Store`](crate::Store), in the same folder as the default
+/// indexes, which is created like for them.
+pub fn default_store_path() -> Result<PathBuf, StoreError> {
+    let data = data_dir().map_err(StoreError::DataFolder)?;
+    store_path_in(&data).map_err(StoreError::DataFolder)
+}
+
+/// The data of the user's applications.
+fn data_dir() -> io::Result<PathBuf> {
+    let dirs = choose_native_strategy().map_err(|_| io::Error::from(ErrorKind::NotFound))?;
     // `etcetera` calls the local application data of Windows the cache.
-    let data = if cfg!(windows) {
+    Ok(if cfg!(windows) {
         dirs.cache_dir()
     } else {
         dirs.data_dir()
-    };
-    index_path_in(&data, folder)
+    })
 }
 
 fn index_path_in(data_dir: &Path, folder: &Path) -> Result<PathBuf, IndexError> {
@@ -33,21 +46,26 @@ fn index_path_in(data_dir: &Path, folder: &Path) -> Result<PathBuf, IndexError> 
     let digest = Sha256::digest(canonical.as_os_str().as_encoded_bytes());
     let hex: String = digest.iter().take(8).map(|b| format!("{b:02x}")).collect();
 
-    let application = data_dir.join("invoice");
-    create_private(data_dir, &application).map_err(IndexError::DataFolder)?;
+    let application = application_folder(data_dir).map_err(IndexError::DataFolder)?;
     Ok(application.join(format!("index-{hex}.sqlite")))
 }
 
-/// Creates `application` inside `data_dir`, leaving alone what already exists.
-fn create_private(data_dir: &Path, application: &Path) -> io::Result<()> {
+fn store_path_in(data_dir: &Path) -> io::Result<PathBuf> {
+    Ok(application_folder(data_dir)?.join("app.sqlite"))
+}
+
+/// The folder of this application inside `data_dir`, created if missing,
+/// leaving alone what already exists.
+fn application_folder(data_dir: &Path) -> io::Result<PathBuf> {
+    let application = data_dir.join("invoice");
     fs::create_dir_all(data_dir)?;
     #[cfg_attr(not(unix), allow(unused_mut))]
     let mut builder = DirBuilder::new();
     #[cfg(unix)]
     std::os::unix::fs::DirBuilderExt::mode(&mut builder, 0o700);
-    match builder.create(application) {
+    match builder.create(&application) {
         Err(error) if error.kind() != ErrorKind::AlreadyExists => Err(error),
-        _ => Ok(()),
+        _ => Ok(application),
     }
 }
 
@@ -78,6 +96,19 @@ mod tests {
         assert_eq!(first.extension().unwrap(), "sqlite");
         assert_eq!(index_path_in(&data, &two.join("../uno")).unwrap(), first);
         assert_ne!(index_path_in(&data, &two).unwrap(), first);
+    }
+
+    #[test]
+    fn the_store_is_beside_the_indexes() {
+        let temp = tempdir().unwrap();
+        let (one, _) = folders(temp.path());
+        let data = temp.path().join("dati/utente");
+
+        let store = store_path_in(&data).unwrap();
+        assert_eq!(store, data.join("invoice").join("app.sqlite"));
+        assert!(store.parent().unwrap().is_dir());
+        let index = index_path_in(&data, &one).unwrap();
+        assert_eq!(index.parent(), store.parent());
     }
 
     #[test]

@@ -1,6 +1,6 @@
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
-use invoice_core::{ParseError, RenderError, View, render, validate_stylesheet};
+use invoice_core::{ParseError, RenderError, View, render, stylesheet_text, validate_stylesheet};
 use tempfile::TempDir;
 
 /// Written for this test, with the constructs stylesheets in circulation
@@ -43,10 +43,8 @@ fn fx(name: &str) -> Vec<u8> {
     std::fs::read(path).unwrap()
 }
 
-fn save(dir: &TempDir, text: &str) -> PathBuf {
-    let path = dir.path().join("sheet.xsl");
-    std::fs::write(&path, text).unwrap();
-    path
+fn custom_view(text: &str) -> View {
+    View::Custom(text.into())
 }
 
 /// A stylesheet whose root template holds `body`.
@@ -57,14 +55,12 @@ fn sheet(body: &str) -> String {
 }
 
 fn render_custom(xml: &[u8], stylesheet: &str) -> Result<String, RenderError> {
-    let dir = TempDir::new().unwrap();
-    render(xml, None, &View::Custom(save(&dir, stylesheet)))
+    render(xml, None, &custom_view(stylesheet))
 }
 
 #[test]
-fn foglio_da_percorso() {
-    let dir = TempDir::new().unwrap();
-    let view = View::Custom(save(&dir, &format!("\u{feff}{SYNTHETIC}")));
+fn foglio_dal_contenuto() {
+    let view = custom_view(&format!("\u{feff}{SYNTHETIC}"));
     let html = render(&fx("ordinaria.xml"), None, &view).unwrap();
     assert!(html.contains(r#"<h1 class="n1">42/A</h1>"#), "{html}");
     assert!(html.contains("<time>15/03/2026</time>"));
@@ -79,8 +75,7 @@ fn foglio_da_percorso() {
 
 #[test]
 fn un_solo_body_del_lotto() {
-    let dir = TempDir::new().unwrap();
-    let view = View::Custom(save(&dir, SYNTHETIC));
+    let view = custom_view(SYNTHETIC);
     let html = render(&fx("lotto.xml"), Some(2), &view).unwrap();
     assert!(html.contains(r#"<h1 class="n1">3</h1>"#));
     assert!(html.contains("Servizio 3"));
@@ -96,11 +91,34 @@ fn un_solo_body_del_lotto() {
 }
 
 #[test]
-fn foglio_assente() {
-    let missing = View::Custom(PathBuf::from("/non/esiste/foglio.xsl"));
-    let error = render(&fx("ordinaria.xml"), None, &missing).unwrap_err();
+fn testo_di_un_foglio_in_altre_codifiche() {
+    let stylesheet = format!(
+        r#"<?xml version="1.0" encoding="ISO-8859-1"?>{}"#,
+        sheet("<p>città</p>")
+    );
+    // Every character of this one has the same code in Latin-1.
+    let latin1: Vec<u8> = stylesheet.chars().map(|c| c as u8).collect();
+    let utf16: Vec<u8> = "\u{feff}"
+        .encode_utf16()
+        .chain(sheet("<p>città</p>").encode_utf16())
+        .flat_map(u16::to_le_bytes)
+        .collect();
+
+    for bytes in [latin1, utf16] {
+        let text = stylesheet_text(&bytes).unwrap();
+        let html = render_custom(&fx("ordinaria.xml"), &text).unwrap();
+        assert!(html.contains("<p>città</p>"), "{html}");
+    }
+}
+
+#[test]
+fn testo_di_un_foglio_con_byte_non_validi() {
+    let error = stylesheet_text(b"<a>\xff</a>").unwrap_err();
     assert!(matches!(error, RenderError::Stylesheet(_)));
-    assert!(error.to_string().contains("non leggibile"), "{error}");
+    assert_eq!(
+        error.to_string(),
+        "foglio di stile non valido: caratteri non validi o codifica non supportata"
+    );
 }
 
 #[test]
@@ -205,9 +223,7 @@ fn assert_refused(stylesheet: &str, message: &str) {
     let error = validate_stylesheet(stylesheet.as_bytes()).unwrap_err();
     assert_eq!(error.to_string(), message, "{stylesheet}");
 
-    let dir = TempDir::new().unwrap();
-    let path = save(&dir, stylesheet);
-    let error = render(&fx("ordinaria.xml"), None, &View::Custom(path)).unwrap_err();
+    let error = render_custom(&fx("ordinaria.xml"), stylesheet).unwrap_err();
     assert!(matches!(error, RenderError::Stylesheet(_)));
     assert_eq!(error.to_string(), message, "{stylesheet}");
 }
@@ -286,13 +302,10 @@ fn foglio_non_legge_file() {
         &format!("file://{path}"),
         "secret.xml",
     ] {
-        let stylesheet = save(
-            &dir,
-            &sheet(&format!(
-                r#"<p>[<xsl:value-of select="document('{target}')"/>]</p>"#
-            )),
-        );
-        if let Ok(html) = render(&fx("ordinaria.xml"), None, &View::Custom(stylesheet)) {
+        let stylesheet = sheet(&format!(
+            r#"<p>[<xsl:value-of select="document('{target}')"/>]</p>"#
+        ));
+        if let Ok(html) = render_custom(&fx("ordinaria.xml"), &stylesheet) {
             assert!(!html.contains("root:"), "{target}: {html}");
         }
     }
@@ -304,9 +317,8 @@ fn foglio_non_legge_file() {
         "<xsl:template",
         "<xsl:include href='other.xsl'/><xsl:template",
     );
-    let view = View::Custom(save(&dir, &including));
     assert!(matches!(
-        render(&fx("ordinaria.xml"), None, &view),
+        render_custom(&fx("ordinaria.xml"), &including),
         Err(RenderError::Stylesheet(_))
     ));
 }
@@ -351,8 +363,7 @@ fn allegato_grande() {
 
 #[test]
 fn xml_non_fattura() {
-    let dir = TempDir::new().unwrap();
-    let view = View::Custom(save(&dir, SYNTHETIC));
+    let view = custom_view(SYNTHETIC);
     assert!(matches!(
         render(&fx("metadati_MT.xml"), None, &view),
         Err(RenderError::Parse(ParseError::NotAnInvoice))

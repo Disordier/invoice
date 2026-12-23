@@ -18,6 +18,7 @@ mod parse;
 mod render;
 mod save;
 mod scan;
+mod store;
 mod text;
 mod unwrap;
 mod verify;
@@ -29,13 +30,14 @@ pub use attachments::{
 pub use doctype::{doc_type_codes, doc_type_label, doc_type_title};
 pub use index::{Facet, Filter, Index, IndexError, Row};
 pub use input::{ReadError, read_invoice_file};
-pub use location::default_index_path;
+pub use location::{default_index_path, default_store_path};
 pub use model::{Container, DocFormat, InvoiceSummary, Party};
 pub use parse::{ParseError, extract_body, parse_summaries};
 #[doc(hidden)]
 pub use render::own_stylesheets;
-pub use render::{RenderError, View, render, validate_stylesheet};
+pub use render::{RenderError, View, render, stylesheet_text, validate_stylesheet};
 pub use save::write_new_file;
 pub use scan::{ScanProgress, ScanReport, scan};
+pub use store::{Store, StoreError, StoredStylesheet};
 pub use unwrap::{UnwrapError, Unwrapped, unwrap_file};
 pub use verify::{Integrity, SignatureInfo, SignatureKind, SignatureReport, TimestampInfo, verify};
