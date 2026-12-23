@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<p:FatturaElettronica versione="FPR12" xmlns:p="http://ivaservizi.agenziaentrate.gov.it/docs/xsd/fatture/v1.2">
+  <FatturaElettronicaHeader/>
+  <FatturaElettronicaBody>
+    <Allegati>
+      <NomeAttachment>nota.txt</NomeAttachment>
+      <Attachment>Y2lhbw==</Attachment>
+    </Allegati>
+    <Allegati>
+      <NomeAttachment>doc</NomeAttachment>
+      <FormatoAttachment>PDF</FormatoAttachment>
+      <Attachment>JVBERi0xLjQ=</Attachment>
+    </Allegati>
+    <Allegati>
+      <NomeAttachment>dati.txt</NomeAttachment>
+      <AlgoritmoCompressione>ZIP</AlgoritmoCompressione>
+      <FormatoAttachment>TXT</FormatoAttachment>
+      <Attachment>UEsDBBQAAAAIAAAAIVz2Lym3CQAAAAcAAAALAAAAaW50ZXJuby50eHSryiwoSCzJBwBQSwECFAMUAAAACAAAACFc9i8ptwkAAAAHAAAACwAAAAAAAAAAAAAAgAEAAAAAaW50ZXJuby50eHRQSwUGAAAAAAEAAQA5AAAAMgAAAAAA</Attachment>
+    </Allegati>
+    <Allegati>
+      <NomeAttachment>../../evil.sh</NomeAttachment>
+      <Attachment>IyEvYmluL3NoCg==</Attachment>
+    </Allegati>
+  </FatturaElettronicaBody>
+</p:FatturaElettronica>

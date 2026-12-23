@@ -1,0 +1,318 @@
+use std::io::{Cursor, Write};
+
+use base64::Engine;
+use base64::engine::general_purpose::STANDARD;
+use invoice_core::{
+    AttachmentError, AttachmentInfo, ParseError, list_attachments, read_attachment, safe_file_name,
+};
+use zip::write::SimpleFileOptions;
+use zip::{CompressionMethod, ZipWriter};
+
+fn fx(name: &str) -> Vec<u8> {
+    let path = format!("{}/tests/fixtures/{name}", env!("CARGO_MANIFEST_DIR"));
+    std::fs::read(path).unwrap()
+}
+
+/// An invoice whose only body carries the given `Allegati` content.
+fn invoice(allegati: &str) -> Vec<u8> {
+    format!(
+        "<FatturaElettronica><FatturaElettronicaBody><Allegati>{allegati}</Allegati>\
+         </FatturaElettronicaBody></FatturaElettronica>"
+    )
+    .into_bytes()
+}
+
+fn with_data(name: &str, data: &str) -> Vec<u8> {
+    invoice(&format!(
+        "<NomeAttachment>{name}</NomeAttachment><Attachment>{data}</Attachment>"
+    ))
+}
+
+fn zipped(name: &str, zip: &[u8]) -> Vec<u8> {
+    invoice(&format!(
+        "<NomeAttachment>{name}</NomeAttachment>\
+         <AlgoritmoCompressione>zip</AlgoritmoCompressione>\
+         <Attachment>{}</Attachment>",
+        STANDARD.encode(zip)
+    ))
+}
+
+/// A zip with the given entries; names ending in `/` are directories.
+fn zip_of(entries: &[(&str, &[u8])]) -> Vec<u8> {
+    let options = SimpleFileOptions::default().compression_method(CompressionMethod::Deflated);
+    let mut writer = ZipWriter::new(Cursor::new(Vec::new()));
+    for (name, content) in entries {
+        if name.ends_with('/') {
+            writer.add_directory(*name, options).unwrap();
+        } else {
+            writer.start_file(*name, options).unwrap();
+            writer.write_all(content).unwrap();
+        }
+    }
+    writer.finish().unwrap().into_inner()
+}
+
+/// Overwrites a 16-bit field in every local and central header.
+fn patch_headers(zip: &mut [u8], local_at: usize, central_at: usize, value: u16) {
+    for i in 0..zip.len() - 4 {
+        let at = match &zip[i..i + 4] {
+            b"PK\x03\x04" => i + local_at,
+            b"PK\x01\x02" => i + central_at,
+            _ => continue,
+        };
+        zip[at..at + 2].copy_from_slice(&value.to_le_bytes());
+    }
+}
+
+fn read_first(xml: &[u8]) -> Result<(String, Vec<u8>), AttachmentError> {
+    read_attachment(xml, 0, 0).map(|a| (a.file_name, a.bytes))
+}
+
+fn info(index: u32, name: &str, format: Option<&str>, zip: bool, size: u64) -> AttachmentInfo {
+    AttachmentInfo {
+        index,
+        name: name.into(),
+        format: format.map(Into::into),
+        compression: zip.then(|| "ZIP".into()),
+        size,
+    }
+}
+
+#[test]
+fn lists_every_attachment() {
+    assert_eq!(
+        list_attachments(&fx("allegati.xml"), 0).unwrap(),
+        [
+            info(0, "nota.txt", None, false, 4),
+            info(1, "doc", Some("PDF"), false, 8),
+            info(2, "dati.txt", Some("TXT"), true, 129),
+            info(3, "../../evil.sh", None, false, 10),
+        ]
+    );
+}
+
+#[test]
+fn reads_attachments() {
+    let xml = fx("allegati.xml");
+    let read = |index| read_attachment(&xml, 0, index).unwrap();
+    assert_eq!(read(0).bytes, b"ciao");
+    assert_eq!(read(0).file_name, "nota.txt");
+    assert_eq!(read(1).file_name, "doc.pdf");
+    assert_eq!(read(1).bytes, b"%PDF-1.4");
+    assert_eq!(read(2).bytes, b"zippato");
+    assert_eq!(read(2).file_name, "dati.txt");
+    assert_eq!(read(3).file_name, "evil.sh");
+    assert!(matches!(
+        read_attachment(&xml, 0, 9),
+        Err(AttachmentError::NotFound)
+    ));
+}
+
+#[test]
+fn body_index_is_zero_based() {
+    let xml = String::from_utf8(fx("lotto.xml")).unwrap().replacen(
+        "</FatturaElettronicaBody>",
+        "<Allegati><NomeAttachment>a</NomeAttachment><Attachment>Y2lhbw==</Attachment>\
+         </Allegati></FatturaElettronicaBody>",
+        1,
+    );
+    let xml = xml.as_bytes();
+    assert_eq!(list_attachments(xml, 0).unwrap().len(), 1);
+    assert_eq!(list_attachments(xml, 1).unwrap(), []);
+    assert!(matches!(
+        list_attachments(xml, 3),
+        Err(AttachmentError::NotFound)
+    ));
+    assert!(matches!(
+        read_attachment(xml, 3, 0),
+        Err(AttachmentError::NotFound)
+    ));
+}
+
+#[test]
+fn base64_may_be_wrapped_and_unpadded() {
+    for data in [
+        "\n      Y2lh\r\n\tbw==\n    ",
+        "Y2lhbw",
+        " Y2 lh\nbw ",
+        "Y2lh&#13;\nbw==",
+    ] {
+        let xml = with_data("a.txt", data);
+        assert_eq!(list_attachments(&xml, 0).unwrap()[0].size, 4, "{data:?}");
+        assert_eq!(read_first(&xml).unwrap().1, b"ciao", "{data:?}");
+    }
+}
+
+#[test]
+fn broken_base64_is_listed_but_not_read() {
+    for xml in [
+        with_data("a.txt", "non*base64!"),
+        with_data("a.txt", ""),
+        invoice("<NomeAttachment>a.txt</NomeAttachment>"),
+    ] {
+        assert_eq!(list_attachments(&xml, 0).unwrap()[0].size, 0);
+        assert!(matches!(read_first(&xml), Err(AttachmentError::Decode(_))));
+    }
+}
+
+#[test]
+fn takes_the_only_file_of_a_zip_skipping_directories() {
+    let zip = zip_of(&[("cartella/", b""), ("../../cartella/x.bin", b"dentro")]);
+    let (name, bytes) = read_first(&zipped("dati.txt", &zip)).unwrap();
+    assert_eq!(
+        (name.as_str(), bytes.as_slice()),
+        ("dati.txt", &b"dentro"[..])
+    );
+}
+
+#[test]
+fn returns_a_zip_with_several_files_as_it_is() {
+    let zip = zip_of(&[("a.txt", b"uno"), ("b.txt", b"due")]);
+    for (name, expected) in [
+        ("documenti.pdf", "documenti.zip"),
+        ("documenti", "documenti.zip"),
+        ("Documenti.ZIP", "Documenti.ZIP"),
+    ] {
+        let (file_name, bytes) = read_first(&zipped(name, &zip)).unwrap();
+        assert_eq!(file_name, expected);
+        assert_eq!(bytes, zip);
+    }
+}
+
+#[test]
+fn refuses_unusable_zips() {
+    let mut encrypted = zip_of(&[("a.txt", b"uno")]);
+    patch_headers(&mut encrypted, 6, 8, 1);
+    let mut encrypted_pair = zip_of(&[("a.txt", b"uno"), ("b.txt", b"due")]);
+    patch_headers(&mut encrypted_pair, 6, 8, 1);
+    let mut unsupported = zip_of(&[("a.txt", b"uno")]);
+    patch_headers(&mut unsupported, 8, 10, 12); // bzip2
+    let no_files = zip_of(&[("vuota/", b"")]);
+    let not_a_zip = b"ciao".to_vec();
+
+    for zip in [encrypted, encrypted_pair, unsupported, no_files, not_a_zip] {
+        assert!(matches!(
+            read_first(&zipped("a.txt", &zip)),
+            Err(AttachmentError::Decode(_))
+        ));
+    }
+}
+
+#[test]
+fn parse_errors_are_reported() {
+    assert!(matches!(
+        list_attachments(b"<altro/>", 0),
+        Err(AttachmentError::Parse(ParseError::NotAnInvoice))
+    ));
+    assert!(matches!(
+        read_attachment(&fx("xxe.xml"), 0, 0),
+        Err(AttachmentError::Parse(ParseError::Forbidden(_)))
+    ));
+}
+
+#[test]
+fn error_messages_do_not_quote_the_file() {
+    assert_eq!(
+        AttachmentError::NotFound.to_string(),
+        "allegato non trovato"
+    );
+    let error = read_first(&with_data("segreto.txt", "segreto!")).unwrap_err();
+    assert_eq!(
+        error.to_string(),
+        "allegato non leggibile: codifica base64 non valida"
+    );
+}
+
+#[test]
+fn safe_names_pinned_by_the_plan() {
+    assert_eq!(safe_file_name("", None, 2), "allegato_2");
+    assert_eq!(safe_file_name("a/b\\c:d", None, 0), "abcd");
+}
+
+#[test]
+fn safe_names_drop_dangerous_characters() {
+    assert_eq!(safe_file_name("../../evil.sh", None, 0), "evil.sh");
+    assert_eq!(safe_file_name("a<b>c\"d|e?f*g", None, 0), "abcdefg");
+    assert_eq!(
+        safe_file_name("a\0b\nc\u{1b}d\u{7f}e\u{85}f", None, 0),
+        "abcdef"
+    );
+    assert_eq!(
+        safe_file_name("fattura\u{202e}fdp.exe", None, 0),
+        "fatturafdp.exe"
+    );
+    assert_eq!(safe_file_name("a....b", None, 0), "ab");
+    for empty in [".", "..", "...", " . . ", "/\\", "\n"] {
+        assert_eq!(safe_file_name(empty, None, 7), "allegato_7", "{empty:?}");
+    }
+}
+
+#[test]
+fn safe_names_strip_trailing_dots_and_spaces() {
+    assert_eq!(safe_file_name("nota.txt. . ", None, 0), "nota.txt");
+}
+
+#[test]
+fn safe_names_add_the_format_when_there_is_no_extension() {
+    assert_eq!(safe_file_name("doc", Some("PDF"), 0), "doc.pdf");
+    assert_eq!(safe_file_name("doc.txt", Some("PDF"), 0), "doc.txt");
+    assert_eq!(
+        safe_file_name("Fattura n. 5", Some("PDF"), 0),
+        "Fattura n. 5.pdf"
+    );
+    assert_eq!(safe_file_name("", Some("XML"), 3), "allegato_3.xml");
+    assert_eq!(safe_file_name("doc", Some("../.p d/f. "), 0), "doc.pdf");
+    assert_eq!(safe_file_name("doc", Some("..."), 0), "doc");
+}
+
+#[test]
+fn safe_names_neutralise_windows_devices() {
+    for name in [
+        "CON",
+        "prn",
+        "Aux.txt",
+        "nul.tar.gz",
+        "COM1",
+        "com9.pdf",
+        "LPT1",
+        "lpt9 .x",
+    ] {
+        assert_eq!(safe_file_name(name, None, 0), format!("_{name}"));
+    }
+    assert_eq!(safe_file_name("CON.", None, 0), "_CON");
+    assert_eq!(safe_file_name("con", Some("PDF"), 0), "_con.pdf");
+    for name in ["CONTO.pdf", "COM0", "COM10", "LPT", "nullo"] {
+        assert_eq!(safe_file_name(name, None, 0), name);
+    }
+}
+
+#[test]
+fn safe_names_are_capped_keeping_the_extension() {
+    let long = safe_file_name(&format!("{}.pdf", "a".repeat(300)), None, 0);
+    assert_eq!(long, format!("{}.pdf", "a".repeat(146)));
+    assert_eq!(safe_file_name(&"b".repeat(300), None, 0), "b".repeat(150));
+    // Truncation must not leave a trailing dot or uncover a device name.
+    let dotted = format!("{}.{}", "c".repeat(149), "d ".repeat(20));
+    assert_eq!(safe_file_name(&dotted, None, 0), "c".repeat(149));
+    let device = format!("CON{}x", " ".repeat(200));
+    assert_eq!(safe_file_name(&device, None, 0), "_CON");
+    // File systems also limit the length in bytes.
+    let wide = safe_file_name(&format!("{}.pdf", "€".repeat(300)), None, 0);
+    assert!(
+        wide.len() <= 255 && wide.ends_with("€.pdf"),
+        "{}",
+        wide.len()
+    );
+}
+
+#[test]
+fn safe_names_keep_non_ascii_letters() {
+    assert_eq!(safe_file_name("Però.pdf", None, 0), "Però.pdf");
+}
+
+#[test]
+fn a_capped_name_survives_a_multi_file_zip() {
+    let zip = zip_of(&[("a", b"1"), ("b", b"2")]);
+    let (name, _) = read_first(&zipped(&"a".repeat(300), &zip)).unwrap();
+    assert_eq!(name, format!("{}.zip", "a".repeat(146)));
+}

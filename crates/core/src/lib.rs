@@ -1,5 +1,6 @@
 //! Engine of the FatturaPA e-invoice viewer: all the logic lives here.
 
+mod attachments;
 mod ber;
 mod doctype;
 mod index;
@@ -9,6 +10,9 @@ mod render;
 mod scan;
 mod unwrap;
 
+pub use attachments::{
+    Attachment, AttachmentError, AttachmentInfo, list_attachments, read_attachment, safe_file_name,
+};
 pub use doctype::{doc_type_codes, doc_type_label};
 pub use index::{Facet, Filter, Index, IndexError, Row};
 pub use model::{Container, DocFormat, InvoiceSummary, Party};

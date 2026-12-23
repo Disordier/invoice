@@ -10,7 +10,7 @@ use roxmltree::{Document, Node, ParsingOptions};
 use crate::model::{DocFormat, InvoiceSummary, Party};
 
 const XMLDSIG_NS: &str = "http://www.w3.org/2000/09/xmldsig#";
-const BODY: &str = "FatturaElettronicaBody";
+pub(crate) const BODY: &str = "FatturaElettronicaBody";
 
 /// Why a file could not be read as an invoice.
 #[derive(Debug, thiserror::Error)]
@@ -117,7 +117,7 @@ fn with_utf8_declaration(text: &str) -> Vec<u8> {
 }
 
 /// Decodes according to the BOM or, failing that, the XML declaration.
-fn decode(xml: &[u8]) -> Result<Cow<'_, str>, ParseError> {
+pub(crate) fn decode(xml: &[u8]) -> Result<Cow<'_, str>, ParseError> {
     let (encoding, bom_length) = match Encoding::for_bom(xml) {
         Some(found) => found,
         None => (declared_encoding(xml)?, 0),
@@ -153,7 +153,7 @@ fn encoding_label(xml: &[u8]) -> Option<&[u8]> {
 }
 
 /// Parses with DTDs refused, which rules out entity expansion and XXE.
-fn parse_document(text: &str) -> Result<Document<'_>, ParseError> {
+pub(crate) fn parse_document(text: &str) -> Result<Document<'_>, ParseError> {
     let options = ParsingOptions {
         allow_dtd: false,
         ..ParsingOptions::default()
@@ -173,7 +173,7 @@ fn parse_document(text: &str) -> Result<Document<'_>, ParseError> {
     })
 }
 
-fn format_of(doc: &Document) -> Result<DocFormat, ParseError> {
+pub(crate) fn format_of(doc: &Document) -> Result<DocFormat, ParseError> {
     match doc.root_element().tag_name().name() {
         "FatturaElettronica" => Ok(DocFormat::Ordinaria),
         "FatturaElettronicaSemplificata" => Ok(DocFormat::Semplificata),
@@ -218,7 +218,7 @@ fn parse_date(value: &str) -> Option<NaiveDate> {
     (zone.is_empty() || zone == "Z" || zone.starts_with(['+', '-'])).then_some(date)
 }
 
-fn children<'a, 'input: 'a>(
+pub(crate) fn children<'a, 'input: 'a>(
     node: Node<'a, 'input>,
     name: &'static str,
 ) -> impl Iterator<Item = Node<'a, 'input>> {
@@ -226,12 +226,15 @@ fn children<'a, 'input: 'a>(
         .filter(move |c| c.is_element() && c.tag_name().name() == name)
 }
 
-fn child<'a, 'input: 'a>(node: Node<'a, 'input>, name: &'static str) -> Option<Node<'a, 'input>> {
+pub(crate) fn child<'a, 'input: 'a>(
+    node: Node<'a, 'input>,
+    name: &'static str,
+) -> Option<Node<'a, 'input>> {
     children(node, name).next()
 }
 
 /// Trimmed text of an element; `None` when the element is missing or empty.
-fn text_of(node: Option<Node>) -> Option<String> {
+pub(crate) fn text_of(node: Option<Node>) -> Option<String> {
     let text: String = node?
         .children()
         .filter_map(|c| c.text().filter(|_| c.is_text()))
