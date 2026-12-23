@@ -24,6 +24,7 @@ import type {
   AppError,
   Attachment,
   AttachmentData,
+  FileCount,
   Filter,
   InvoiceId,
   Party,
@@ -368,6 +369,21 @@ export function createMock(control: MockControl = createControl()): Api {
     for (const handler of onChanged) handler();
   }
 
+  function countFiles(hashes: string[]): FileCount {
+    const wanted = [...new Set(hashes)];
+    const stuck = wanted.filter((hash) => control.unreadable.has(hash));
+    const movable = new Set(wanted.filter((hash) => !control.unreadable.has(hash)));
+    const copies = (hash: string) => files.get(hash)?.copies ?? 0;
+    const rows = available().filter((row) => movable.has(row.id.hash));
+    return {
+      files: [...movable].reduce((sum, hash) => sum + copies(hash), 0),
+      invoices: rows.length,
+      copied: rows.filter((row) => copies(row.id.hash) > 1).length,
+      gone: [],
+      stuck,
+    };
+  }
+
   // Async, so that what they throw is a rejection.
   return {
     pickFolder: async () => '/home/prova/Altre fatture',
@@ -458,15 +474,13 @@ export function createMock(control: MockControl = createControl()): Api {
     }),
     exportHtml: async (id) => void read(id),
     reveal: async (hash) => void find({ hash, body: 0 }),
-    countFiles: async (hashes) => {
-      const wanted = new Set(hashes);
-      const readable = [...wanted].filter((hash) => !control.unreadable.has(hash));
-      return {
-        files: readable.reduce((sum, hash) => sum + (files.get(hash)?.copies ?? 0), 0),
-        invoices: available().filter((row) => wanted.has(row.id.hash)).length,
-      };
-    },
-    deleteInvoices: async (hashes) => {
+    countFiles: async (hashes) => countFiles(hashes),
+    deleteInvoices: async (hashes, confirmed) => {
+      const now = countFiles(hashes);
+      if (now.files !== confirmed.files || now.invoices !== confirmed.invoices) {
+        const message = 'Nel frattempo i file delle fatture sono cambiati: controlla i nuovi numeri e conferma di nuovo.';
+        throw { code: 'conferma_superata', message } satisfies AppError;
+      }
       let trashed = 0;
       let failed = 0;
       const removed: string[] = [];

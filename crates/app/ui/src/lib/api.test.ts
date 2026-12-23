@@ -110,13 +110,13 @@ test('the actions on the files are called', async () => {
   await api.exportHtml(id, view, '/x/a.html');
   await api.reveal('h');
   await api.countFiles(['h']);
-  await api.deleteInvoices(['h']);
+  await api.deleteInvoices(['h'], { files: 2, invoices: 1 });
   expect(invoke.mock.calls).toEqual([
     ['html_name', { fileName: 'a.xml' }],
     ['export_html', { id, view, path: '/x/a.html' }],
     ['reveal', { hash: 'h' }],
     ['count_files', { hashes: ['h'] }],
-    ['delete_invoices', { hashes: ['h'] }],
+    ['delete_invoices', { hashes: ['h'], confirmed: { files: 2, invoices: 1 } }],
   ]);
 });
 
@@ -237,7 +237,8 @@ test('mock: the content of an invoice', async () => {
   expect((await mock.signatures(signed.id.hash)).signatures.length).toBeGreaterThan(0);
 
   expect((await mock.countFiles([id.hash])).files).toBeGreaterThan(0);
-  expect((await mock.deleteInvoices([id.hash])).removed).toEqual([id.hash]);
+  const count = await mock.countFiles([id.hash]);
+  expect((await mock.deleteInvoices([id.hash], count)).removed).toEqual([id.hash]);
   await expect(mock.renderInvoice(id, { kind: 'completa' })).rejects.toMatchObject({ code: 'non_trovata' });
 });
 
@@ -292,7 +293,9 @@ test('mock: a file that cannot be read', async () => {
 
   // Nor can it be deleted.
   const good = rows.find((row) => !control.unreadable.has(row.id.hash))!.id.hash;
-  const report = await mock.deleteInvoices([good, BROKEN_HASH]);
+  const count = await mock.countFiles([good, BROKEN_HASH]);
+  expect(count.stuck).toEqual([BROKEN_HASH]);
+  const report = await mock.deleteInvoices([good, BROKEN_HASH], count);
   expect(report).toEqual({
     trashed: (await createMock().countFiles([good])).files,
     removed: [good],

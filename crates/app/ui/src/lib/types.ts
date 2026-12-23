@@ -99,8 +99,22 @@ export type ScanError = { path: string; message: string };
 
 export type InvoicePage = { total: number; rows: Row[] };
 
-/** What deleting would take away: `invoices` are all those of the files, chosen or not. */
-export type FileCount = { files: number; invoices: number };
+/** What deleting would move to the trash, and what it would not. */
+export type FileCount = {
+  /** Those that would be moved, copies included. */
+  files: number;
+  /** All those of these files, chosen or not. */
+  invoices: number;
+  /** How many of them are in more than one of the files. */
+  copied: number;
+  /** The hashes whose files are not there any more: deleting takes their invoices off the list. */
+  gone: string[];
+  /** The hashes of which nothing can be moved: they stay. */
+  stuck: string[];
+};
+
+/** The numbers of a `FileCount` that the user was shown and confirmed. */
+export type Confirmation = Pick<FileCount, 'files' | 'invoices'>;
 
 export type DeleteReport = {
   /** Files moved to the trash. */
@@ -148,7 +162,8 @@ export interface Api {
   reveal(hash: string): Promise<void>;
   /** The files, copies included, that hold these invoices. */
   countFiles(hashes: string[]): Promise<FileCount>;
-  deleteInvoices(hashes: string[]): Promise<DeleteReport>;
+  /** Moves nothing, and fails with `conferma_superata`, if the numbers are not those `confirmed` any more. */
+  deleteInvoices(hashes: string[], confirmed: Confirmation): Promise<DeleteReport>;
   printInvoices(ids: InvoiceId[], view: ViewRef): Promise<void>;
   stylesheets(): Promise<Stylesheet[]>;
   importStylesheet(path: string): Promise<Stylesheet>;

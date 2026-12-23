@@ -15,10 +15,10 @@ use std::sync::{Mutex, MutexGuard, PoisonError};
 use invoice_core::{Store, default_index_path};
 
 pub use dto::{
-    AppInfo, Attachment, AttachmentData, AttachmentExport, AttachmentPreview, DeleteReport, Event,
-    Facet, FacetKind, FailedAttachment, FileCount, Filter, InvoiceId, InvoicePage, LibraryState,
-    Party, Row, ScanError, ScanProgress, ScanReport, Signature, Signatures, Stylesheet, Timestamp,
-    ViewRef,
+    AppInfo, Attachment, AttachmentData, AttachmentExport, AttachmentPreview, Confirmation,
+    DeleteReport, Event, Facet, FacetKind, FailedAttachment, FileCount, Filter, InvoiceId,
+    InvoicePage, LibraryState, Party, Row, ScanError, ScanProgress, ScanReport, Signature,
+    Signatures, Stylesheet, Timestamp, ViewRef,
 };
 pub use error::AppError;
 pub use files::{Bin, SystemBin, html_name};

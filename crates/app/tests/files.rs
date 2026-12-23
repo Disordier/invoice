@@ -7,7 +7,9 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::Ordering;
 
-use invoice_app::backend::{DeleteReport, Event, FileCount, Filter, InvoiceId, ViewRef, html_name};
+use invoice_app::backend::{
+    Confirmation, DeleteReport, Event, FileCount, Filter, InvoiceId, ViewRef, html_name,
+};
 use invoice_core::{View, render};
 
 use common::{App, FIXTURES, Lab, code, copy_fixture};
@@ -16,6 +18,8 @@ const CHANGED: &str = "Il file è cambiato: non è stato spostato nel cestino.";
 const OUTSIDE: &str = "Il file è fuori dalla cartella di lavoro: non è stato spostato nel cestino.";
 const NO_BIN: &str =
     "Il cestino di sistema non è disponibile per questo file, che è rimasto dov'era.";
+const NOT_LISTED: &str =
+    "La fattura non è in elenco in questo momento: riprova quando l'aggiornamento è terminato.";
 
 /// A scanned folder with these fixtures at these paths.
 fn open(files: &[(&str, &str)]) -> (Lab, App) {
@@ -50,9 +54,32 @@ fn total(app: &App) -> u64 {
     app.list(Filter::default()).total
 }
 
+fn owned(hashes: &[&str]) -> Vec<String> {
+    hashes.iter().map(|hash| hash.to_string()).collect()
+}
+
+fn count(app: &App, hashes: &[&str]) -> FileCount {
+    app.backend.count_files(&owned(hashes)).unwrap()
+}
+
+/// What the user confirms after being told of `count`.
+fn confirmed(count: &FileCount) -> Confirmation {
+    Confirmation {
+        files: count.files,
+        invoices: count.invoices,
+    }
+}
+
+/// Asks and confirms at once.
 fn delete(app: &App, hashes: &[&str]) -> DeleteReport {
-    let hashes: Vec<String> = hashes.iter().map(|hash| hash.to_string()).collect();
-    app.backend.delete_invoices(&hashes).unwrap()
+    let confirmation = confirmed(&count(app, hashes));
+    let hashes = owned(hashes);
+    app.backend.delete_invoices(&hashes, confirmation).unwrap()
+}
+
+fn scan_again(app: &App) {
+    app.backend.start_scan().unwrap();
+    app.wait_finished();
 }
 
 #[test]
@@ -60,18 +87,128 @@ fn si_contano_tutte_le_copie_e_tutte_le_fatture_dei_file() {
     let (lab, app) = two_copies_and_a_lot();
     let single = app.row("fattura.xml").id.hash;
     let lot = app.row("lotto.xml").id.hash;
-    let count = |hashes: &[&String]| {
-        let hashes: Vec<String> = hashes.iter().map(|hash| hash.to_string()).collect();
-        app.backend.count_files(&hashes).unwrap()
+    let of = |files, invoices, copied| FileCount {
+        files,
+        invoices,
+        copied,
+        gone: Vec::new(),
+        stuck: Vec::new(),
     };
-    let of = |files, invoices| FileCount { files, invoices };
-    assert_eq!(count(&[&single]), of(2, 1));
+    assert_eq!(count(&app, &[&single]), of(2, 1, 1));
     // Once each, however many of their invoices are chosen.
-    assert_eq!(count(&[&single, &lot, &lot]), of(3, 4));
+    assert_eq!(count(&app, &[&single, &lot, &lot]), of(3, 4, 1));
     // A file that holds something else is not one of them.
     copy_fixture("semplificata.xml", &lab.root().join("b/fattura.xml"));
-    assert_eq!(count(&[&single]), of(1, 1));
+    assert_eq!(count(&app, &[&single]), of(1, 1, 0));
     assert!(taken(&lab).is_empty());
+}
+
+#[test]
+fn si_dice_quali_fatture_non_hanno_piu_il_file_e_quali_non_si_possono_spostare() {
+    let (lab, app) = open(&[
+        ("ordinaria.xml", "cambiata.xml"),
+        ("lotto.xml", "sparita.xml"),
+    ]);
+    let changed = app.row("cambiata.xml").id.hash;
+    let gone = app.row("sparita.xml").id.hash;
+    copy_fixture("semplificata.xml", &lab.root().join("cambiata.xml"));
+    fs::remove_file(lab.root().join("sparita.xml")).unwrap();
+    let expected = FileCount {
+        files: 0,
+        invoices: 0,
+        copied: 0,
+        gone: vec![gone.clone()],
+        stuck: vec![changed.clone(), "sconosciuta".into()],
+    };
+    let mut found = count(&app, &[&changed, &gone, "sconosciuta"]);
+    found.stuck.sort_by_key(|hash| *hash != changed);
+    assert_eq!(found, expected);
+}
+
+/// A copy that a folder shows twice is one file.
+#[cfg(unix)]
+#[test]
+fn un_file_visto_da_due_percorsi_si_conta_una_volta() {
+    let (lab, app) = two_copies_and_a_lot();
+    let hash = app.row("fattura.xml").id.hash;
+    fs::remove_dir_all(lab.root().join("b")).unwrap();
+    std::os::unix::fs::symlink(lab.root().join("a"), lab.root().join("b")).unwrap();
+    let found = count(&app, &[&hash]);
+    assert_eq!((found.files, found.copied), (1, 0));
+    let report = delete(&app, &[&hash]);
+    assert_eq!((report.trashed, report.failed), (1, 0));
+    assert_eq!(report.removed, [hash]);
+}
+
+/// Nothing is moved unless what would be is still what the user was told.
+#[test]
+fn una_copia_trovata_dopo_la_domanda_ferma_tutto() {
+    let (lab, app) = two_copies_and_a_lot();
+    let lot = app.row("lotto.xml").id.hash;
+    let single = app.row("fattura.xml").id.hash;
+    let hashes = [single.as_str(), lot.as_str()];
+    let asked = confirmed(&count(&app, &hashes));
+    copy_fixture("ordinaria.xml", &lab.root().join("c/fattura.xml"));
+    scan_again(&app);
+    let outcome = app.backend.delete_invoices(&owned(&hashes), asked);
+    assert_eq!(code(outcome), "conferma_superata");
+    assert!(taken(&lab).is_empty());
+    assert_eq!(total(&app), 4);
+}
+
+#[test]
+fn una_copia_sparita_dopo_la_domanda_ferma_tutto() {
+    let (lab, app) = two_copies_and_a_lot();
+    let hash = app.row("fattura.xml").id.hash;
+    let asked = confirmed(&count(&app, &[&hash]));
+    fs::remove_file(lab.root().join("b/fattura.xml")).unwrap();
+    let outcome = app.backend.delete_invoices(&owned(&[&hash]), asked);
+    assert_eq!(code(outcome), "conferma_superata");
+    assert!(taken(&lab).is_empty());
+    assert!(lab.root().join("a/fattura.xml").exists());
+    assert_eq!(total(&app), 4);
+}
+
+/// Makes a scan find a file that it cannot read, which takes its invoices from
+/// the index; then the file can be read again.
+#[cfg(unix)]
+fn lose(lab: &Lab, app: &App, relative: &str) {
+    use std::os::unix::fs::PermissionsExt;
+    let path = lab.root().join(relative);
+    let set = |mode| fs::set_permissions(&path, fs::Permissions::from_mode(mode)).unwrap();
+    // Written again, or the scan would not look at it.
+    let bytes = fs::read(&path).unwrap();
+    std::thread::sleep(std::time::Duration::from_millis(20));
+    fs::write(&path, bytes).unwrap();
+    set(0o000);
+    scan_again(app);
+    set(0o644);
+}
+
+#[cfg(unix)]
+#[test]
+fn una_fattura_uscita_dallelenco_dopo_la_domanda_non_risulta_eliminata() {
+    let (lab, app) = open(&[("ordinaria.xml", "a.xml")]);
+    let hash = app.row("a.xml").id.hash;
+    let asked = confirmed(&count(&app, &[&hash]));
+    lose(&lab, &app, "a.xml");
+    let outcome = app.backend.delete_invoices(&owned(&[&hash]), asked);
+    assert_eq!(code(outcome), "conferma_superata");
+    assert!(lab.root().join("a.xml").exists());
+}
+
+#[cfg(unix)]
+#[test]
+fn una_fattura_senza_percorsi_nellindice_conta_tra_le_non_spostate() {
+    let (lab, app) = open(&[("ordinaria.xml", "a.xml"), ("lotto.xml", "lotto.xml")]);
+    let lost = app.row("a.xml").id.hash;
+    let lot = app.row("lotto.xml").id.hash;
+    lose(&lab, &app, "a.xml");
+    let report = delete(&app, &[&lost, &lot]);
+    assert_eq!((report.trashed, report.failed), (1, 1));
+    assert_eq!(report.removed, [lot]);
+    assert_eq!(report.reasons, [NOT_LISTED]);
+    assert!(lab.root().join("a.xml").exists());
 }
 
 #[test]
@@ -199,10 +336,12 @@ fn senza_la_cartella_non_si_toglie_nulla() {
     let hash = app.row("fattura.xml").id.hash;
     let away = lab.temp.path().join("via");
     fs::rename(lab.root(), &away).unwrap();
-    assert_eq!(
-        code(app.backend.delete_invoices(&[hash])),
-        "nessuna_cartella"
-    );
+    let asked = Confirmation {
+        files: 2,
+        invoices: 1,
+    };
+    let outcome = app.backend.delete_invoices(&[hash], asked);
+    assert_eq!(code(outcome), "nessuna_cartella");
     fs::rename(&away, lab.root()).unwrap();
     assert_eq!(total(&app), 4);
 }
@@ -284,7 +423,7 @@ fn un_esportazione_fallita_non_lascia_nulla() {
     fs::create_dir_all(folder.join("occupata.html")).unwrap();
     let export = |path: &str| app.backend.export_html(&id, &ViewRef::Semplificata, path);
     let taken = folder.join("occupata.html");
-    assert_eq!(code(export(taken.to_str().unwrap())), "file");
+    assert_eq!(code(export(taken.to_str().unwrap())), "destinazione");
     assert_eq!(fs::read_dir(&folder).unwrap().count(), 1);
     assert_eq!(code(export("relativo.html")), "cartella");
     let missing = folder.join("non/c'è.html");
@@ -295,6 +434,55 @@ fn un_esportazione_fallita_non_lascia_nulla() {
     fs::remove_file(lab.root().join("a.xml")).unwrap();
     assert_eq!(code(export(old.to_str().unwrap())), "file_assente");
     assert_eq!(fs::read_to_string(&old).unwrap(), "di prima");
+}
+
+/// Who saves on a link means the file that it leads to.
+#[cfg(unix)]
+#[test]
+fn su_un_collegamento_si_scrive_il_file_a_cui_porta() {
+    let (lab, app) = open(&[("ordinaria.xml", "a.xml")]);
+    let id = app.row("a.xml").id;
+    let [chosen, elsewhere] = ["scelta", "altrove"].map(|name| lab.temp.path().join(name));
+    fs::create_dir(&chosen).unwrap();
+    fs::create_dir(&elsewhere).unwrap();
+    let real = elsewhere.join("vera.html");
+    fs::write(&real, "di prima").unwrap();
+    let link = chosen.join("a.html");
+    std::os::unix::fs::symlink(&real, &link).unwrap();
+    export(&app, &id, ViewRef::Semplificata, &link);
+    assert!(fs::symlink_metadata(&link).unwrap().is_symlink());
+    assert!(fs::read_to_string(&real).unwrap().starts_with("<html"));
+    for folder in [&chosen, &elsewhere] {
+        assert_eq!(fs::read_dir(folder).unwrap().count(), 1);
+    }
+
+    // To a folder, or to nothing.
+    let write = |path: &Path| {
+        let path = path.to_str().unwrap();
+        app.backend.export_html(&id, &ViewRef::Semplificata, path)
+    };
+    let to_folder = chosen.join("cartella.html");
+    std::os::unix::fs::symlink(&elsewhere, &to_folder).unwrap();
+    assert_eq!(code(write(&to_folder)), "destinazione");
+    let to_nothing = chosen.join("rotto.html");
+    std::os::unix::fs::symlink(elsewhere.join("non-c-e"), &to_nothing).unwrap();
+    assert_eq!(code(write(&to_nothing)), "destinazione");
+    assert!(!elsewhere.join("non-c-e").exists());
+}
+
+#[cfg(unix)]
+#[test]
+fn il_file_sostituito_tiene_i_suoi_permessi() {
+    use std::os::unix::fs::PermissionsExt;
+    let (lab, app) = open(&[("ordinaria.xml", "a.xml")]);
+    let target = lab.temp.path().join("a.html");
+    fs::write(&target, "di prima").unwrap();
+    for mode in [0o600, 0o640, 0o755] {
+        fs::set_permissions(&target, fs::Permissions::from_mode(mode)).unwrap();
+        export(&app, &app.row("a.xml").id, ViewRef::Semplificata, &target);
+        let found = fs::metadata(&target).unwrap().permissions().mode();
+        assert_eq!(found & 0o7777, mode);
+    }
 }
 
 #[test]

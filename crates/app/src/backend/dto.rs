@@ -349,9 +349,24 @@ pub struct FailedAttachment {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct FileCount {
-    /// Copies included.
+    /// Those that would be moved to the trash, copies included.
     pub files: u64,
-    /// All those of the files, chosen or not.
+    /// All those of these files, chosen or not.
+    pub invoices: u64,
+    /// How many of them are in more than one of the files.
+    pub copied: u64,
+    /// The hashes whose files are not there any more: deleting takes their
+    /// invoices off the list.
+    pub gone: Vec<String>,
+    /// The hashes of which nothing can be moved: they stay.
+    pub stuck: Vec<String>,
+}
+
+/// The numbers of a [`FileCount`] that the user was shown and confirmed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Confirmation {
+    pub files: u64,
     pub invoices: u64,
 }
 

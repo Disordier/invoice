@@ -20,6 +20,16 @@ async function click(element: Element, init?: MouseEventInit) {
   await settle();
 }
 
+/** What `countFiles` answers, when nothing is in the way. */
+const counted = (files: number, invoices: number, more: Partial<FileCount> = {}): FileCount => ({
+  files,
+  invoices,
+  copied: 0,
+  gone: [],
+  stuck: [],
+  ...more,
+});
+
 /** A window with these rows selected, and what `countFiles` answers. */
 async function selected(how: number, count?: FileCount) {
   const api = spyApi();
@@ -40,7 +50,7 @@ test('there is nothing to delete without a selection', async () => {
 });
 
 test('the question says how many files of how many invoices', async () => {
-  const { app, api } = await selected(2, { files: 2, invoices: 2 });
+  const { app, api } = await selected(2, counted(2, 2));
   expect(dialog()).toBeNull();
   await click(trash());
   expect(api.countFiles).toHaveBeenCalledExactlyOnceWith(app.selection.map(({ hash }) => hash));
@@ -51,20 +61,20 @@ test('the question says how many files of how many invoices', async () => {
 });
 
 test('one file of one invoice', async () => {
-  await selected(1, { files: 1, invoices: 1 });
+  await selected(1, counted(1, 1));
   await click(trash());
   expect(question()).toContain('Spostare nel cestino 1 file di 1 fattura?');
 });
 
 test('the question tells of the copies', async () => {
-  await selected(1, { files: 2, invoices: 1 });
+  await selected(1, counted(2, 1, { copied: 1 }));
   await click(trash());
   expect(question()).toContain('Spostare nel cestino 2 file di 1 fattura?');
   expect(question()).toContain('più copie');
 });
 
 test('the question tells of the invoices that go with the chosen ones', async () => {
-  await selected(1, { files: 1, invoices: 3 });
+  await selected(1, counted(1, 3));
   await click(trash());
   expect(question()).toContain('Spostare nel cestino 1 file di 3 fatture?');
   expect(question()).toContain('anche quelle non selezionate');
@@ -98,7 +108,7 @@ test('after deleting the selection is empty and the preview of a deleted invoice
 
   await click(trash());
   await click(inDialog('Sposta nel cestino'));
-  expect(api.deleteInvoices).toHaveBeenCalledExactlyOnceWith(hashes);
+  expect(api.deleteInvoices).toHaveBeenCalledExactlyOnceWith(hashes, { files: 2, invoices: 2 });
   expect(dialog()).toBeNull();
   expect(app.selection).toEqual([]);
   expect(app.current).toBeNull();
@@ -150,7 +160,7 @@ test('while the files are counted or moved it cannot be asked again', async () =
   api.countFiles.mockReturnValue(count.promise);
   await click(trash());
   expect(trash().disabled).toBe(true);
-  count.resolve({ files: 1, invoices: 1 });
+  count.resolve(counted(1, 1));
   await settle();
 
   const moved = deferred<never>();
@@ -166,7 +176,7 @@ test('if the selection changes while the files are counted there is no question'
   api.countFiles.mockReturnValue(count.promise);
   await click(trash());
   await click(good()[1]!);
-  count.resolve({ files: 1, invoices: 1 });
+  count.resolve(counted(1, 1));
   await settle();
   expect(dialog()).toBeNull();
   expect(trash().disabled).toBe(false);
@@ -178,4 +188,72 @@ test('after Annulla the focus is back where the question was asked from', async 
   await click(trash());
   await click(inDialog('Annulla'));
   expect(document.activeElement).toBe(trash());
+});
+
+test('the copies are told also when the numbers are even', async () => {
+  // One invoice has two files, the other none that can be read.
+  const { app, api } = await selected(2);
+  api.countFiles.mockResolvedValue(counted(2, 2, { copied: 1, stuck: [app.selection[0]!.hash] }));
+  await click(trash());
+  expect(question()).toContain('più copie');
+});
+
+test('the question tells which invoices stay and which have lost their file', async () => {
+  const { app, api } = await selected(3);
+  const [first, second] = app.selection.map(({ hash }) => hash);
+  api.countFiles.mockResolvedValue(counted(1, 1, { stuck: [first!], gone: [second!] }));
+  await click(trash());
+  expect(question()).toContain('Spostare nel cestino 1 file di 1 fattura?');
+  expect(question()).toContain('1 fattura selezionata non si può spostare (file mancante o illeggibile) e resterà in elenco.');
+  expect(question()).toContain('1 fattura non ha più il file: sarà tolta dall’elenco.');
+  expect(question()).not.toContain('non selezionate');
+});
+
+test('several that stay, and a file that brings more invoices than those chosen', async () => {
+  const { app, api } = await selected(3);
+  const [first, second] = app.selection.map(({ hash }) => hash);
+  api.countFiles.mockResolvedValue(counted(1, 2, { stuck: [first!, second!] }));
+  await click(trash());
+  expect(question()).toContain('2 fatture selezionate non si possono spostare');
+  expect(question()).toContain('anche quelle non selezionate');
+});
+
+test('when nothing can be moved there is no question, only a message', async () => {
+  const { app, api } = await selected(1);
+  api.countFiles.mockResolvedValue(counted(0, 0, { stuck: [app.selection[0]!.hash] }));
+  await click(trash());
+  expect(dialog()).toBeNull();
+  expect(screen.getByRole('alert').textContent).toContain('Nessun file da spostare nel cestino');
+  expect(api.deleteInvoices).not.toHaveBeenCalled();
+  expect(app.selection).toHaveLength(1);
+  expect(trash().disabled).toBe(false);
+});
+
+test('if the files have changed meanwhile the question is asked again', async () => {
+  const { app, api } = await selected(1, counted(1, 1));
+  const hashes = app.selection.map(({ hash }) => hash);
+  await click(trash());
+  api.deleteInvoices.mockRejectedValueOnce({ code: 'conferma_superata', message: 'I file sono cambiati.' });
+  api.countFiles.mockResolvedValue(counted(2, 1, { copied: 1 }));
+  await click(inDialog('Sposta nel cestino'));
+  expect(api.countFiles).toHaveBeenCalledTimes(2);
+  expect(question()).toContain('Spostare nel cestino 2 file di 1 fattura?');
+  expect(question()).toContain('I file sono cambiati.');
+  expect(document.activeElement).toBe(inDialog('Annulla'));
+  expect(app.selection).toHaveLength(1);
+
+  api.deleteInvoices.mockResolvedValueOnce({ trashed: 2, removed: hashes, failed: 0, reasons: [] });
+  await click(inDialog('Sposta nel cestino'));
+  expect(api.deleteInvoices).toHaveBeenLastCalledWith(hashes, { files: 2, invoices: 1 });
+  expect(api.deleteInvoices).toHaveBeenCalledTimes(2);
+  expect(dialog()).toBeNull();
+  expect(app.selection).toEqual([]);
+});
+
+test('the mock refuses a confirmation that is not of its files', async () => {
+  const { app, api } = await selected(1);
+  const hashes = app.selection.map(({ hash }) => hash);
+  await expect(api.deleteInvoices(hashes, { files: 9, invoices: 1 })).rejects.toMatchObject({
+    code: 'conferma_superata',
+  });
 });

@@ -10,9 +10,9 @@ use tauri::ipc::Response;
 use tauri::{AppHandle, Manager, State};
 
 use crate::backend::{
-    self, AppError, AppInfo, Attachment, AttachmentExport, Backend, DeleteReport, Facet, FacetKind,
-    FileCount, Filter, InvoiceId, InvoicePage, LibraryState, ScanError, Signatures, Stylesheet,
-    ViewRef,
+    self, AppError, AppInfo, Attachment, AttachmentExport, Backend, Confirmation, DeleteReport,
+    Facet, FacetKind, FileCount, Filter, InvoiceId, InvoicePage, LibraryState, ScanError,
+    Signatures, Stylesheet, ViewRef,
 };
 
 type Result<T> = std::result::Result<T, AppError>;
@@ -142,8 +142,15 @@ pub async fn count_files(app: AppHandle, hashes: Vec<String>) -> Result<FileCoun
 }
 
 #[tauri::command]
-pub async fn delete_invoices(app: AppHandle, hashes: Vec<String>) -> Result<DeleteReport> {
-    apart(app, move |backend| backend.delete_invoices(&hashes)).await
+pub async fn delete_invoices(
+    app: AppHandle,
+    hashes: Vec<String>,
+    confirmed: Confirmation,
+) -> Result<DeleteReport> {
+    apart(app, move |backend| {
+        backend.delete_invoices(&hashes, confirmed)
+    })
+    .await
 }
 
 #[tauri::command(async)]

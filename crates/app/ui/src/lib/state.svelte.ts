@@ -43,12 +43,16 @@ type Choices = { facets: Facet[]; search: string; chosen?: Facet };
 
 /**
  * Deleting, from the moment it is asked: the files are counted, the user is
- * asked, they are moved. `chosen` is how many invoices were selected.
+ * asked, they are moved. `chosen` are the invoices that were selected, and
+ * `outdated` says why the question is asked again.
  */
 export type Removal =
   | { step: 'counting' }
-  | ({ step: 'asking'; hashes: string[]; chosen: number } & FileCount)
+  | ({ step: 'asking'; chosen: InvoiceId[]; hashes: string[]; outdated?: string } & FileCount)
   | { step: 'moving' };
+
+const NOTHING_TO_MOVE =
+  'Nessun file da spostare nel cestino: i file delle fatture selezionate mancano o non sono leggibili.';
 
 /** Where a row was in the list. */
 type Place = { index: number; key: string };
@@ -663,13 +667,20 @@ export class AppState {
   /** Counts the files of the selection, and asks the user about them. */
   async askDelete(): Promise<void> {
     if (this.removal || this.selection.length === 0) return;
-    const chosen = this.selection;
+    await this.#ask(this.selection);
+  }
+
+  async #ask(chosen: InvoiceId[], outdated?: string): Promise<void> {
     const hashes = [...new Set(chosen.map(({ hash }) => hash))];
     this.removal = { step: 'counting' };
     const count = await this.#guard(() => this.#api.countFiles(hashes));
+    this.removal = undefined;
+    if (!count) return;
     // What is asked about must still be what is selected.
     const same = chosen.length === this.selection.length && chosen.every((id) => this.isSelected(id));
-    this.removal = count && same ? { step: 'asking', hashes, chosen: chosen.length, ...count } : undefined;
+    if (!same) this.problem = outdated ?? this.problem;
+    else if (count.files === 0) this.problem = NOTHING_TO_MOVE;
+    else this.removal = { step: 'asking', chosen, hashes, outdated, ...count };
   }
 
   cancelDelete(): void {
@@ -678,11 +689,21 @@ export class AppState {
 
   async confirmDelete(): Promise<void> {
     if (this.removal?.step !== 'asking') return;
-    const { hashes } = this.removal;
+    const { chosen, hashes, files, invoices } = this.removal;
     this.removal = { step: 'moving' };
-    const report = await this.#guard(() => this.#api.deleteInvoices(hashes));
+    let report: DeleteReport;
+    try {
+      report = await this.#api.deleteInvoices(hashes, { files, invoices });
+    } catch (error) {
+      const { code, message } = toAppError(error);
+      // Nothing was moved: the user is to see the new numbers.
+      if (code === 'conferma_superata') return this.#ask(chosen, message);
+      this.removal = undefined;
+      this.#report(error);
+      return;
+    }
     this.removal = undefined;
-    if (report) this.#forgetDeleted(report);
+    this.#forgetDeleted(report);
   }
 
   /**

@@ -20,6 +20,19 @@
   }
   const files = (count: number) => `${formatCount(count)} file`;
   const invoices = (count: number) => (count === 1 ? '1 fattura' : `${formatCount(count)} fatture`);
+
+  /** How many of the selected invoices are in these files. */
+  const chosenIn = (hashes: string[]) => {
+    const wanted = new Set(hashes);
+    return removal?.step === 'asking' ? removal.chosen.filter(({ hash }) => wanted.has(hash)).length : 0;
+  };
+
+  async function ask() {
+    await app.askDelete();
+    // Without a question the focus would be left nowhere.
+    await tick();
+    if (!app.removal) button?.focus();
+  }
 </script>
 
 {#if removal?.step === 'moving'}
@@ -31,7 +44,7 @@
   class="btn btn-ghost btn-xs"
   title="Sposta nel cestino i file delle fatture selezionate"
   disabled={app.selection.length === 0 || removal !== undefined}
-  onclick={() => app.askDelete()}
+  onclick={ask}
 >
   {#if removal}
     <span class="loading loading-spinner loading-xs" aria-hidden="true"></span>
@@ -42,17 +55,36 @@
 </button>
 
 {#if removal?.step === 'asking'}
+  {const stuck = $derived(chosenIn(removal.stuck))}
+  {const gone = $derived(chosenIn(removal.gone))}
   <ConfirmDialog
     title="Spostare nel cestino {files(removal.files)} di {invoices(removal.invoices)}?"
     confirm="Sposta nel cestino"
     onconfirm={() => app.confirmDelete()}
     oncancel={cancel}
   >
-    {#if removal.files > removal.hashes.length}
+    {#if removal.outdated}
+      <p class="font-medium">{removal.outdated}</p>
+    {/if}
+    {#if removal.copied > 0}
       <p>Di alcune fatture esistono più copie nella cartella: saranno spostate tutte.</p>
     {/if}
-    {#if removal.invoices > removal.chosen}
+    {#if removal.invoices > removal.chosen.length - stuck - gone}
       <p>Alcuni file contengono più fatture: saranno eliminate anche quelle non selezionate.</p>
+    {/if}
+    {#if stuck > 0}
+      <p>
+        {stuck === 1
+          ? '1 fattura selezionata non si può spostare (file mancante o illeggibile) e resterà in elenco.'
+          : `${formatCount(stuck)} fatture selezionate non si possono spostare (file mancante o illeggibile) e resteranno in elenco.`}
+      </p>
+    {/if}
+    {#if gone > 0}
+      <p>
+        {gone === 1
+          ? '1 fattura non ha più il file: sarà tolta dall’elenco.'
+          : `${formatCount(gone)} fatture non hanno più il file: saranno tolte dall’elenco.`}
+      </p>
     {/if}
   </ConfirmDialog>
 {/if}
