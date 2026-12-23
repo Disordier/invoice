@@ -27,12 +27,31 @@
       <xsl:call-template name="charges"/>
       <xsl:call-template name="totals"/>
       <xsl:call-template name="payment"/>
+      <xsl:call-template name="attachments"/>
     </article>
   </xsl:template>
 
-  <!-- Hooks of the shared part: this view adds nothing. -->
-  <xsl:template name="party-details"/>
-  <xsl:template name="line-details"/>
-  <xsl:template name="vat-details"/>
-  <xsl:template name="payment-details"/>
+  <!-- Hooks of the shared part: the few fields needed to record or pay. -->
+
+  <xsl:template name="party-details">
+    <xsl:call-template name="fields">
+      <xsl:with-param name="nodes" select="(. | *[local-name()='DatiAnagrafici'])/*[local-name()='RegimeFiscale']"/>
+    </xsl:call-template>
+  </xsl:template>
+
+  <xsl:template name="line-details">
+    <xsl:call-template name="article-codes"/>
+  </xsl:template>
+
+  <xsl:template name="vat-details">
+    <xsl:call-template name="inline">
+      <xsl:with-param name="nodes" select="*[local-name()='RiferimentoNormativo']"/>
+    </xsl:call-template>
+  </xsl:template>
+
+  <xsl:template name="payment-details">
+    <xsl:call-template name="inline">
+      <xsl:with-param name="nodes" select="*[local-name()='Beneficiario' or local-name()='IstitutoFinanziario' or local-name()='BIC']"/>
+    </xsl:call-template>
+  </xsl:template>
 

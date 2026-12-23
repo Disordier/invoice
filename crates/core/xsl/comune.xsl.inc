@@ -418,6 +418,50 @@
   </xsl:template>
 
   <!-- Either a date or a number of days from another date. -->
+  <!-- The files themselves are never copied into the page. -->
+  <xsl:template name="attachments">
+    <xsl:variable name="files" select="*[local-name()='Allegati'][*[local-name()!='Attachment'][normalize-space()]]"/>
+    <xsl:if test="$files">
+      <section class="allegati">
+        <h2>Allegati</h2>
+        <table>
+          <thead>
+            <tr><th>Nome</th><th>Formato</th><th>Descrizione</th></tr>
+          </thead>
+          <tbody>
+            <xsl:for-each select="$files">
+              <tr>
+                <td><xsl:apply-templates select="*[local-name()='NomeAttachment']" mode="value"/></td>
+                <td><xsl:apply-templates select="*[local-name()='FormatoAttachment']" mode="value"/></td>
+                <td>
+                  <xsl:apply-templates select="*[local-name()='DescrizioneAttachment']" mode="value"/>
+                  <xsl:call-template name="inline">
+                    <xsl:with-param name="nodes" select="*[not(contains(' NomeAttachment FormatoAttachment DescrizioneAttachment Attachment ', concat(' ', local-name(), ' ')))]"/>
+                  </xsl:call-template>
+                </td>
+              </tr>
+            </xsl:for-each>
+          </tbody>
+        </table>
+      </section>
+    </xsl:if>
+  </xsl:template>
+
+  <xsl:template name="article-codes">
+    <xsl:for-each select="*[local-name()='CodiceArticolo'][normalize-space()]">
+      <xsl:variable name="type" select="*[local-name()='CodiceTipo'][normalize-space()]"/>
+      <div class="nota">
+        <span class="etichetta">
+          <xsl:text>Codice articolo</xsl:text>
+          <xsl:if test="$type"> (<xsl:apply-templates select="$type" mode="value"/>)</xsl:if>
+          <xsl:text>:</xsl:text>
+        </span>
+        <xsl:text> </xsl:text>
+        <span><xsl:apply-templates select="*[local-name()='CodiceValore']" mode="value"/></span>
+      </div>
+    </xsl:for-each>
+  </xsl:template>
+
   <xsl:template name="due-date">
     <xsl:variable name="date" select="*[local-name()='DataScadenzaPagamento'][normalize-space()]"/>
     <xsl:variable name="days" select="*[local-name()='GiorniTerminiPagamento'][normalize-space()]"/>

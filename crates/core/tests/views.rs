@@ -124,6 +124,14 @@ fn semplificata_essenziale() {
         "TC04 – Cassa nazionale",
         "1,38",
         "2,00",
+        "RF01 – Ordinario",
+        "8001234567890",
+        "ART-9",
+        "Norma di prova",
+        "ALFA FACTORING",
+        "Banca di Prova",
+        "PROVITRRXXX",
+        "scheda-tecnica",
     ] {
         assert!(h.contains(s), "{s}");
     }
@@ -135,8 +143,6 @@ fn semplificata_essenziale() {
         "REA-654321",
         "CTR-DOC-1",
         "OMEGA TRASPORTI",
-        "Banca di Prova",
-        "scheda-tecnica",
     ] {
         assert!(!h.contains(s), "{s}");
     }
@@ -551,10 +557,8 @@ fn ogni_codice_ha_la_descrizione_ufficiale() {
                 show(&xml, &View::Completa).contains(&expected),
                 "{field} {code}"
             );
-            // The tax regime is only in the other view.
-            assert_eq!(
+            assert!(
                 show(&xml, &View::Semplificata).contains(&expected),
-                field != "RegimeFiscale",
                 "{field} {code}"
             );
             checked += 1;
