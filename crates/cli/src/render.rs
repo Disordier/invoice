@@ -1,10 +1,10 @@
 //! The `render` command.
 
 use std::fs::{self, OpenOptions};
-use std::io::{ErrorKind, IsTerminal, Write};
+use std::io::{self, ErrorKind, IsTerminal, Write};
 use std::path::Path;
 
-use invoice_core::{View, render};
+use invoice_core::{View, render, write_new_file};
 
 use crate::args::RenderArgs;
 use crate::{Failure, document};
@@ -19,6 +19,13 @@ const NOT_ON_TERMINAL: &str = "L'HTML non viene scritto sul terminale: \
 pub fn command(args: &RenderArgs, out: &mut dyn Write) -> Result<u8, Failure> {
     if would_flood_the_terminal(args.output.as_deref(), std::io::stdout().is_terminal()) {
         return Err(Failure::usage(NOT_ON_TERMINAL));
+    }
+    if let Some(output) = &args.output
+        && same_file(output, &args.file)
+    {
+        return Err(Failure::usage(
+            "Il file di --output è il file di ingresso: scegliere un altro nome.",
+        ));
     }
     let view = view(args.view.as_deref(), args.xsl.as_deref())?;
     let xml = document::xml(&args.file)?;
@@ -50,10 +57,31 @@ fn view(name: Option<&str>, xsl: Option<&Path>) -> Result<View, Failure> {
     }
 }
 
+/// Whether `output` exists and is the file at `input`, however either is named.
+fn same_file(output: &Path, input: &Path) -> bool {
+    let (Ok(canonical_output), Ok(canonical_input)) =
+        (fs::canonicalize(output), fs::canonicalize(input))
+    else {
+        return false;
+    };
+    if canonical_output == canonical_input {
+        return true;
+    }
+    // Where names ignore case, two canonical paths can still be one file.
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        let identity = |path| fs::metadata(path).map(|m| (m.dev(), m.ino())).ok();
+        identity(&canonical_output) == identity(&canonical_input)
+    }
+    #[cfg(not(unix))]
+    false
+}
+
 fn save(path: &Path, bytes: &[u8], force: bool) -> Result<(), Failure> {
     let failed = || Failure::runtime(format!("Impossibile scrivere «{}».", path.display()));
     if force {
-        return fs::write(path, bytes).map_err(|_| failed());
+        return replace(path, bytes).map_err(|_| failed());
     }
     let mut file = OpenOptions::new()
         .write(true)
@@ -70,6 +98,19 @@ fn save(path: &Path, bytes: &[u8], force: bool) -> Result<(), Failure> {
         // Ours, and incomplete.
         let _ = fs::remove_file(path);
         failed()
+    })
+}
+
+/// Writes beside `path` and renames over it: a failure leaves the old file
+/// whole, and a symbolic link is replaced rather than written through.
+fn replace(path: &Path, bytes: &[u8]) -> io::Result<()> {
+    let folder = path
+        .parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .unwrap_or(Path::new("."));
+    let temporary = write_new_file(folder, "invoice-render.tmp", bytes)?;
+    fs::rename(&temporary, path).inspect_err(|_| {
+        let _ = fs::remove_file(&temporary);
     })
 }
 

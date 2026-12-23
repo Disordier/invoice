@@ -183,7 +183,7 @@ fn list_counts_the_files_skipped_and_lists_them_on_request() {
     assert_eq!(code(&output), 0);
     assert_eq!(out(&output).lines().count(), 1);
     assert!(
-        err(&output).contains("1 saltati per errori"),
+        err(&output).contains("1 saltato per errore"),
         "{}",
         err(&output)
     );
@@ -202,6 +202,17 @@ fn scan_reports_what_it_did() {
     assert_eq!(code(&output), 0, "{}", err(&output));
     assert!(out(&output).contains("3 aggiunti"), "{}", out(&output));
     assert!(out(&folder.run("scan", &[])).contains("3 invariati"));
+}
+
+#[test]
+fn one_is_singular_in_the_summary() {
+    let folder = Folder::new(&["ordinaria.xml"]);
+    let output = folder.run("scan", &[]);
+    assert_eq!(
+        out(&output),
+        "Scansione: 1 aggiunto, 0 aggiornati, 0 rimossi, 0 invariati, 0 non fatture, \
+         0 saltati per errori.\n"
+    );
 }
 
 #[test]
@@ -292,6 +303,52 @@ fn render_to_a_file_does_not_overwrite_without_force() {
         0
     );
     assert!(fs::read_to_string(target).unwrap().contains("42/A"));
+}
+
+#[test]
+fn render_never_writes_over_its_input() {
+    let temp = tempfile::tempdir().unwrap();
+    let file = temp.path().join("f.xml");
+    fs::copy(fixture("ordinaria.xml"), &file).unwrap();
+    let original = fs::read(&file).unwrap();
+    // The same file, spelled in another way.
+    let roundabout = temp.path().join(".").join("f.xml");
+    for target in [&file, &roundabout] {
+        for extra in [&[][..], &["--force"]] {
+            let mut args = vec!["-o", target.to_str().unwrap()];
+            args.extend(extra);
+            let output = on_file("render", &file, &args);
+            assert_eq!(code(&output), 2, "{}", err(&output));
+            assert!(
+                err(&output).contains("file di ingresso"),
+                "{}",
+                err(&output)
+            );
+            assert_eq!(fs::read(&file).unwrap(), original);
+        }
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn render_with_force_replaces_a_link_instead_of_writing_through_it() {
+    let temp = tempfile::tempdir().unwrap();
+    let other = temp.path().join("altro.txt");
+    fs::write(&other, "mio").unwrap();
+    let link = temp.path().join("out.html");
+    std::os::unix::fs::symlink(&other, &link).unwrap();
+
+    let target = link.to_str().unwrap();
+    let output = on_file(
+        "render",
+        &fixture("ordinaria.xml"),
+        &["-o", target, "--force"],
+    );
+    assert_eq!(code(&output), 0, "{}", err(&output));
+    assert_eq!(fs::read_to_string(&other).unwrap(), "mio");
+    assert!(!link.symlink_metadata().unwrap().is_symlink());
+    assert!(fs::read_to_string(&link).unwrap().contains("42/A"));
+    assert_eq!(names(temp.path()), ["altro.txt", "out.html"]);
 }
 
 #[test]
@@ -609,4 +666,71 @@ fn a_handled_panic_on_another_thread_is_silent_and_not_fatal() {
         err(&output),
         "Impossibile leggere il file «non-esiste.xml».\n"
     );
+}
+
+/// A DER element with a definite length.
+fn der(tag: u8, content: &[u8]) -> Vec<u8> {
+    let mut element = vec![tag];
+    let length = content.len().to_be_bytes();
+    let length = &length[length.iter().take_while(|&&b| b == 0).count()..];
+    if content.len() < 128 {
+        element.push(content.len() as u8);
+    } else {
+        element.push(0x80 | length.len() as u8);
+        element.extend(length);
+    }
+    element.extend(content);
+    element
+}
+
+/// A minimal `TimeStampedData` (RFC 5544) around `content`, without evidence.
+fn timestamped(content: &[u8]) -> Vec<u8> {
+    // 1.2.840.113549.1.9.16.1.31
+    let oid = der(6, &[42, 134, 72, 134, 247, 13, 1, 9, 16, 1, 31]);
+    let data = [der(2, &[1]), der(4, content), der(0x30, &[])].concat();
+    der(0x30, &[oid, der(0xa0, &der(0x30, &data))].concat())
+}
+
+/// `ordinaria.xml.p7m` inside a timestamped envelope.
+fn tsd_file(dir: &Path) -> PathBuf {
+    let file = dir.join("ordinaria.xml.p7m.tsd");
+    let signed = fs::read(fixture("ordinaria.xml.p7m")).unwrap();
+    fs::write(&file, timestamped(&signed)).unwrap();
+    file
+}
+
+fn assert_attachment_of_ordinaria(file: &Path) {
+    let output = on_file("attachments", file, &[]);
+    assert_eq!(code(&output), 0, "{}", err(&output));
+    assert_eq!(out(&output), "1  nota.txt  TXT  -  4 byte\n");
+
+    let temp = tempfile::tempdir().unwrap();
+    let output = extract(file, temp.path());
+    assert_eq!(code(&output), 0, "{}", err(&output));
+    assert_eq!(names(temp.path()), ["nota.txt"]);
+    assert_eq!(
+        fs::read_to_string(temp.path().join("nota.txt")).unwrap(),
+        "ciao"
+    );
+}
+
+#[test]
+fn attachments_of_a_signed_file() {
+    assert_attachment_of_ordinaria(&fixture("ordinaria.xml.p7m"));
+}
+
+#[test]
+fn a_timestamped_file_is_rendered_verified_and_searched_for_attachments() {
+    let temp = tempfile::tempdir().unwrap();
+    let file = tsd_file(temp.path());
+
+    let output = on_file("render", &file, &[]);
+    assert_eq!(code(&output), 0, "{}", err(&output));
+    assert!(out(&output).contains("42/A"));
+
+    let output = on_file("verify", &file, &["--strict"]);
+    assert_eq!(code(&output), 0, "{}", err(&output));
+    assert!(out(&output).contains("Esito: valida"), "{}", out(&output));
+
+    assert_attachment_of_ordinaria(&file);
 }

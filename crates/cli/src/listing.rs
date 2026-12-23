@@ -89,16 +89,23 @@ fn scanned_index(args: &ScanArgs) -> Result<(Index, ScanReport), Failure> {
 }
 
 fn summary(report: &ScanReport) -> String {
-    format!(
-        "Scansione: {} aggiunti, {} aggiornati, {} rimossi, {} invariati, \
-         {} non fatture, {} saltati per errori.",
-        report.added,
-        report.updated,
-        report.removed,
-        report.unchanged,
-        report.skipped_not_invoice,
-        report.errors.len()
-    )
+    let count = |n: u64, one: &str, many: &str| {
+        let word = if n == 1 { one } else { many };
+        format!("{n} {word}")
+    };
+    let counters = [
+        count(report.added, "aggiunto", "aggiunti"),
+        count(report.updated, "aggiornato", "aggiornati"),
+        count(report.removed, "rimosso", "rimossi"),
+        count(report.unchanged, "invariato", "invariati"),
+        count(report.skipped_not_invoice, "non fattura", "non fatture"),
+        count(
+            report.errors.len() as u64,
+            "saltato per errore",
+            "saltati per errori",
+        ),
+    ];
+    format!("Scansione: {}.", counters.join(", "))
 }
 
 fn warn_errors(report: &ScanReport) {
@@ -217,6 +224,29 @@ mod tests {
             from_pec: true,
             flagged: true,
         }
+    }
+
+    #[test]
+    fn the_summary_agrees_in_number() {
+        let report = ScanReport {
+            added: 1,
+            updated: 1,
+            removed: 1,
+            unchanged: 1,
+            skipped_not_invoice: 1,
+            errors: vec![("a".into(), "b".to_owned())],
+            interrupted: false,
+        };
+        assert_eq!(
+            summary(&report),
+            "Scansione: 1 aggiunto, 1 aggiornato, 1 rimosso, 1 invariato, 1 non fattura, \
+             1 saltato per errore."
+        );
+        assert_eq!(
+            summary(&ScanReport::default()),
+            "Scansione: 0 aggiunti, 0 aggiornati, 0 rimossi, 0 invariati, 0 non fatture, \
+             0 saltati per errori."
+        );
     }
 
     #[test]
