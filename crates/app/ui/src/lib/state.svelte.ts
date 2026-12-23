@@ -1,10 +1,11 @@
 // What the window shows, and how it follows the backend. The components read it
 // and call its methods; only this module asks for the list and the filters.
 
+import { Latest, toAppError } from './answers';
 import { DEFAULT_COLUMNS, parseColumns, type Columns } from './columns';
+import { PreviewState } from './preview.svelte';
 import type {
   Api,
-  AppError,
   Facet,
   FacetKind,
   Filter,
@@ -14,6 +15,7 @@ import type {
   Row,
   ScanProgress,
   ScanReport,
+  ViewRef,
 } from './types';
 
 /** Rows asked at once. */
@@ -31,30 +33,6 @@ export type SelectMode = 'only' | 'toggle' | 'range';
 /** A text that is the same for the same invoice. */
 export function keyOf({ hash, body }: InvoiceId): string {
   return `${hash}-${body}`;
-}
-
-function toAppError(error: unknown): AppError {
-  if (typeof error === 'object' && error !== null && 'message' in error && 'code' in error) {
-    return error as AppError;
-  }
-  return { code: 'interno', message: 'Errore interno imprevisto.' };
-}
-
-/** Of several questions of a kind, only the answer to the last one counts. */
-class Latest {
-  #asked = 0;
-
-  /** Undefined if meanwhile there was another question, also if this one failed. */
-  async ask<T>(question: () => Promise<T>): Promise<T | undefined> {
-    const mine = ++this.#asked;
-    try {
-      const answer = await question();
-      return mine === this.#asked ? answer : undefined;
-    } catch (error) {
-      if (mine === this.#asked) throw error;
-      return undefined;
-    }
-  }
 }
 
 /** The parties to choose from, as supplier or as customer. */
@@ -107,6 +85,8 @@ export class AppState {
   /** Widths chosen for the filters and the list; the window can have less room. */
   columns: Columns = $state.raw(DEFAULT_COLUMNS);
 
+  readonly preview: PreviewState;
+
   readonly #api: Api;
   readonly #questions = {
     years: new Latest(),
@@ -146,6 +126,12 @@ export class AppState {
 
   constructor(api: Api) {
     this.#api = api;
+    this.preview = new PreviewState(api);
+  }
+
+  /** How the invoices are shown. */
+  get view(): ViewRef {
+    return this.preview.view;
   }
 
   /** Listens to the backend and shows what it has. Returns how to stop. */
@@ -653,15 +639,15 @@ export class AppState {
   // The settings.
 
   async #loadSettings(): Promise<void> {
-    let settings: Record<string, string>;
+    let settings: Record<string, string> = {};
     try {
       settings = await this.#api.getSettings();
     } catch {
       // The defaults are good enough.
-      return;
     }
     this.columns = parseColumns(settings.columns) ?? this.columns;
     this.applyTheme(settings.theme);
+    await this.preview.load(settings);
   }
 
   /** `light`, `dark`, or else that of the system. */

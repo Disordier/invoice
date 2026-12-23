@@ -1,6 +1,6 @@
 use std::io;
 
-use invoice_core::{IndexError, StoreError};
+use invoice_core::{IndexError, RenderError, StoreError, UnwrapError};
 use serde::Serialize;
 
 /// Why a command failed.
@@ -47,6 +47,24 @@ impl From<StoreError> for AppError {
             StoreError::Database(_) | StoreError::NotAStore => "impostazioni",
             StoreError::DataFolder(_) => "cartella_dati",
             StoreError::TooLarge | StoreError::Invalid(_) => "foglio",
+        };
+        AppError::new(code, sentence(&error))
+    }
+}
+
+impl From<UnwrapError> for AppError {
+    fn from(error: UnwrapError) -> AppError {
+        // Unlike the others, it is already a sentence.
+        AppError::new("fattura", error.to_string())
+    }
+}
+
+impl From<RenderError> for AppError {
+    fn from(error: RenderError) -> AppError {
+        let code = match error {
+            RenderError::Stylesheet(_) => "foglio",
+            RenderError::Transform(_) => "trasformazione",
+            RenderError::Parse(_) => "fattura",
         };
         AppError::new(code, sentence(&error))
     }

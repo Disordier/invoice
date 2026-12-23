@@ -33,3 +33,14 @@ body,
 input[type='search']::-webkit-search-cancel-button {
   cursor: pointer;
 }
+
+/* What is waited for only a moment is not announced. */
+.late {
+  animation: appear 0s 0.3s both;
+}
+
+@keyframes appear {
+  from {
+    visibility: hidden;
+  }
+}

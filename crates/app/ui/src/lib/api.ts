@@ -19,6 +19,11 @@ const SERVED: ReadonlySet<string> = new Set([
   'months',
   'facets',
   'set_flag',
+  'render_invoice',
+  'signatures',
+  'stylesheets',
+  'get_settings',
+  'set_setting',
 ]);
 
 function isAppError(error: unknown): error is AppError {

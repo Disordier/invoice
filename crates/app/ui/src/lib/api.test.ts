@@ -16,7 +16,7 @@ afterEach(() => {
 });
 
 test('a command that the backend does not have yet is refused', async () => {
-  await expect(api.stylesheets()).rejects.toMatchObject({ code: 'non_disponibile' });
+  await expect(api.countFiles([])).rejects.toMatchObject({ code: 'non_disponibile' });
   expect(invoke).not.toHaveBeenCalled();
 });
 
@@ -25,6 +25,24 @@ test('a command that the backend has is called', async () => {
   invoke.mockResolvedValueOnce(info);
   expect(await api.appInfo()).toEqual(info);
   expect(invoke).toHaveBeenCalledWith('app_info', undefined);
+
+  const id = { hash: 'h', body: 1 };
+  const view = { kind: 'custom', id: 3 } as const;
+  invoke.mockResolvedValue('');
+  await Promise.all([
+    api.renderInvoice(id, view),
+    api.signatures('h'),
+    api.stylesheets(),
+    api.getSettings(),
+    api.setSetting('zoom', '120'),
+  ]);
+  expect(invoke.mock.calls.slice(1)).toEqual([
+    ['render_invoice', { id, view }],
+    ['signatures', { hash: 'h' }],
+    ['stylesheets', undefined],
+    ['get_settings', undefined],
+    ['set_setting', { key: 'zoom', value: '120' }],
+  ]);
 });
 
 test('every failure is an AppError', async () => {
@@ -219,6 +237,15 @@ test('mock: a file that cannot be read', async () => {
   const report = await mock.deleteInvoices([good, BROKEN_HASH]);
   expect(report).toEqual({ trashed: await createMock().countFiles([good]), failed: 1 });
   expect((await mock.listInvoices({}, 0, 50)).rows.some((row) => row.id.hash === BROKEN_HASH)).toBe(true);
+});
+
+test('mock: a page that tries everything', async () => {
+  const mock = createMock(createControl('?page=hostile'));
+  const { id } = (await mock.listInvoices({}, 1, 1)).rows[0]!;
+  const page = await mock.renderInvoice(id, { kind: 'semplificata' });
+  for (const part of ['<script>', '<img src="http:', 'http-equiv="refresh"', '<a href="http:', '<form']) {
+    expect(page).toContain(part);
+  }
 });
 
 test('mock: without settings there is no folder and no invoice', async () => {

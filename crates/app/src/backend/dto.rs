@@ -211,6 +211,64 @@ impl From<invoice_core::ScanReport> for ScanReport {
     }
 }
 
+/// How to show an invoice. As a setting, it is kept as JSON.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+pub enum ViewRef {
+    Semplificata,
+    Completa,
+    /// With an imported stylesheet.
+    Custom {
+        id: i64,
+    },
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Stylesheet {
+    pub id: i64,
+    pub name: String,
+}
+
+/// What the file says of who signed it. The names are only declared.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Signature {
+    pub kind: &'static str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub subject: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub issuer: Option<String>,
+    /// In UTC, as `YYYY-MM-DDTHH:MM:SSZ`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub signing_time: Option<String>,
+    /// `valida`, `non valida` or `non verificata`.
+    pub result: &'static str,
+    /// Why it was not verified.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub reason: Option<String>,
+}
+
+/// Never verified.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Timestamp {
+    /// In UTC, as `YYYY-MM-DDTHH:MM:SSZ`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub time: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub policy: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Signatures {
+    pub signatures: Vec<Signature>,
+    pub timestamps: Vec<Timestamp>,
+    /// What the outcome of a signature does not mean.
+    pub notes: Vec<&'static str>,
+}
+
 /// What the backend tells without being asked.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Event {

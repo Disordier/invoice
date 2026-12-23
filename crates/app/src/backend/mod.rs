@@ -1,9 +1,11 @@
 //! What the application does, without any type of Tauri: the commands only
 //! forward to [`Backend`].
 
+mod document;
 mod dto;
 mod error;
 mod library;
+mod settings;
 
 use std::path::Path;
 use std::sync::{Mutex, MutexGuard, PoisonError};
@@ -12,7 +14,7 @@ use invoice_core::{Store, default_index_path};
 
 pub use dto::{
     AppInfo, Event, Facet, FacetKind, Filter, InvoiceId, InvoicePage, LibraryState, Party, Row,
-    ScanError, ScanProgress, ScanReport,
+    ScanError, ScanProgress, ScanReport, Signature, Signatures, Stylesheet, Timestamp, ViewRef,
 };
 pub use error::AppError;
 pub use library::{LocateIndex, Session, Source};

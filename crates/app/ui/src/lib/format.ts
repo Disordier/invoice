@@ -12,6 +12,11 @@ export function formatDate(date: string | undefined): string {
   return date ? date.split('-').reverse().join('/') : 'Senza data';
 }
 
+/** From YYYY-MM-DDTHH:MM:SSZ to DD/MM/YYYY HH:MM:SS UTC. */
+export function formatTime(time: string): string {
+  return `${formatDate(time.slice(0, 10))} ${time.slice(11, 19)} UTC`;
+}
+
 export const MONTHS = [
   'Gennaio',
   'Febbraio',

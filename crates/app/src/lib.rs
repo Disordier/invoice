@@ -28,6 +28,11 @@ pub fn run(backend: Result<Backend, AppError>) -> tauri::Result<()> {
             commands::months,
             commands::facets,
             commands::set_flag,
+            commands::render_invoice,
+            commands::signatures,
+            commands::stylesheets,
+            commands::get_settings,
+            commands::set_setting,
         ]);
     let builder = match backend {
         Ok(backend) => builder.manage(backend).setup(|app| {

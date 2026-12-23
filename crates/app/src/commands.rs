@@ -1,12 +1,16 @@
 //! The commands that the interface can call: each only forwards to [`Backend`].
 //!
 //! Those on the library can wait for the disk: `async` keeps them off the
-//! thread of the window.
+//! thread of the window. Those that can take seconds have a thread for
+//! themselves, or a few of them would keep all the others waiting.
 
-use tauri::State;
+use std::collections::BTreeMap;
+
+use tauri::{AppHandle, Manager, State};
 
 use crate::backend::{
-    AppError, AppInfo, Backend, Facet, FacetKind, Filter, InvoicePage, LibraryState, ScanError,
+    AppError, AppInfo, Backend, Facet, FacetKind, Filter, InvoiceId, InvoicePage, LibraryState,
+    ScanError, Signatures, Stylesheet, ViewRef,
 };
 
 type Result<T> = std::result::Result<T, AppError>;
@@ -74,4 +78,40 @@ pub fn facets(
 #[tauri::command(async)]
 pub fn set_flag(backend: State<'_, Backend>, hash: &str, flagged: bool) -> Result<()> {
     backend.set_flag(hash, flagged)
+}
+
+#[tauri::command]
+pub async fn render_invoice(app: AppHandle, id: InvoiceId, view: ViewRef) -> Result<String> {
+    apart(app, move |backend| backend.render_invoice(&id, &view)).await
+}
+
+#[tauri::command]
+pub async fn signatures(app: AppHandle, hash: String) -> Result<Signatures> {
+    apart(app, move |backend| backend.signatures(&hash)).await
+}
+
+#[tauri::command(async)]
+pub fn stylesheets(backend: State<'_, Backend>) -> Result<Vec<Stylesheet>> {
+    backend.stylesheets()
+}
+
+#[tauri::command(async)]
+pub fn get_settings(backend: State<'_, Backend>) -> Result<BTreeMap<String, String>> {
+    backend.get_settings()
+}
+
+#[tauri::command(async)]
+pub fn set_setting(backend: State<'_, Backend>, key: &str, value: &str) -> Result<()> {
+    backend.set_setting(key, value)
+}
+
+/// Does a long work on a thread where it can wait.
+async fn apart<T: Send + 'static>(
+    app: AppHandle,
+    work: impl FnOnce(&Backend) -> Result<T> + Send + 'static,
+) -> Result<T> {
+    tauri::async_runtime::spawn_blocking(move || work(&app.state::<Backend>()))
+        .await
+        // It panicked.
+        .unwrap_or_else(|_| Err(AppError::new("interno", "Errore interno imprevisto.")))
 }

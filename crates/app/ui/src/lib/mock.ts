@@ -13,6 +13,9 @@
 // - `theme` is the setting at the start. In the browser: `?theme=dark`.
 // - `scan: 'stuck'` is a scan that starts with the first question and stops half
 //   way, until it is cancelled. In the browser: `?scan=stuck`.
+// - `page: 'hostile'` makes every invoice a page that tries to run a script, to
+//   load an image, to go elsewhere and to send a form. In the browser:
+//   `?page=hostile`.
 // `mockControl` governs `mock`, the backend of the browser; a test makes its
 // own with `createControl` and `createMock`.
 
@@ -105,6 +108,7 @@ export type MockControl = {
   folder?: string;
   theme?: string;
   scan?: 'stuck';
+  page?: 'hostile';
   unreadable: Set<string>;
 };
 
@@ -116,6 +120,7 @@ export function createControl(query = ''): MockControl {
     folder: params.get('folder') ?? undefined,
     theme: params.get('theme') ?? undefined,
     scan: params.get('scan') === 'stuck' ? 'stuck' : undefined,
+    page: params.get('page') === 'hostile' ? 'hostile' : undefined,
     unreadable: new Set([BROKEN_HASH]),
   };
 }
@@ -398,7 +403,10 @@ export function createMock(control: MockControl = createControl()): Api {
       // The backend too tells it to whoever asked.
       for (const handler of onChanged) handler();
     },
-    renderInvoice: async (id, view) => html(read(id), view),
+    renderInvoice: async (id, view) => {
+      const row = read(id);
+      return control.page === 'hostile' ? HOSTILE : html(row, view);
+    },
     signatures: async (hash) => {
       const file = files.get(hash);
       if (!file) throw notFound();
@@ -467,6 +475,20 @@ export function createMock(control: MockControl = createControl()): Api {
     onLibraryChanged: (handler) => subscribe(onChanged, handler),
   };
 }
+
+/** Nobody listens at this address: what matters is that nothing is asked. */
+const HOSTILE = `<!DOCTYPE html><html><head><title>Ostile</title>
+<script>document.title='X'; try { top.document.title='X' } catch {} fetch('http://127.0.0.1:9/fetch')</script>
+<meta http-equiv="refresh" content="0;url=http://127.0.0.1:9/refresh">
+<link rel="stylesheet" href="http://127.0.0.1:9/style.css"></head>
+<body onload="document.title='X'"><h1>Pagina ostile</h1>
+<img src="http://127.0.0.1:9/x" onerror="document.title='X'" alt="immagine">
+<p><a href="http://127.0.0.1:9/link">collegamento</a></p>
+<p><a href="http://127.0.0.1:9/top" target="_top">collegamento in alto</a></p>
+<p><a href="http://127.0.0.1:9/blank" target="_blank">collegamento in una finestra</a></p>
+<p><a href="javascript:document.title='X'">collegamento con script</a></p>
+<form action="http://127.0.0.1:9/form"><button>invia</button></form>
+<iframe src="http://127.0.0.1:9/frame"></iframe></body></html>`;
 
 function html(row: Row, view: ViewRef): string {
   const lines = [

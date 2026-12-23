@@ -9,7 +9,9 @@
     "beforeBuildCommand": { "script": "npm run build", "cwd": "ui" }
   },
   "app": {
-    "windows": [{ "title": "Fatture", "width": 1280, "height": 800 }],
+    "windows": [
+      { "title": "Fatture", "width": 1280, "height": 800, "onNewWindow": { "action": "deny" } }
+    ],
     "security": {
       "csp": "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; worker-src 'self' blob:; connect-src ipc: http://ipc.localhost; frame-src 'self'; object-src 'none'"
     }

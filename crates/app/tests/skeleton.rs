@@ -180,6 +180,17 @@ fn content_security_policy() {
     );
 }
 
+/// The sandbox of the preview does not stop a click with Ctrl, or with the
+/// middle button, on a link: it asks for a new window.
+#[test]
+fn a_link_cannot_open_a_window() {
+    let config: serde_json::Value =
+        serde_json::from_str(include_str!("../tauri.conf.json")).unwrap();
+    let windows = config["app"]["windows"].as_array().unwrap();
+    assert_eq!(windows.len(), 1);
+    assert_eq!(windows[0]["onNewWindow"]["action"], "deny");
+}
+
 #[test]
 fn the_window_has_only_the_expected_permissions() {
     let capability: serde_json::Value =
