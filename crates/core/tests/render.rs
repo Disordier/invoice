@@ -357,3 +357,49 @@ fn xml_non_fattura() {
         Err(RenderError::Parse(ParseError::Malformed(_)))
     ));
 }
+
+/// What is rewritten at the start of a file does not move the lines below.
+#[test]
+fn le_righe_di_un_errore_sono_quelle_del_file() {
+    let body = r#"<xsl:stylesheet version="1.0"
+ xmlns:xsl="http://www.w3.org/1999/XSL/Transform">
+<xsl:template match="/">
+<xsl:value-of select="(("/>
+</xsl:template></xsl:stylesheet>"#;
+    // The wrong expression is on the fourth line of `body`.
+    for (before, line) in [
+        ("", 4),
+        ("<?xml version=\"1.0\"?>\n", 5),
+        ("<?xml version=\"1.0\"\n encoding=\"UTF-8\"\n?>\n", 7),
+        ("\n\r\n<?xml version=\"1.0\"?>\n", 7),
+        ("\n\n", 6),
+    ] {
+        let file = format!("{before}{body}");
+        let utf16: Vec<u8> = "\u{feff}"
+            .encode_utf16()
+            .chain(file.encode_utf16())
+            .flat_map(u16::to_le_bytes)
+            .collect();
+        for bytes in [file.as_bytes(), &utf16] {
+            let text = stylesheet_text(bytes).unwrap();
+            let error = validate_stylesheet(text.as_bytes()).unwrap_err();
+            assert!(
+                error.to_string().ends_with(&format!("alla riga {line}")),
+                "{before:?}: {error}"
+            );
+        }
+    }
+}
+
+/// Some programs name the encoding this way.
+#[test]
+fn iso_latin_1_con_i_trattini() {
+    let stylesheet = format!(
+        r#"<?xml version="1.0" encoding="ISO-LATIN-1"?>{}"#,
+        sheet("<p>città</p>")
+    );
+    let latin1: Vec<u8> = stylesheet.chars().map(|c| c as u8).collect();
+    let text = stylesheet_text(&latin1).unwrap();
+    let html = render_custom(&fx("ordinaria.xml"), &text).unwrap();
+    assert!(html.contains("<p>città</p>"), "{html}");
+}

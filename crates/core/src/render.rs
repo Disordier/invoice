@@ -18,7 +18,7 @@ use oxslt::xslt::ir::{Method, Stylesheet};
 
 use crate::parse::{ParseError, extract_body, to_utf8, with_utf8_declaration};
 use crate::sanitize::{Unfit, content, sanitize};
-use crate::text::decode;
+use crate::text::{decode, lines_lost};
 
 const XSLT_NS: &str = "http://www.w3.org/1999/XSL/Transform";
 /// Would let the text of an invoice through as markup.
@@ -138,7 +138,11 @@ pub fn stylesheet_text(xsl: &[u8]) -> Result<String, RenderError> {
     };
     let text = decode(xsl).map_err(|_| invalid())?;
     // The declaration may name the encoding that the text no longer has.
-    String::from_utf8(with_utf8_declaration(&text)).map_err(|_| invalid())
+    let mut text = String::from_utf8(with_utf8_declaration(&text)).map_err(|_| invalid())?;
+    // The line numbers of an error are to be those of the file.
+    let declared = text.find("?>").map_or(0, |end| end + "?>".len());
+    text.insert_str(declared, &"\n".repeat(lines_lost(xsl)));
+    Ok(text)
 }
 
 /// Checks that a stylesheet can be used, without running it.

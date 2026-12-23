@@ -125,18 +125,22 @@ fn foglio_rifiutato_non_viene_scritto() {
 #[test]
 fn nomi_ripuliti_e_distinti() {
     let (_dir, _path, store) = new_store();
-    let add = |name: &str| {
-        let xsl = sheet("x");
+    let mut number = 0;
+    let mut add = |name: &str| {
+        number += 1;
+        let xsl = sheet(&format!("foglio {number}"));
         store.add_stylesheet(name, xsl.as_bytes()).unwrap().name
     };
 
     assert_eq!(add("nome.xsl"), "nome");
     assert_eq!(add("nome.XSLT"), "nome (2)");
-    assert_eq!(add("nome"), "nome (3)");
+    // Told apart by more than the case of the letters.
+    assert_eq!(add("Nome"), "Nome (3)");
     assert_eq!(add("../a:b\u{202e}\n\"c\".xsl"), "abc");
     assert_eq!(add("fattura.v2.xsl"), "fattura.v2");
     assert_eq!(add(""), "foglio");
     assert_eq!(add("///"), "foglio (2)");
+    assert_eq!(add("\u{200b}\u{feff}.xsl"), "foglio (3)");
     assert_eq!(
         names(&store),
         [
@@ -144,11 +148,57 @@ fn nomi_ripuliti_e_distinti() {
             "fattura.v2",
             "foglio",
             "foglio (2)",
+            "foglio (3)",
             "nome",
             "nome (2)",
-            "nome (3)"
+            "Nome (3)"
         ]
     );
+}
+
+#[test]
+fn un_nome_lungo_viene_accorciato_anche_col_numero() {
+    let (_dir, _path, store) = new_store();
+    let long = format!("{}.xsl", "è".repeat(120));
+    let add = |text: &str| {
+        let xsl = sheet(text);
+        store.add_stylesheet(&long, xsl.as_bytes()).unwrap().name
+    };
+    assert_eq!(add("a"), "è".repeat(80));
+    assert_eq!(add("b"), format!("{} (2)", "è".repeat(76)));
+}
+
+#[test]
+fn lo_stesso_contenuto_non_si_importa_due_volte() {
+    let (_dir, _path, store) = new_store();
+    let xsl = sheet("x");
+    store.add_stylesheet("primo.xsl", xsl.as_bytes()).unwrap();
+
+    // Also under another name, and in another encoding.
+    let utf16: Vec<u8> = "\u{feff}"
+        .encode_utf16()
+        .chain(xsl.encode_utf16())
+        .flat_map(u16::to_le_bytes)
+        .collect();
+    for bytes in [xsl.as_bytes(), &utf16] {
+        let error = store.add_stylesheet("secondo.xsl", bytes).unwrap_err();
+        assert_eq!(
+            error.to_string(),
+            "il foglio di stile è già importato con il nome «primo»"
+        );
+    }
+    assert_eq!(names(&store), ["primo"]);
+}
+
+#[test]
+fn una_impostazione_si_toglie_da_sola() {
+    let (_dir, _path, store) = new_store();
+    store.set("theme", "dark").unwrap();
+    store.set("zoom", "150").unwrap();
+    store.remove("theme").unwrap();
+    store.remove("manca").unwrap();
+    let all: Vec<_> = store.all().unwrap().into_keys().collect();
+    assert_eq!(all, ["zoom"]);
 }
 
 #[test]

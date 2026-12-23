@@ -10,7 +10,7 @@ use std::sync::Arc;
 
 use rusqlite::{Connection, OptionalExtension, Transaction, TransactionBehavior, params};
 
-use crate::attachments::{extension_at, safe_file_name};
+use crate::attachments::{is_control_or_bidi, safe_file_name};
 use crate::index::{
     BUSY_TIMEOUT, Found, IndexError, Registration, look_at, open_databases, open_to_identify,
     use_write_ahead_log,
@@ -21,7 +21,10 @@ use crate::render::{RenderError, stylesheet_text, validate_stylesheet};
 const APPLICATION_ID: i32 = 0x4650_4173;
 
 /// Largest stylesheet file that can be imported.
-const MAX_STYLESHEET: usize = 1024 * 1024;
+pub const MAX_STYLESHEET: usize = 1024 * 1024;
+
+/// Longest name of a stylesheet, in characters, its number included.
+const MAX_STYLESHEET_NAME: usize = 80;
 
 // The ids are never reused: a setting may still name a removed stylesheet.
 const SCHEMA: &str = "
@@ -46,13 +49,16 @@ pub enum StoreError {
     /// The file is not a stylesheet that can be used.
     #[error(transparent)]
     Invalid(RenderError),
+    /// A stylesheet with the same content is there, with this name.
+    #[error("il foglio di stile è già importato con il nome «{0}»")]
+    Duplicate(String),
 }
 
 /// A stylesheet imported by the user.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct StoredStylesheet {
     pub id: i64,
-    /// Unique, and without the extension of the file.
+    /// Unique also regardless of case, and without the extension of the file.
     pub name: String,
 }
 
@@ -126,6 +132,13 @@ impl Store {
         Ok(rows.collect::<Result<_, _>>()?)
     }
 
+    /// Does nothing if the setting has no value.
+    pub fn remove(&self, key: &str) -> Result<(), StoreError> {
+        let sql = "DELETE FROM settings WHERE key = ?1";
+        self.connection.execute(sql, [key])?;
+        Ok(())
+    }
+
     /// Removes the settings; the stylesheets stay.
     pub fn reset(&self) -> Result<(), StoreError> {
         self.connection.execute("DELETE FROM settings", [])?;
@@ -148,7 +161,8 @@ impl Store {
 
     /// Imports the stylesheet file with content `xsl`, of at most 1 MB, after
     /// checking that it can be used. `name` is the name of the file: it is made
-    /// safe, loses its extension and gets a number if another has it already.
+    /// safe, loses its extension, is shortened and gets a number if another has
+    /// it already. A content that is there already is refused.
     pub fn add_stylesheet(&self, name: &str, xsl: &[u8]) -> Result<StoredStylesheet, StoreError> {
         if xsl.len() > MAX_STYLESHEET {
             return Err(StoreError::TooLarge);
@@ -160,14 +174,21 @@ impl Store {
         // Another process must not take the name between the search and the insert.
         let behavior = TransactionBehavior::Immediate;
         let transaction = Transaction::new_unchecked(&self.connection, behavior)?;
-        let mut name = base.clone();
+        let sql = "SELECT name FROM stylesheets WHERE content = ?1";
+        let same = transaction.query_row(sql, [&text], |row| row.get(0));
+        if let Some(name) = same.optional()? {
+            return Err(StoreError::Duplicate(name));
+        }
+        let taken: Vec<String> = transaction
+            .prepare("SELECT name FROM stylesheets")?
+            .query_map([], |row| row.get::<_, String>(0))?
+            .map(|name| name.map(|name| name.to_lowercase()))
+            .collect::<Result<_, _>>()?;
+        let mut name = shortened(&base, "");
         let mut number = 1;
-        while transaction
-            .prepare("SELECT 1 FROM stylesheets WHERE name = ?1")?
-            .exists([&name])?
-        {
+        while taken.contains(&name.to_lowercase()) {
             number += 1;
-            name = format!("{base} ({number})");
+            name = shortened(&base, &format!(" ({number})"));
         }
         transaction.execute(
             "INSERT INTO stylesheets (name, content, added) VALUES (?1, ?2, unixepoch())",
@@ -226,6 +247,13 @@ fn prepare(connection: &Connection) -> Result<bool, StoreError> {
     Ok(true)
 }
 
+/// `name` followed by `tail`, with as much of `name` as fits.
+fn shortened(name: &str, tail: &str) -> String {
+    let room = MAX_STYLESHEET_NAME - tail.chars().count();
+    let kept: String = name.chars().take(room).collect();
+    format!("{}{tail}", kept.trim_end())
+}
+
 /// The name to show for the stylesheet file called `file_name`.
 fn visible_name(file_name: &str) -> String {
     // What `safe_file_name` answers when nothing is left, which here is said
@@ -234,14 +262,15 @@ fn visible_name(file_name: &str) -> String {
         let safe = safe_file_name(name, None, u32::MAX);
         (safe != safe_file_name("", None, u32::MAX)).then_some(safe)
     };
-    clean(file_name)
-        .and_then(|name| {
-            let stem = extension_at(&name).filter(|&dot| {
-                let extension = &name[dot + 1..];
-                extension.eq_ignore_ascii_case("xsl") || extension.eq_ignore_ascii_case("xslt")
-            });
-            // Shortening the stem may have left dots or spaces at its end.
-            clean(&name[..stem.unwrap_or(name.len())])
-        })
-        .unwrap_or_else(|| "foglio".into())
+    // What cannot be seen goes first: it would hide where the extension is, or
+    // that nothing is left without it.
+    let seen: String = file_name
+        .chars()
+        .filter(|&c| !is_control_or_bidi(c))
+        .collect();
+    let seen = seen.trim_end();
+    let stem = seen.rsplit_once('.').filter(|(_, extension)| {
+        extension.eq_ignore_ascii_case("xsl") || extension.eq_ignore_ascii_case("xslt")
+    });
+    clean(stem.map_or(seen, |(stem, _)| stem)).unwrap_or_else(|| "foglio".into())
 }

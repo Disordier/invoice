@@ -59,6 +59,37 @@ pub(crate) fn decode(data: &[u8]) -> Result<Cow<'_, str>, ParseError> {
     Ok(text)
 }
 
+/// How many line breaks of a file [`decode`] and a new XML declaration take
+/// away from before the document: those before it and those inside its
+/// declaration.
+pub(crate) fn lines_lost(data: &[u8]) -> usize {
+    let Normalised { encoding, bytes } = normalise(data);
+    let after_bom = Encoding::for_bom(data).map_or(data, |(_, length)| &data[length..]);
+    let unit = encoding.and_then(utf_16_unit);
+    let all: Vec<u16> = match unit {
+        Some(unit) => units(after_bom, unit).collect(),
+        None => after_bom.iter().map(|&b| b.into()).collect(),
+    };
+    let start = all.iter().take_while(|&&u| is_space(u)).count();
+    let declared = match unit {
+        Some(unit) => {
+            let ascii = units(bytes, unit).map(|u| u8::try_from(u).unwrap_or(b'?'));
+            declaration(&ascii.take(200).collect::<Vec<_>>()).is_some()
+        }
+        None => declaration(bytes).is_some(),
+    };
+    let end = if declared {
+        let length = all[start..].iter().position(|&u| u == u16::from(b'>'));
+        start + length.map_or(0, |last| last + 1)
+    } else {
+        start
+    };
+    all[..end]
+        .iter()
+        .filter(|&&u| u == u16::from(b'\n'))
+        .count()
+}
+
 /// `data` without the white space and NUL bytes at its end, which mail and
 /// download tools may add to a file.
 pub(crate) fn without_padding(data: &[u8]) -> &[u8] {
@@ -121,6 +152,12 @@ fn trim_utf_16(data: &[u8], unit: Unit) -> &[u8] {
 fn declared_encoding(xml: &[u8]) -> Result<&'static Encoding, ParseError> {
     let Some(label) = encoding_label(xml) else {
         return Ok(UTF_8);
+    };
+    // Not a registered name, but some programs write it.
+    let label = if label.eq_ignore_ascii_case(b"iso-latin-1") {
+        b"latin1"
+    } else {
+        label
     };
     Encoding::for_label(label)
         .ok_or_else(|| ParseError::Malformed("codifica non supportata".into()))
