@@ -11,9 +11,10 @@ use tauri::{AppHandle, Manager, State};
 
 use crate::backend::{
     self, AppError, AppInfo, Attachment, AttachmentExport, Backend, Confirmation, DeleteReport,
-    Facet, FacetKind, FileCount, Filter, InvoiceId, InvoicePage, LibraryState, ScanError,
-    Signatures, Stylesheet, ViewRef,
+    Facet, FacetKind, FileCount, Filter, InvoiceId, InvoicePage, LibraryState, PrintReport,
+    ScanError, Signatures, Stylesheet, ViewRef,
 };
+use crate::print_window;
 
 type Result<T> = std::result::Result<T, AppError>;
 
@@ -125,6 +126,24 @@ pub fn html_name(file_name: &str) -> String {
 #[tauri::command]
 pub async fn export_html(app: AppHandle, id: InvoiceId, view: ViewRef, path: String) -> Result<()> {
     apart(app, move |backend| backend.export_html(&id, &view, &path)).await
+}
+
+/// Builds the document off the thread of the window, then shows it in the one
+/// that prints.
+#[tauri::command]
+pub async fn print_invoices(
+    app: AppHandle,
+    ids: Vec<InvoiceId>,
+    view: ViewRef,
+) -> Result<PrintReport> {
+    let job = apart(app.clone(), move |backend| {
+        backend.prepare_print(&ids, &view)
+    })
+    .await?;
+    print_window::open(&app, &job.token)?;
+    Ok(PrintReport {
+        left_out: job.left_out,
+    })
 }
 
 /// The plugin selects the file in the file manager: it does not open it.

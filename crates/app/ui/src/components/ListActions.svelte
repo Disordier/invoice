@@ -12,6 +12,15 @@
   const removal = $derived(app.removal);
   let button: HTMLButtonElement | undefined = $state();
 
+  const printing = $derived(app.printing);
+  let printButton: HTMLButtonElement | undefined = $state();
+
+  async function cancelPrint() {
+    app.cancelPrint();
+    await tick();
+    printButton?.focus();
+  }
+
   /** The dialog leaves the focus nowhere: the button that asked was disabled. */
   async function cancel() {
     app.cancelDelete();
@@ -38,6 +47,21 @@
 {#if removal?.step === 'moving'}
   <span role="status" aria-label="Eliminazione" class="truncate text-xs">Spostamento nel cestino…</span>
 {/if}
+<button
+  bind:this={printButton}
+  type="button"
+  class="btn btn-ghost btn-xs"
+  title="Stampa le fatture selezionate, nella vista scelta"
+  disabled={app.selection.length === 0 || printing !== undefined}
+  onclick={() => app.askPrint(app.selection)}
+>
+  {#if printing?.step === 'preparing'}
+    <span class="loading loading-spinner loading-xs" aria-hidden="true"></span>
+  {:else}
+    <Icon name="print" />
+  {/if}
+  Stampa
+</button>
 <button
   bind:this={button}
   type="button"
@@ -86,5 +110,17 @@
           : `${formatCount(gone)} fatture non hanno più il file: saranno tolte dall’elenco.`}
       </p>
     {/if}
+  </ConfirmDialog>
+{/if}
+
+{#if printing?.step === 'asking'}
+  <ConfirmDialog
+    title="Stampare {invoices(printing.ids.length)}?"
+    confirm="Stampa"
+    danger={false}
+    onconfirm={() => app.confirmPrint()}
+    oncancel={cancelPrint}
+  >
+    <p>Ognuna comincia da una pagina nuova.</p>
   </ConfirmDialog>
 {/if}

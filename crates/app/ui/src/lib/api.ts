@@ -26,6 +26,7 @@ const SERVED: ReadonlySet<string> = new Set([
   'export_attachments',
   'html_name',
   'export_html',
+  'print_invoices',
   'reveal',
   'count_files',
   'delete_invoices',

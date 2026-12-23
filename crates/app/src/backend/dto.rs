@@ -330,6 +330,13 @@ impl AttachmentData {
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
+pub struct PrintReport {
+    /// The invoices that are not in the document, as their file cannot be read.
+    pub left_out: u32,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct AttachmentExport {
     /// The paths of the new files.
     pub written: Vec<String>,

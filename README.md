@@ -78,3 +78,15 @@ Tutto il resto si esegue da `crates/app/ui`, dopo un primo `npm ci`:
 `cargo build`, `clippy` e `test` con `-p invoice-app` o `--workspace` richiedono che l'interfaccia sia già compilata (`npm run build`); senza queste opzioni riguardano solo motore e riga di comando.
 Con `VITE_MOCK=1`, `npm run build` scrive in `ui/dist-mock`, che non finisce mai nell'app; per vederla: `VITE_MOCK=1 npx vite preview`.
 Aggiungendo `?folderProblem=<messaggio>` all'indirizzo si prova la cartella di lavoro non leggibile; la fattura finta `ROTTA/2026` prova un file non leggibile.
+
+### Stampa
+
+Si stampa la fattura aperta, o fino a 200 fatture selezionate, nella vista scelta: ognuna comincia da una pagina nuova, con in basso il nome del file e il numero di pagina, che riparte da 1 a ogni fattura. Stampante, copie e orientamento si scelgono nella finestra del sistema.
+
+#### Limiti noti
+
+- Il piè di pagina non dice il totale delle pagine della fattura: senza eseguire codice nella pagina non si può calcolare per ogni singola fattura.
+- **Su Linux non c'è il piè di pagina**: il motore delle pagine (WebKitGTK 2.52) non disegna né il nome del file né il numero. Inoltre non ripete l'intestazione delle tabelle nelle pagine successive e, nelle viste dell'app, mette cedente e cessionario uno sotto l'altro. Una fattura il cui foglio di stile nasconde tutto non produce alcuna pagina.
+- Piè di pagina, salti pagina e isolamento fra le fatture sono verificati stampando in PDF documenti di prova con Chrome 159, lo stesso motore di Windows ma non la finestra dell'app, e con WebKitGTK 2.52. **Windows e macOS non sono stati provati**: lì la finestra «Stampa» resta aperta finché non la si chiude, perché il sistema non dice quando ha finito; su macOS anche il piè di pagina può mancare.
+- Su Linux, finché la finestra di stampa del sistema è aperta, l'app non risponde ad altri comandi.
+- Con un foglio di stile importato la stampa può differire dall'anteprima: sono ignorate le proprietà `position` e `page` e le regole `@`, tranne `@media` e `@supports` (quindi niente `@font-face` né `@page`); `rem` si riferisce alla dimensione predefinita.

@@ -70,7 +70,7 @@ impl Backend {
         Ok(unwrap_file(&source.file_name, &source.bytes)?.xml)
     }
 
-    fn view(&self, view: &ViewRef) -> Result<View, AppError> {
+    pub(super) fn view(&self, view: &ViewRef) -> Result<View, AppError> {
         Ok(match view {
             ViewRef::Semplificata => View::Semplificata,
             ViewRef::Completa => View::Completa,

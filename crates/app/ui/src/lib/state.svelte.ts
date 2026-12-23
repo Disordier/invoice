@@ -57,6 +57,9 @@ const NOTHING_TO_MOVE =
 /** Where a row was in the list. */
 type Place = { index: number; key: string };
 
+/** Printing, from the moment it is asked: a question for many, then the document. */
+export type Printing = { step: 'asking'; ids: InvoiceId[] } | { step: 'preparing' };
+
 export class AppState {
   /** Undefined until the backend has answered. */
   library: LibraryState | undefined = $state.raw();
@@ -99,6 +102,7 @@ export class AppState {
   current: Row | null = $state.raw(null);
 
   removal: Removal | undefined = $state.raw();
+  printing: Printing | undefined = $state.raw();
 
   /** Widths chosen for the filters and the list; the window can have less room. */
   columns: Columns = $state.raw(DEFAULT_COLUMNS);
@@ -658,6 +662,34 @@ export class AppState {
 
   async exportHtml(row: Row): Promise<void> {
     await this.#guard(() => this.preview.exportHtml(row.id, row.fileName));
+  }
+
+  /** Prints these invoices, in the view chosen; for more than one it asks first. */
+  async askPrint(ids: InvoiceId[]): Promise<void> {
+    if (this.printing || ids.length === 0) return;
+    if (ids.length > 1) this.printing = { step: 'asking', ids };
+    else await this.#print(ids);
+  }
+
+  cancelPrint(): void {
+    if (this.printing?.step === 'asking') this.printing = undefined;
+  }
+
+  async confirmPrint(): Promise<void> {
+    if (this.printing?.step === 'asking') await this.#print(this.printing.ids);
+  }
+
+  /** The answer comes when the window that prints is open. */
+  async #print(ids: InvoiceId[]): Promise<void> {
+    this.printing = { step: 'preparing' };
+    const report = await this.#guard(() => this.#api.printInvoices(ids, this.view));
+    this.printing = undefined;
+    const left = report?.leftOut ?? 0;
+    if (left === 1) {
+      this.problem = '1 fattura non è stata inclusa nella stampa: non è stato possibile leggerla.';
+    } else if (left > 1) {
+      this.problem = `${formatCount(left)} fatture non sono state incluse nella stampa: non è stato possibile leggerle.`;
+    }
   }
 
   async reveal(row: Row): Promise<void> {

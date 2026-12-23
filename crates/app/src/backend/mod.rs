@@ -7,6 +7,7 @@ mod dto;
 mod error;
 mod files;
 mod library;
+pub mod print;
 mod settings;
 
 use std::path::{Path, PathBuf};
@@ -17,12 +18,13 @@ use invoice_core::{Store, default_index_path};
 pub use dto::{
     AppInfo, Attachment, AttachmentData, AttachmentExport, AttachmentPreview, Confirmation,
     DeleteReport, Event, Facet, FacetKind, FailedAttachment, FileCount, Filter, InvoiceId,
-    InvoicePage, LibraryState, Party, Row, ScanError, ScanProgress, ScanReport, Signature,
-    Signatures, Stylesheet, Timestamp, ViewRef,
+    InvoicePage, LibraryState, Party, PrintReport, Row, ScanError, ScanProgress, ScanReport,
+    Signature, Signatures, Stylesheet, Timestamp, ViewRef,
 };
 pub use error::AppError;
 pub use files::{Bin, SystemBin, html_name};
 pub use library::{LocateIndex, Session, Source};
+pub use print::PrintJob;
 
 use crate::logging::log_path;
 use library::Library;
@@ -31,6 +33,7 @@ pub struct Backend {
     store: Mutex<Store>,
     library: Library,
     bin: Box<dyn Bin>,
+    printing: Mutex<Option<print::Pending>>,
 }
 
 impl Backend {
@@ -45,6 +48,7 @@ impl Backend {
             store: Mutex::new(store),
             library: Library::new(locate),
             bin,
+            printing: Mutex::default(),
         }
     }
 

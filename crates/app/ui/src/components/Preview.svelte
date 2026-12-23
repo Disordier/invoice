@@ -85,6 +85,15 @@
           <button
             type="button"
             class="btn btn-ghost btn-sm"
+            title="Stampa questa fattura, nella vista scelta"
+            disabled={app.printing !== undefined}
+            onclick={() => app.askPrint([app.current!.id])}
+          >
+            <Icon name="print" />Stampa
+          </button>
+          <button
+            type="button"
+            class="btn btn-ghost btn-sm"
             title="Salva la fattura in un file HTML, nella vista scelta"
             disabled={exporting}
             onclick={exportHtml}

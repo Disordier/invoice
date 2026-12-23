@@ -15,6 +15,7 @@ tauri-build = { version = "2", features = [] }
 
 [dependencies]
 chrono = { version = "0.4.46", default-features = false, features = ["std"] }
+getrandom = "0.4"
 invoice-core = { version = "0.1.0", path = "../core" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1.0.157"
@@ -24,10 +25,15 @@ tauri-plugin-opener = "=2.7.3"
 # Exact: that nothing is ever removed for good depends on how it does it.
 trash = "=5.4.2"
 
+# For the dialog of printing, and to know when it is done.
+[target.'cfg(target_os = "linux")'.dependencies]
+webkit2gtk = "3"
+
 [target.'cfg(windows)'.dependencies]
 windows-sys = { version = "0.61.2", features = ["Win32_Foundation", "Win32_UI_WindowsAndMessaging"] }
 
 [dev-dependencies]
 base64 = "0.23.1"
+tauri = { version = "2", features = ["test"] }
 tempfile = "3.27.0"
 zip = { version = "9.10.1", default-features = false, features = ["deflate-flate2-zlib-rs"] }

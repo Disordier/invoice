@@ -5,12 +5,17 @@ pub mod backend;
 mod commands;
 pub mod logging;
 pub mod navigation;
+pub mod print_window;
 pub mod startup;
 
-use tauri::{AppHandle, Emitter, Manager};
+use tauri::ipc::Invoke;
+use tauri::{AppHandle, Emitter, Manager, Runtime, WindowEvent};
 use tauri_plugin_dialog::{DialogExt, MessageDialogKind};
 
 use backend::{AppError, Backend, Event, ScanProgress};
+
+/// The label of the window of the interface: that of the configuration.
+const MAIN_WINDOW: &str = "main";
 
 /// Opens the window and returns when it is closed. Without a backend it only
 /// tells the user why.
@@ -18,7 +23,21 @@ pub fn run(backend: Result<Backend, AppError>) -> tauri::Result<()> {
     let builder = tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .plugin(navigation::guard())
-        .invoke_handler(tauri::generate_handler![
+        .register_uri_scheme_protocol(print_window::SCHEME, |context, request| {
+            let backend = context.app_handle().try_state::<Backend>();
+            print_window::response(
+                backend.as_deref(),
+                context.webview_label(),
+                request.uri().path(),
+            )
+        })
+        // The window that prints does not keep the application open.
+        .on_window_event(|window, event| {
+            if window.label() == MAIN_WINDOW && matches!(event, WindowEvent::Destroyed) {
+                print_window::close(window.app_handle());
+            }
+        })
+        .invoke_handler(only_main(tauri::generate_handler![
             commands::app_info,
             commands::library_state,
             commands::open_folder,
@@ -37,13 +56,14 @@ pub fn run(backend: Result<Backend, AppError>) -> tauri::Result<()> {
             commands::export_attachments,
             commands::html_name,
             commands::export_html,
+            commands::print_invoices,
             commands::reveal,
             commands::count_files,
             commands::delete_invoices,
             commands::stylesheets,
             commands::get_settings,
             commands::set_setting,
-        ]);
+        ]));
     let builder = match backend {
         Ok(backend) => builder.manage(backend).setup(|app| {
             let handle = app.handle().clone();
@@ -62,6 +82,21 @@ pub fn run(backend: Result<Backend, AppError>) -> tauri::Result<()> {
         }),
     };
     builder.run(tauri::generate_context!())
+}
+
+/// Refuses the commands of any window but that of the interface. Tauri asks no
+/// capability for the commands of the application: without this, any page of
+/// its own protocols could call them, the document to print included.
+pub fn only_main<R: Runtime>(
+    handler: impl Fn(Invoke<R>) -> bool + Send + Sync + 'static,
+) -> impl Fn(Invoke<R>) -> bool + Send + Sync + 'static {
+    move |invoke| {
+        if invoke.message.webview_ref().label() == MAIN_WINDOW {
+            return handler(invoke);
+        }
+        invoke.resolver.reject("Comando non consentito.");
+        true
+    }
 }
 
 /// Tells the interface. If its window is gone there is nobody to tell.

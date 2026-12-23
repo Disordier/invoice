@@ -1995,6 +1995,7 @@ version = "0.1.0"
 dependencies = [
  "base64 0.23.1",
  "chrono",
+ "getrandom 0.4.4",
  "invoice-core",
  "serde",
  "serde_json",
@@ -2004,6 +2005,7 @@ dependencies = [
  "tauri-plugin-opener",
  "tempfile",
  "trash",
+ "webkit2gtk",
  "windows-sys 0.61.2",
  "zip",
 ]

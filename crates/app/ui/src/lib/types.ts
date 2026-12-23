@@ -133,6 +133,9 @@ export type AppInfo = { version: string; logPath: string; dataPath: string };
 export type Unlisten = () => void;
 
 /** The commands and the events of the backend. A command that fails rejects with an `AppError`. */
+/** The invoices left out of the document, as their file cannot be read. */
+export type PrintReport = { leftOut: number };
+
 export interface Api {
   /** Asks the user for a folder, with the dialog of the system; undefined if none is chosen. */
   pickFolder(title?: string): Promise<string | undefined>;
@@ -164,7 +167,7 @@ export interface Api {
   countFiles(hashes: string[]): Promise<FileCount>;
   /** Moves nothing, and fails with `conferma_superata`, if the numbers are not those `confirmed` any more. */
   deleteInvoices(hashes: string[], confirmed: Confirmation): Promise<DeleteReport>;
-  printInvoices(ids: InvoiceId[], view: ViewRef): Promise<void>;
+  printInvoices(ids: InvoiceId[], view: ViewRef): Promise<PrintReport>;
   stylesheets(): Promise<Stylesheet[]>;
   importStylesheet(path: string): Promise<Stylesheet>;
   removeStylesheet(id: number): Promise<void>;

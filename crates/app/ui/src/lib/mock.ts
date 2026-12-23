@@ -280,6 +280,9 @@ function unreadable(): AppError {
   return { code: 'file', message: 'Accesso al file o alla cartella negato.' };
 }
 
+/** Most invoices of one printing. */
+const MAX_PRINTED = 200;
+
 /** A backend with a state of its own. */
 export function createMock(control: MockControl = createControl()): Api {
   const { rows: generated, files, flagged } = generate();
@@ -499,7 +502,26 @@ export function createMock(control: MockControl = createControl()): Api {
       const reasons = failed > 0 ? ['Impossibile leggere il file: non è stato spostato nel cestino.'] : [];
       return { trashed, removed, failed, reasons };
     },
-    printInvoices: async (ids) => ids.forEach(read),
+    // Nothing is printed: only what the backend would answer.
+    printInvoices: async (ids) => {
+      if (ids.length > MAX_PRINTED) {
+        const message = `Si possono stampare al massimo ${MAX_PRINTED} fatture per volta.`;
+        throw { code: 'troppe', message } satisfies AppError;
+      }
+      let leftOut = 0;
+      let problem: unknown;
+      for (const id of ids) {
+        try {
+          read(id);
+        } catch (error) {
+          leftOut++;
+          problem = error;
+        }
+      }
+      // With nothing to print there is no document.
+      if (leftOut === ids.length && problem) throw problem;
+      return { leftOut };
+    },
     stylesheets: async () => [...stylesheets],
     importStylesheet: async (path) => {
       const name = path.replace(/^.*[/\\]/, '').replace(/\.xslt?$/i, '');
