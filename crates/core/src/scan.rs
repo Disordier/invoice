@@ -132,7 +132,10 @@ fn scan_with(
 /// forgotten instead: who removed it may already have made the index do so, and
 /// what was read must not come back. To be called in a transaction.
 fn save(root: &Path, index: &Index, record: &FileRecord) -> Result<(), IndexError> {
-    if gone(root, &root.join(&record.path)) {
+    // In error without a message: `read_file` found it gone. It may be back by
+    // now, for the next scan to read.
+    let was_gone = matches!(record.status, FileStatus::Error) && record.error.is_none();
+    if was_gone || gone(root, &root.join(&record.path)) {
         index.remove(&record.path)
     } else {
         index.save(record)
@@ -306,7 +309,7 @@ fn read_file(
             (_, None) => report.added += 1,
         },
         // It was removed after it was listed: there is nothing wrong to tell.
-        // The record, without content, makes `save` forget what was known.
+        // The record, without a message, makes `save` forget what was known.
         Err(_) if gone(root, &candidate.path) => {
             report.removed += u64::from(previous.is_some());
         }

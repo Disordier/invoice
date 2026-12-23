@@ -520,6 +520,28 @@ fn file_noto_sparito_durante_la_scansione() {
     assert_eq!(env.count(), 1);
 }
 
+/// A file that is not there when it is read, and is back when it is written.
+#[test]
+fn file_sparito_e_ricomparso_durante_la_scansione() {
+    let env = Env::new();
+    env.add("a.xml", "ordinaria.xml");
+    env.add("b.xml", "lotto.xml");
+    let b = env.path("b.xml");
+    let r = scan(env.root.path(), &env.ix, &mut |p| {
+        match p.done {
+            1 => fs::remove_file(&b).unwrap(),
+            _ => fs::write(&b, fx("lotto.xml")).unwrap(),
+        }
+        Continue(())
+    })
+    .unwrap();
+    assert_eq!((r.added, r.errors), (1, vec![]));
+    assert_eq!(env.ix.errors().unwrap(), []);
+    // The next scan finds it.
+    assert_eq!(env.scan().added, 1);
+    assert_eq!(env.count(), 4);
+}
+
 /// An unplugged drive makes its files look removed: that is still told.
 #[test]
 fn cartella_sparita_durante_la_scansione() {
