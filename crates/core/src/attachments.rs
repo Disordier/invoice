@@ -311,13 +311,24 @@ fn data(node: Node) -> Result<Vec<u8>, AttachmentError> {
 /// The content of the only file in the ZIP, or `None` if it holds several.
 /// Every file must be readable, even when the ZIP is handed over as it is.
 fn single_file(zip: &[u8], limit: u64) -> Result<Option<Vec<u8>>, AttachmentError> {
+    single_file_by(zip, limit, |content, bytes| content.read_to_end(bytes))
+}
+
+/// [`single_file`] with the reading of the content given, for the tests.
+fn single_file_by(
+    zip: &[u8],
+    limit: u64,
+    read: impl FnOnce(&mut dyn Read, &mut Vec<u8>) -> io::Result<usize>,
+) -> Result<Option<Vec<u8>>, AttachmentError> {
     let whole = with_single_file(zip, limit, |content| {
         let mut bytes = Vec::new();
-        // A failure is told by `with_single_file`.
-        let _ = content.read_to_end(&mut bytes);
-        bytes
+        read(content, &mut bytes).map(|_| bytes)
     })?;
-    Ok(whole.map(|(bytes, _)| bytes))
+    match whole {
+        None => Ok(None),
+        Some((Ok(bytes), _)) => Ok(Some(bytes)),
+        Some((Err(_), _)) => Err(AttachmentError::Decode(BAD_ZIP.into())),
+    }
 }
 
 /// Like [`single_file`], giving the content to `read` as it comes out. Returns
@@ -607,6 +618,23 @@ mod tests {
             STANDARD.encode(zip)
         )
         .into_bytes()
+    }
+
+    /// Also a failure that is not of the ZIP, such as no memory for the
+    /// content: what was read so far must not pass for the file.
+    #[test]
+    fn a_content_that_is_not_read_to_the_end_is_an_error() {
+        let mut writer = ZipWriter::new(Cursor::new(Vec::new()));
+        writer
+            .start_file("a", SimpleFileOptions::default())
+            .unwrap();
+        writer.write_all(b"contenuto").unwrap();
+        let zip = writer.finish().unwrap().into_inner();
+        let result = single_file_by(&zip, 100, |content, bytes| {
+            content.take(3).read_to_end(bytes)?;
+            Err(io::ErrorKind::OutOfMemory.into())
+        });
+        assert!(result.is_err(), "{result:?}");
     }
 
     fn too_large(result: Result<Attachment, AttachmentError>) -> bool {
