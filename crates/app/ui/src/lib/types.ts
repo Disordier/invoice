@@ -96,6 +96,8 @@ export type Unlisten = () => void;
 
 /** The commands and the events of the backend. A command that fails rejects with an `AppError`. */
 export interface Api {
+  /** Asks the user for a folder, with the dialog of the system; undefined if none is chosen. */
+  pickFolder(): Promise<string | undefined>;
   libraryState(): Promise<LibraryState>;
   /** Opens the index of the folder and starts a scan. */
   openFolder(path: string): Promise<void>;

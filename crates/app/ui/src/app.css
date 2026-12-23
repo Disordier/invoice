@@ -9,3 +9,27 @@ body,
 #app {
   height: 100%;
 }
+
+/* The star of a flagged invoice: readable on the background of each theme. */
+@theme inline {
+  --color-flag: var(--flag);
+}
+
+:root {
+  --flag: oklch(62% 0.16 65);
+}
+
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme='light']) {
+    --flag: oklch(82% 0.16 85);
+  }
+}
+
+:root[data-theme='dark'] {
+  --flag: oklch(82% 0.16 85);
+}
+
+/* The field has its own icon, and the search is cleared with the keyboard or here. */
+input[type='search']::-webkit-search-cancel-button {
+  cursor: pointer;
+}

@@ -4,8 +4,9 @@ import { api } from './api';
 import { BROKEN_HASH, createControl, createMock, mock } from './mock';
 import type { Row, ScanProgress, ScanReport } from './types';
 
-const { invoke } = vi.hoisted(() => ({ invoke: vi.fn() }));
+const { invoke, open } = vi.hoisted(() => ({ invoke: vi.fn(), open: vi.fn() }));
 vi.mock('@tauri-apps/api/core', () => ({ invoke }));
+vi.mock('@tauri-apps/plugin-dialog', () => ({ open }));
 
 afterEach(() => {
   invoke.mockReset();
@@ -44,6 +45,19 @@ test('every failure is an AppError', async () => {
   invoke.mockRejectedValueOnce(invalid);
   await expect(api.appInfo()).rejects.toMatchObject({ code: 'interno' });
   expect(log).not.toHaveBeenCalled();
+});
+
+test('the folder is asked with the dialog of the system', async () => {
+  open.mockResolvedValueOnce('/home/prova/Fatture');
+  expect(await api.pickFolder()).toBe('/home/prova/Fatture');
+  expect(open).toHaveBeenCalledWith(expect.objectContaining({ directory: true }));
+
+  open.mockResolvedValueOnce(null);
+  expect(await api.pickFolder()).toBeUndefined();
+
+  vi.spyOn(console, 'error').mockImplementation(() => {});
+  open.mockRejectedValueOnce('dialog.open not allowed');
+  await expect(api.pickFolder()).rejects.toMatchObject({ code: 'interno' });
 });
 
 test('the mock has the same functions as the backend', () => {
@@ -163,6 +177,22 @@ test('mock: the folder can have a problem', async () => {
   await mock.cancelScan();
   expect(await mock.libraryState()).toEqual({ folder: '/home/prova/Altra', scanning: false });
   expect((await mock.listInvoices({}, 0, 50)).total).toBe(2000);
+});
+
+test('mock: the state at the start can be chosen', async () => {
+  const none = createMock(createControl('?folder='));
+  expect((await none.libraryState()).folder).toBeUndefined();
+  expect(await createMock(createControl('?theme=dark')).getSettings()).toMatchObject({ theme: 'dark' });
+
+  vi.useFakeTimers();
+  const stuck = createMock(createControl('?scan=stuck'));
+  const progress: ScanProgress[] = [];
+  await stuck.onScanProgress((p) => progress.push(p));
+  expect((await stuck.libraryState()).scanning).toBe(true);
+  await vi.advanceTimersByTimeAsync(60_000);
+  expect(progress.at(-1)).toEqual({ done: 1200, total: 2400 });
+  await stuck.cancelScan();
+  expect((await stuck.libraryState()).scanning).toBe(false);
 });
 
 test('mock: a file that cannot be read', async () => {

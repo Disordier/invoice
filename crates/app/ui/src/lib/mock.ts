@@ -8,6 +8,11 @@
 //   was shown.
 // - `folderProblem` is the message of a folder that cannot be opened, until
 //   another one is. In the browser: `?folderProblem=<message>`.
+// - `folder` is the folder that is open at the start; none if it is empty. In
+//   the browser: `?folder=`.
+// - `theme` is the setting at the start. In the browser: `?theme=dark`.
+// - `scan: 'stuck'` is a scan that starts with the first question and stops half
+//   way, until it is cancelled. In the browser: `?scan=stuck`.
 // `mockControl` governs `mock`, the backend of the browser; a test makes its
 // own with `createControl` and `createMock`.
 
@@ -95,12 +100,24 @@ function partyId(party: Party): string {
 /** The hash of the invoice whose file cannot be read. */
 export const BROKEN_HASH = '0'.repeat(64);
 
-export type MockControl = { folderProblem?: string; unreadable: Set<string> };
+export type MockControl = {
+  folderProblem?: string;
+  folder?: string;
+  theme?: string;
+  scan?: 'stuck';
+  unreadable: Set<string>;
+};
 
 /** `query` is that of the address of the page. */
 export function createControl(query = ''): MockControl {
-  const folderProblem = new URLSearchParams(query).get('folderProblem') || undefined;
-  return { folderProblem, unreadable: new Set([BROKEN_HASH]) };
+  const params = new URLSearchParams(query);
+  return {
+    folderProblem: params.get('folderProblem') || undefined,
+    folder: params.get('folder') ?? undefined,
+    theme: params.get('theme') ?? undefined,
+    scan: params.get('scan') === 'stuck' ? 'stuck' : undefined,
+    unreadable: new Set([BROKEN_HASH]),
+  };
 }
 
 type File = { copies: number; signatures: number };
@@ -235,11 +252,15 @@ function unreadable(): AppError {
 export function createMock(control: MockControl = createControl()): Api {
   const { rows: generated, files, flagged } = generate();
   let all = generated;
-  let settings: Record<string, string> = { folder: '/home/prova/Fatture' };
+  let settings: Record<string, string> = {};
+  const folder = control.folder ?? '/home/prova/Fatture';
+  if (folder) settings.folder = folder;
+  if (control.theme) settings.theme = control.theme;
   let stylesheets: Stylesheet[] = [{ id: 1, name: 'Foglio di prova' }];
   let lastStylesheet = 1;
   let scan: ReturnType<typeof setInterval> | undefined;
   let scanned = 0;
+  let asked = false;
 
   const onProgress = new Set<(progress: ScanProgress) => void>();
   const onFinished = new Set<(report: ScanReport) => void>();
@@ -300,6 +321,7 @@ export function createMock(control: MockControl = createControl()): Api {
     if (scan !== undefined) return;
     scanned = 0;
     scan = setInterval(() => {
+      if (control.scan === 'stuck' && scanned >= SCANNED / 2) return;
       scanned += SCANNED / SCAN_STEPS;
       for (const handler of onProgress) handler({ done: scanned, total: SCANNED });
       if (scanned >= SCANNED) endScan(false);
@@ -317,11 +339,16 @@ export function createMock(control: MockControl = createControl()): Api {
 
   // Async, so that what they throw is a rejection.
   return {
-    libraryState: async () => ({
-      folder: settings.folder,
-      folderProblem: control.folderProblem,
-      scanning: scan !== undefined,
-    }),
+    pickFolder: async () => '/home/prova/Altre fatture',
+    libraryState: async () => {
+      if (control.scan === 'stuck' && !asked && settings.folder !== undefined) startScan();
+      asked = true;
+      return {
+        folder: settings.folder,
+        folderProblem: control.folderProblem,
+        scanning: scan !== undefined,
+      };
+    },
     openFolder: async (path) => {
       settings.folder = path;
       control.folderProblem = undefined;
@@ -368,6 +395,8 @@ export function createMock(control: MockControl = createControl()): Api {
     setFlag: async (hash, flag) => {
       if (flag) flagged.add(hash);
       else flagged.delete(hash);
+      // The backend too tells it to whoever asked.
+      for (const handler of onChanged) handler();
     },
     renderInvoice: async (id, view) => html(read(id), view),
     signatures: async (hash) => {

@@ -2,6 +2,7 @@
 
 import { invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
+import { open } from '@tauri-apps/plugin-dialog';
 
 import type { Api, AppError, ScanProgress, ScanReport } from './types';
 
@@ -28,8 +29,13 @@ async function call<T>(command: string, args?: Record<string, unknown>): Promise
   if (!SERVED.has(command)) {
     throw { code: 'non_disponibile', message: 'Funzione non ancora disponibile.' } satisfies AppError;
   }
+  return checked(command, invoke<T>(command, args));
+}
+
+/** Whatever goes wrong becomes an `AppError`. */
+async function checked<T>(command: string, answer: Promise<T>): Promise<T> {
   try {
-    return await invoke<T>(command, args);
+    return await answer;
   } catch (error) {
     if (isAppError(error)) throw error;
     // Tauri itself fails with a text, in English. It can quote the arguments.
@@ -41,6 +47,10 @@ async function call<T>(command: string, args?: Record<string, unknown>): Promise
 }
 
 const tauri: Api = {
+  pickFolder: async () => {
+    const title = 'Scegli la cartella delle fatture';
+    return (await checked('dialog', open({ directory: true, title }))) ?? undefined;
+  },
   libraryState: () => call('library_state'),
   openFolder: (path) => call('open_folder', { path }),
   startScan: () => call('start_scan'),
