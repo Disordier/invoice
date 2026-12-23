@@ -64,7 +64,7 @@ test('after every scan the count is that of the list', async () => {
     await settle();
     expect(screen.queryByRole('button', { name: /non importat/ })).toBeNull();
     const shown = () => screen.getByRole('button', { name: '3 file non importati' });
-    await vi.waitFor(shown, { timeout: 5000 });
+    await vi.waitFor(shown, { timeout: 10_000 });
     await fireEvent.click(shown());
     await settle();
     const dialog = screen.getByRole('dialog', { name: 'File non importati' });
@@ -72,4 +72,5 @@ test('after every scan the count is that of the list', async () => {
     await fireEvent.click(within(dialog).getByRole('button', { name: 'Chiudi' }));
     await settle();
   }
-});
+  // Two scans of the mock take 4 s on their own.
+}, 30_000);
