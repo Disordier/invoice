@@ -9,10 +9,6 @@ use invoice_core::{View, render, write_new_file};
 use crate::args::RenderArgs;
 use crate::{Failure, document};
 
-const NEEDS_OFFICIAL: &str = "La vista ministeriale richiede il foglio di stile ufficiale, \
-    che non è incluso nel programma: scaricarlo dal sito dell'Agenzia delle Entrate \
-    e indicarlo con --xsl <file>.";
-
 const NOT_ON_TERMINAL: &str = "L'HTML non viene scritto sul terminale: \
     usare -o <file> oppure redirigere l'output.";
 
@@ -47,10 +43,8 @@ fn view(name: Option<&str>, xsl: Option<&Path>) -> Result<View, Failure> {
     let xsl = xsl.map(Path::to_path_buf);
     match (name, xsl) {
         (None, Some(path)) => Ok(View::Custom(path)),
-        (Some("ministeriale"), Some(path)) => Ok(View::Ministeriale(path)),
-        (Some("ministeriale"), None) => Err(Failure::usage(NEEDS_OFFICIAL)),
         (Some(_), Some(_)) => Err(Failure::usage(
-            "--xsl si può usare da solo o con --view ministeriale.",
+            "--xsl e --view non si usano insieme: --xsl sostituisce la vista.",
         )),
         (Some("completa"), None) => Ok(View::Completa),
         (_, None) => Ok(View::Semplificata),

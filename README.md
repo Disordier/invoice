@@ -10,7 +10,7 @@ Per compilare: `cargo build --release`; il programma è `target/release/invoice`
 invoice scan <cartella> [--db <file>] [--rebind]
 invoice list <cartella> [--db <file>] [--year N] [--month N] [--supplier ID] [--customer ID]
                         [--flagged|--unflagged] [--text "…"] [--limit N] [--offset N] [--json] [--errors]
-invoice render <file> [--view semplificata|completa|ministeriale] [--xsl <file>] [--body N] [-o <out.html>] [--force]
+invoice render <file> [--view semplificata|completa | --xsl <file>] [--body N] [-o <out.html>] [--force]
 invoice verify <file> [--json] [--strict]
 invoice attachments <file> [--body N] [--extract <cartella>] [--json]
 ```
@@ -29,16 +29,14 @@ invoice attachments <file> [--body N] [--extract <cartella>] [--json]
   L'HTML va aperto in un visualizzatore che non esegua script, perché i fogli di stile personalizzati non vengono controllati.
 - `attachments --extract` crea la cartella se manca e non sovrascrive mai: un nome già usato diventa `nome (2).ext`.
 
-### Vista ministeriale
+### Foglio di stile proprio
 
-Il foglio di stile ufficiale non è incluso, perché le sue condizioni d'uso non ne permettono la ridistribuzione.
-Va scaricato dal sito dell'Agenzia delle Entrate e indicato a ogni esecuzione:
+Le viste incluse sono due: Semplificata (predefinita) e Completa.
+Al loro posto si può usare un qualunque foglio di stile XSLT 1.0, per esempio quello pubblicato dall'Agenzia delle Entrate, che non è incluso nel programma:
 
 ```
-invoice render fattura.xml --view ministeriale --xsl <foglio ufficiale>.xsl -o fattura.html
+invoice render fattura.xml --xsl <foglio>.xsl -o fattura.html
 ```
-
-`--xsl` senza `--view` usa un foglio di stile personalizzato.
 
 ### Firme
 

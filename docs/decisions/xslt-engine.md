@@ -6,7 +6,8 @@ Deciso il 2026-12-23. Riguarda `crates/core/src/render.rs`.
 
 1. Il motore è **`oxslt` 0.1.3**, in puro Rust, bloccato alla versione esatta in `crates/core/Cargo.toml`.
 2. Il foglio ministeriale **non è incluso** nel repository né nel programma: le condizioni del sito ne vietano la
-   ridistribuzione. `View::Ministeriale` riceve il percorso di una copia presente sul computer dell'utente.
+   ridistribuzione. Non ha nemmeno una vista dedicata: chi lo vuole lo scarica e lo usa come foglio personalizzato
+   (`View::Custom`, `--xsl`), al pari di qualunque altro foglio XSLT 1.0.
 
 ## Foglio ministeriale
 
@@ -39,14 +40,8 @@ non li toccano. Non usano nemmeno `xsl:comment`, `xsl:processing-instruction`, `
 
 ### Prove con il foglio ufficiale
 
-I test che lo richiedono sono `#[ignore]`. Dopo averlo scaricato:
-
-```
-INVOICE_MINISTERIAL_XSL=/percorso/Foglio_di_stile_fattura_ordinaria_ver1.2.4.xsl \
-  cargo test -p invoice-core --test render -- --ignored
-```
-
-Gli altri test usano un foglio sintetico, scritto da zero, con gli stessi costrutti.
+Nessun test automatico lo usa. I test girano su un foglio sintetico, scritto da zero, con gli stessi costrutti.
+Per provarlo a mano: `invoice render <fattura> --xsl <foglio ufficiale> -o pagina.html`.
 
 ## Scelta del motore
 
@@ -92,7 +87,7 @@ libxslt. Resta l'alternativa se `oxslt` venisse abbandonato.
 
 - **`oxslt` è giovane**: poche settimane di vita, un solo autore, dichiarato "early" dal suo README. Mitigazioni:
   versione esatta, motore usato solo in `render.rs`, comportamento uguale a libxslt. Prima di aggiornarlo, rieseguire
-  i test compresi quelli `--ignored`.
+  i test e riprovare a mano i fogli ufficiali.
 - **Note di licenza**: `oxslt` riprende parti di libxml2, libxslt e libexslt (MIT). I pacchetti distribuiti devono
   riportare il suo `THIRD-PARTY-NOTICES.md`.
 - **Memoria**: il tempo è limitato a 20 secondi, la memoria no. Un foglio personalizzato ostile può consumarne molta.
@@ -140,4 +135,4 @@ non è mai stata eseguita. Al primo push controllare, su `windows-latest` e `mac
 2. `ricorsione_infinita`: il thread ha 256 MiB di stack e il motore deve fermarsi con un errore, non far cadere il
    processo;
 3. `foglio_non_legge_file` e `foglio_non_scrive_file`, che usano percorsi del sistema;
-4. a mano, i test `--ignored` con il foglio ufficiale.
+4. a mano, `invoice render --xsl` con il foglio ufficiale.

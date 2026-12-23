@@ -579,31 +579,13 @@ fn render_with_a_stylesheet_of_the_user() {
     let xsl = xsl.to_str().unwrap();
     let file = fixture("ordinaria.xml");
 
-    for extra in [
-        &["--xsl", xsl][..],
-        &["--view", "ministeriale", "--xsl", xsl],
-    ] {
-        let output = on_file("render", &file, extra);
-        assert_eq!(code(&output), 0, "{}", err(&output));
-        assert!(out(&output).contains("foglio mio"));
-    }
+    let output = on_file("render", &file, &["--xsl", xsl]);
+    assert_eq!(code(&output), 0, "{}", err(&output));
+    assert!(out(&output).contains("foglio mio"));
 
     let output = on_file("render", &file, &["--view", "completa", "--xsl", xsl]);
     assert_eq!(code(&output), 2);
-}
-
-#[test]
-fn the_ministerial_view_needs_the_official_stylesheet() {
-    let output = on_file(
-        "render",
-        &fixture("ordinaria.xml"),
-        &["--view", "ministeriale"],
-    );
-    assert_eq!(code(&output), 2);
-    let message = err(&output);
-    assert!(message.contains("--xsl"), "{message}");
-    assert!(message.contains("Agenzia delle Entrate"), "{message}");
-    assert!(!message.contains("http"));
+    assert!(err(&output).contains("non si usano insieme"));
 }
 
 #[test]
@@ -821,7 +803,7 @@ fn help_is_in_italian() {
 
 #[test]
 fn usage_errors_are_in_italian_and_exit_with_2() {
-    let cases: [(&[&str], &str); 8] = [
+    let cases: [(&[&str], &str); 9] = [
         (&[], "Uso: invoice"),
         (&["boh"], "Comando non riconosciuto: 'boh'."),
         (&["verify"], "Mancano argomenti obbligatori"),
@@ -836,8 +818,12 @@ fn usage_errors_are_in_italian_and_exit_with_2() {
             "non può essere usata insieme",
         ),
         (
+            &["render", "x", "--view", "ministeriale"],
+            "Valori ammessi: semplificata, completa.",
+        ),
+        (
             &["render", "x", "--view", "boh"],
-            "Valori ammessi: semplificata, completa, ministeriale.",
+            "Valori ammessi: semplificata, completa.",
         ),
     ];
     for (args, expected) in cases {

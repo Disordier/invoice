@@ -3,11 +3,8 @@ use std::path::{Path, PathBuf};
 use invoice_core::{ParseError, RenderError, View, render, validate_stylesheet};
 use tempfile::TempDir;
 
-/// Where the ministerial stylesheet was saved: see docs/decisions/xslt-engine.md.
-const MINISTERIAL_XSL: &str = "INVOICE_MINISTERIAL_XSL";
-
-/// Written for this test, with the constructs the ministerial stylesheet
-/// relies on: version 1.1, BOM, `position( )`, `current()`, attribute value
+/// Written for this test, with the constructs stylesheets in circulation
+/// rely on: version 1.1, BOM, `position( )`, `current()`, attribute value
 /// templates, named templates with parameters.
 const SYNTHETIC: &str = r##"<?xml version="1.0"?>
 <xsl:stylesheet version="1.1" xmlns:xsl="http://www.w3.org/1999/XSL/Transform"
@@ -64,37 +61,10 @@ fn render_custom(xml: &[u8], stylesheet: &str) -> Result<String, RenderError> {
     render(xml, None, &View::Custom(save(&dir, stylesheet)))
 }
 
-fn ministerial() -> View {
-    let path = std::env::var_os(MINISTERIAL_XSL)
-        .unwrap_or_else(|| panic!("set {MINISTERIAL_XSL} to the official stylesheet"));
-    View::Ministeriale(path.into())
-}
-
 #[test]
-#[ignore = "needs the official stylesheet, which may not be redistributed"]
-fn ministeriale_ordinaria() {
-    let html = render(&fx("ordinaria.xml"), None, &ministerial()).unwrap();
-    assert!(html.contains("ALFA SRL"));
-    assert!(html.contains("42/A"));
-    assert!(html.to_lowercase().contains("<html"));
-    assert!(html.contains("Consulenza"));
-    assert!(html.contains("(15 "));
-}
-
-#[test]
-#[ignore = "needs the official stylesheet, which may not be redistributed"]
-fn ministeriale_lotto_un_body() {
-    let html = render(&fx("lotto.xml"), Some(2), &ministerial()).unwrap();
-    assert!(html.contains("<span>3</span>"));
-    assert!(html.contains("Servizio 3"));
-    assert!(!html.contains("Servizio 1"));
-    assert!(!html.contains("2026-05-01"));
-}
-
-#[test]
-fn ministeriale_da_percorso() {
+fn foglio_da_percorso() {
     let dir = TempDir::new().unwrap();
-    let view = View::Ministeriale(save(&dir, &format!("\u{feff}{SYNTHETIC}")));
+    let view = View::Custom(save(&dir, &format!("\u{feff}{SYNTHETIC}")));
     let html = render(&fx("ordinaria.xml"), None, &view).unwrap();
     assert!(html.contains(r#"<h1 class="n1">42/A</h1>"#), "{html}");
     assert!(html.contains("<time>15/03/2026</time>"));
@@ -110,7 +80,7 @@ fn ministeriale_da_percorso() {
 #[test]
 fn un_solo_body_del_lotto() {
     let dir = TempDir::new().unwrap();
-    let view = View::Ministeriale(save(&dir, SYNTHETIC));
+    let view = View::Custom(save(&dir, SYNTHETIC));
     let html = render(&fx("lotto.xml"), Some(2), &view).unwrap();
     assert!(html.contains(r#"<h1 class="n1">3</h1>"#));
     assert!(html.contains("Servizio 3"));
@@ -126,8 +96,8 @@ fn un_solo_body_del_lotto() {
 }
 
 #[test]
-fn foglio_ministeriale_assente() {
-    let missing = View::Ministeriale(PathBuf::from("/non/esiste/ministeriale.xsl"));
+fn foglio_assente() {
+    let missing = View::Custom(PathBuf::from("/non/esiste/foglio.xsl"));
     let error = render(&fx("ordinaria.xml"), None, &missing).unwrap_err();
     assert!(matches!(error, RenderError::Stylesheet(_)));
     assert!(error.to_string().contains("non leggibile"), "{error}");
@@ -230,18 +200,16 @@ fn sheet_with(declarations: &str, body: &str) -> String {
     sheet(body).replace("<xsl:template", &format!("{declarations}<xsl:template"))
 }
 
-/// Both entry points must refuse the stylesheet, whichever view it is for.
+/// Both entry points must refuse the stylesheet.
 fn assert_refused(stylesheet: &str, message: &str) {
     let error = validate_stylesheet(stylesheet.as_bytes()).unwrap_err();
     assert_eq!(error.to_string(), message, "{stylesheet}");
 
     let dir = TempDir::new().unwrap();
     let path = save(&dir, stylesheet);
-    for view in [View::Custom(path.clone()), View::Ministeriale(path)] {
-        let error = render(&fx("ordinaria.xml"), None, &view).unwrap_err();
-        assert!(matches!(error, RenderError::Stylesheet(_)));
-        assert_eq!(error.to_string(), message, "{stylesheet}");
-    }
+    let error = render(&fx("ordinaria.xml"), None, &View::Custom(path)).unwrap_err();
+    assert!(matches!(error, RenderError::Stylesheet(_)));
+    assert_eq!(error.to_string(), message, "{stylesheet}");
 }
 
 #[test]
@@ -384,7 +352,7 @@ fn allegato_grande() {
 #[test]
 fn xml_non_fattura() {
     let dir = TempDir::new().unwrap();
-    let view = View::Ministeriale(save(&dir, SYNTHETIC));
+    let view = View::Custom(save(&dir, SYNTHETIC));
     assert!(matches!(
         render(&fx("metadati_MT.xml"), None, &view),
         Err(RenderError::Parse(ParseError::NotAnInvoice))

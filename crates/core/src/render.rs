@@ -51,10 +51,7 @@ pub enum View {
     Semplificata,
     /// Every field that has a value.
     Completa,
-    /// The official stylesheet, read from this path: its terms of use do not
-    /// allow shipping it with the program.
-    Ministeriale(PathBuf),
-    /// A stylesheet supplied by the user.
+    /// A stylesheet supplied by the user, read from this path.
     Custom(PathBuf),
 }
 
@@ -85,7 +82,7 @@ pub fn render(xml: &[u8], body_index: Option<u32>, view: &View) -> Result<String
     let stylesheet = match view {
         View::Semplificata => Cow::Borrowed(SEMPLIFICATA.as_bytes()),
         View::Completa => Cow::Borrowed(COMPLETA.as_bytes()),
-        View::Ministeriale(path) | View::Custom(path) => std::fs::read(path)
+        View::Custom(path) => std::fs::read(path)
             .map_err(|_| RenderError::Stylesheet("non leggibile dal disco".into()))?
             .into(),
     };

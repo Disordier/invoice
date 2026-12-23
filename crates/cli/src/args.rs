@@ -155,14 +155,14 @@ pub struct RenderArgs {
     #[arg(
         long,
         value_name = "VISTA",
-        value_parser = PossibleValuesParser::new(["semplificata", "completa", "ministeriale"]),
-        help = "semplificata (predefinita), completa o ministeriale (richiede --xsl)"
+        value_parser = PossibleValuesParser::new(["semplificata", "completa"]),
+        help = "semplificata (predefinita) o completa"
     )]
     pub view: Option<String>,
     #[arg(
         long,
         value_name = "FILE",
-        help = "Foglio di stile: da solo è uno personalizzato, con --view ministeriale è quello ufficiale"
+        help = "Foglio di stile XSLT 1.0 proprio, al posto delle viste incluse"
     )]
     pub xsl: Option<PathBuf>,
     #[arg(
