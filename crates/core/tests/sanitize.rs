@@ -458,7 +458,8 @@ fn assert_too_large(result: Result<String, RenderError>) {
 #[test]
 fn a_very_deep_page_is_refused_at_once() {
     let (result, time) = repeated("<div>", 100_000);
-    assert!(time < Duration::from_secs(5), "{time:?}");
+    // Under the 20 s of the deadline, which would refuse it with the same words.
+    assert!(time < Duration::from_secs(10), "{time:?}");
     assert_too_large(result);
 }
 

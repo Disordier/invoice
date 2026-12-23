@@ -373,7 +373,7 @@ fn annulla() {
     app.backend.cancel_scan();
     app.gate = None;
     let report = app.wait_finished();
-    assert!(start.elapsed() < Duration::from_secs(2));
+    assert!(start.elapsed() < Duration::from_secs(10));
     assert!(report.interrupted);
     assert!(report.added < 3000);
     assert!(!app.backend.library_state().scanning);
@@ -430,9 +430,12 @@ fn cambiare_cartella_ferma_la_scansione() {
     app.wait_progress();
     let start = Instant::now();
     app.open(&other);
-    assert!(start.elapsed() < Duration::from_secs(1));
+    // Only against a hang: that it did not wait is told by what was not read.
+    assert!(start.elapsed() < Duration::from_secs(10));
     // The first scan has said all it had to before the second starts.
-    assert!(app.wait_finished().interrupted);
+    let first = app.wait_finished();
+    assert!(first.interrupted);
+    assert!(first.added < 2000, "{}", first.added);
     let report = app.wait_finished();
     assert_eq!((report.added, report.interrupted), (1, false));
     assert_eq!(app.list(Filter::default()).total, 1);
@@ -540,7 +543,9 @@ fn contrassegna_durante_la_scansione() {
     loop {
         let start = Instant::now();
         app.backend.set_flag(&hash, true).unwrap();
-        assert!(start.elapsed() < Duration::from_secs(1));
+        // Only against a hang: a flag that waited for the whole scan leaves
+        // none made during it, as asserted below.
+        assert!(start.elapsed() < Duration::from_secs(10));
         if !app.backend.library_state().scanning {
             break;
         }

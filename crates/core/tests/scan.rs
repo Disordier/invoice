@@ -285,7 +285,8 @@ fn contrassegno_durante_la_scansione() {
             let start = Instant::now();
             env.ix.query(&Filter::default(), 100, 0).unwrap();
             let querying = start.elapsed();
-            let limit = Duration::from_secs(1);
+            // A lock held until the end of the scan would take nearly 4 s.
+            let limit = Duration::from_secs(3);
             assert!(flagging < limit, "set_flag: {flagging:?}");
             assert!(querying < limit, "query: {querying:?}");
             calls += 1;
