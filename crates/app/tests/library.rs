@@ -742,3 +742,30 @@ fn si_elencano_anche_le_cartelle_illeggibili_e_i_nomi_non_validi() {
     app.backend.start_scan().unwrap();
     assert_eq!(app.wait_finished().errors, 3);
 }
+
+/// Not being able to tell whether an index is there is not the same as its
+/// being gone. Unix only: Windows calls this path not found.
+#[cfg(unix)]
+#[test]
+fn un_indice_che_non_si_puo_esaminare_non_si_dimentica() {
+    let lab = Lab::with_fixtures();
+    let app = lab.app();
+    app.open(&lab.root());
+    app.wait_finished();
+    app.close();
+
+    // A path through a file: looking at it fails, though not as "not found".
+    let data = lab.temp.path().join("dati");
+    let file = data.join("un file");
+    fs::write(&file, "").unwrap();
+    let source = file.join("index.sqlite").to_str().unwrap().to_owned();
+    let index = index_path(&data, &lab.root()).unwrap();
+    let due = format!("index:{}", index.to_str().unwrap());
+    lab.store().set(&due, &source).unwrap();
+
+    let app = lab.app();
+    app.open(&lab.root());
+    app.wait_finished();
+    app.close();
+    assert_eq!(lab.store().get(&due).unwrap(), Some(source));
+}

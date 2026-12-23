@@ -266,8 +266,9 @@ impl Backend {
         }
         sources.sort();
         sources.dedup();
-        // An index that was deleted has nothing more to give.
-        sources.retain(|source| Path::new(source).exists());
+        // An index that was deleted has nothing more to give. One that cannot
+        // be looked at now is kept.
+        sources.retain(|source| Path::new(source).try_exists().unwrap_or(true));
         sources.retain(|source| {
             let failed = session.index().import_flags(Path::new(source)).is_err();
             if failed {

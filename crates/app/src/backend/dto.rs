@@ -295,7 +295,8 @@ pub struct Attachment {
     pub name: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub format: Option<String>,
-    /// Bytes of the content, expanded if it was compressed; 0 if it cannot be read.
+    /// Bytes of the content, expanded if it was compressed; left out if it cannot
+    /// be read.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub size: Option<u64>,
     pub preview: AttachmentPreview,
