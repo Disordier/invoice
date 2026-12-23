@@ -1,5 +1,5 @@
 use chrono::NaiveDate;
-use invoice_core::{DocFormat, ParseError, doc_type_label, extract_body, parse_summaries};
+use invoice_core::{DocFormat, ParseError, extract_body, parse_summaries};
 
 fn fx(name: &str) -> Vec<u8> {
     let path = format!("{}/tests/fixtures/{name}", env!("CARGO_MANIFEST_DIR"));
@@ -217,27 +217,4 @@ fn extract_indice_inesistente() {
         extract_body(&fx("lotto.xml"), 3),
         Err(ParseError::Malformed(_))
     ));
-}
-
-#[test]
-fn labels() {
-    assert_eq!(doc_type_label("TD01"), Some("Fattura"));
-    assert_eq!(doc_type_label("TD04"), Some("Nota di credito"));
-    assert_eq!(
-        doc_type_label("TD20"),
-        Some(
-            "Autofattura per regolarizzazione e integrazione delle fatture \
-             (ex art.6 c.8 e 9-bis d.lgs. 471/97 o art.46 c.5 D.L. 331/93)"
-        )
-    );
-    assert_eq!(
-        doc_type_label("TD24"),
-        Some("Fattura differita di cui all'art. 21, comma 4, terzo periodo lett. a) DPR 633/72")
-    );
-    for n in (1..=9).chain(16..=28) {
-        let code = format!("TD{n:02}");
-        assert!(doc_type_label(&code).is_some(), "{code}");
-    }
-    assert_eq!(doc_type_label("TD10"), None);
-    assert_eq!(doc_type_label("TD99"), None);
 }

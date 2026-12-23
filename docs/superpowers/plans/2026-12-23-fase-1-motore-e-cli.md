@@ -45,7 +45,7 @@ Cargo.toml                      workspace
 crates/core/
   src/lib.rs                    re-export pubblici
   src/model.rs                  tipi: InvoiceSummary, Party, DocFormat, Container
-  src/doctype.rs                tabella TD01…TD28
+  src/doctype.rs                tabella TipoDocumento
   src/parse.rs                  XML → Vec<InvoiceSummary>; extract_body
   src/unwrap.rs                 p7m / tsd → XML
   src/index.rs                  schema SQLite, upsert, query, facets, flag
@@ -120,7 +120,7 @@ Regole fissate:
 - Qualunque `<!DOCTYPE` → `Forbidden`.
 - Decodifica: rispettare BOM e `encoding` della dichiarazione XML (UTF-8, ISO-8859-1, windows-1252) con `encoding_rs`.
 - `extract_body` restituisce un documento con lo stesso header e il solo body richiesto, in UTF-8.
-- `doc_type_label`: TD01–TD09, TD16–TD28 con le descrizioni delle specifiche tecniche FatturaPA v1.2.2 (testo dell'Agenzia delle Entrate, tabella "TipoDocumento").
+- `doc_type_label`: tutti i codici dell'ultima tabella ufficiale FatturaPA pubblicata (specifiche 1.5), trascritta in `docs/decisions/tipo-documento.md`; `doc_type_codes()` li elenca in ordine crescente.
 
 - [ ] **Step 1:** Scrivere i fixture. `ordinaria.xml`: FatturaPA v1.2 (`FPR12`), cedente `IT01234567890` "ALFA SRL", cessionario CF `RSSMRA80A01H501U` Cognome "ROSSI" Nome "MARIO", `TD01`, numero `42/A`, data `2026-03-15`, due `Causale` ("Prima" e "Seconda"), 2 righe, 1 allegato `nota.txt` (base64 di `ciao`). `semplificata.xml`: `FSM10`, `TD07`, numero `7`, data `2026-04-01`. `lotto.xml`: 3 body numeri `1`,`2`,`3`. `prefisso_ns2.xml`: come ordinaria con prefisso `ns2:`. `win1252.xml`: dichiarazione `encoding="windows-1252"`, denominazione `SOCIETÀ È SRL` codificata in quel charset. `metadati_MT.xml`: radice `MetadatiInvioFile`. `xxe.xml`: ordinaria con `<!DOCTYPE x [<!ENTITY e SYSTEM "file:///etc/passwd">]>`.
 - [ ] **Step 2:** Scrivere i test falliti in `tests/parse.rs`:

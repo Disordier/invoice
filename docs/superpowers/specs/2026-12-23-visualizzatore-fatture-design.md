@@ -119,7 +119,7 @@ Semplificata e Completa mantenute.
 
 ### 5.2 Elenco e filtri
 
-Per ogni fattura: numero, data, tipo documento (TD01…TD28 con descrizione),
+Per ogni fattura: numero, data, tipo documento (tutti i codici della tabella ufficiale pubblicata più recente, `docs/decisions/tipo-documento.md`, con descrizione),
 cedente/prestatore (denominazione, P.IVA), cessionario/committente
 (denominazione, P.IVA o CF), causale, numero di allegati, e indicatori:
 firmata, marcata temporalmente, proveniente da PEC, parte di un lotto,

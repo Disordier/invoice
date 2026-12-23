@@ -8,7 +8,7 @@ mod parse;
 mod scan;
 mod unwrap;
 
-pub use doctype::doc_type_label;
+pub use doctype::{doc_type_codes, doc_type_label};
 pub use index::{Facet, Filter, Index, IndexError, Row};
 pub use model::{Container, DocFormat, InvoiceSummary, Party};
 pub use parse::{ParseError, extract_body, parse_summaries};
