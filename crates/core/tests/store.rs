@@ -38,6 +38,7 @@ fn snapshot(dir: &Path) -> Vec<(PathBuf, Vec<u8>)> {
 #[test]
 fn impostazioni_dopo_la_riapertura() {
     let (_dir, path, store) = new_store();
+    assert_eq!(store.path(), path);
     assert_eq!(store.get("zoom").unwrap(), None);
     assert!(store.all().unwrap().is_empty());
 

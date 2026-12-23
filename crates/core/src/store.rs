@@ -5,7 +5,7 @@
 use std::collections::BTreeMap;
 use std::fs;
 use std::io;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use rusqlite::{Connection, OptionalExtension, Transaction, TransactionBehavior, params};
@@ -57,6 +57,7 @@ pub struct StoredStylesheet {
 }
 
 pub struct Store {
+    path: PathBuf,
     // Dropped in this order.
     connection: Connection,
     _registration: Option<Registration>,
@@ -91,12 +92,19 @@ impl Store {
             // `look_at` reads it.
             connection.query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |_| Ok(()))?;
         }
-        let path = fs::canonicalize(path).ok();
-        open.extend(path.clone());
+        let canonical = fs::canonicalize(path).ok();
+        open.extend(canonical.clone());
         Ok(Store {
+            path: path.to_owned(),
             connection,
-            _registration: path.map(Registration),
+            _registration: canonical.map(Registration),
         })
+    }
+
+    /// The database, as it was given to [`Store::open`]. The rest of the
+    /// application's data is beside it.
+    pub fn path(&self) -> &Path {
+        &self.path
     }
 
     pub fn get(&self, key: &str) -> Result<Option<String>, StoreError> {
