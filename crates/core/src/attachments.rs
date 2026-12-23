@@ -51,6 +51,9 @@ pub enum AttachmentError {
     NotFound,
     #[error("allegato non leggibile: {0}")]
     Decode(String),
+    /// Larger than what the caller accepts.
+    #[error("l'allegato è troppo grande")]
+    TooLarge,
     #[error(transparent)]
     Parse(#[from] ParseError),
 }
@@ -64,15 +67,112 @@ pub fn list_attachments(
         Ok(nodes
             .iter()
             .zip(0..)
-            .map(|(&node, index)| AttachmentInfo {
-                index,
-                name: field(node, "NomeAttachment").unwrap_or_default(),
-                format: field(node, "FormatoAttachment"),
-                compression: field(node, "AlgoritmoCompressione"),
-                size: data(node).map_or(0, |bytes| bytes.len() as u64),
+            .map(|(&node, index)| {
+                let size = data(node).map_or(0, |bytes| bytes.len() as u64);
+                info(node, index, size)
             })
             .collect())
     })
+}
+
+/// What can be told of an attachment without taking all of it out.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct InspectedAttachment {
+    pub info: AttachmentInfo,
+    pub head: Vec<u8>,
+}
+
+/// Like [`list_attachments`], with the first `head_len` bytes of what
+/// [`read_attachment`] would give, to tell what each one holds. Of a ZIP only
+/// that much is expanded. The head is empty if the content cannot be read.
+pub fn inspect_attachments(
+    xml: &[u8],
+    body_index: u32,
+    head_len: usize,
+) -> Result<Vec<InspectedAttachment>, AttachmentError> {
+    with_attachments(xml, body_index, |nodes| {
+        Ok(nodes
+            .iter()
+            .zip(0..)
+            .map(|(&node, index)| {
+                let bytes = data(node).ok();
+                let size = bytes.as_ref().map_or(0, |bytes| bytes.len() as u64);
+                let head = bytes.and_then(|bytes| head_of(node, bytes, head_len));
+                InspectedAttachment {
+                    info: info(node, index, size),
+                    head: head.unwrap_or_default(),
+                }
+            })
+            .collect())
+    })
+}
+
+fn head_of(node: Node, mut bytes: Vec<u8>, len: usize) -> Option<Vec<u8>> {
+    if zipped(node) {
+        let mut archive = ZipArchive::new(Cursor::new(bytes.as_slice())).ok()?;
+        if let [only] = files_of(&mut archive).ok()?[..] {
+            let mut head = Vec::new();
+            let entry = archive.by_index(only).ok()?;
+            entry.take(len as u64).read_to_end(&mut head).ok()?;
+            return Some(head);
+        }
+    }
+    bytes.truncate(len);
+    Some(bytes)
+}
+
+/// The attachments as they are in the invoice, in order: what is compressed
+/// stays so. One that cannot be decoded does not stop the others.
+pub fn stored_attachments(
+    xml: &[u8],
+    body_index: u32,
+) -> Result<Vec<Result<Attachment, AttachmentError>>, AttachmentError> {
+    with_attachments(xml, body_index, |nodes| {
+        Ok(nodes
+            .iter()
+            .zip(0..)
+            .map(|(&node, index)| {
+                let name = field(node, "NomeAttachment").unwrap_or_default();
+                let format = field(node, "FormatoAttachment");
+                let mut file_name = safe_file_name(&name, format.as_deref(), index);
+                if zipped(node) {
+                    file_name = with_zip_extension(file_name);
+                }
+                let bytes = data(node)?;
+                Ok(Attachment { file_name, bytes })
+            })
+            .collect())
+    })
+}
+
+/// Like [`read_attachment`], refusing what is larger than `limit` bytes before
+/// taking it out.
+pub fn read_attachment_within(
+    xml: &[u8],
+    body_index: u32,
+    index: u32,
+    limit: u64,
+) -> Result<Attachment, AttachmentError> {
+    with_attachments(xml, body_index, |nodes| {
+        let &node = nodes.get(index as usize).ok_or(AttachmentError::NotFound)?;
+        if decoded_len(node) > limit {
+            return Err(AttachmentError::TooLarge);
+        }
+        extract(node, index, limit).map_err(|error| match error {
+            AttachmentError::Decode(reason) if reason == TOO_LARGE => AttachmentError::TooLarge,
+            other => other,
+        })
+    })
+}
+
+/// The length of the data of a valid base64, without decoding it.
+fn decoded_len(node: Node) -> u64 {
+    let encoded = field(node, "Attachment").unwrap_or_default();
+    let digits = encoded
+        .bytes()
+        .filter(|b| !b.is_ascii_whitespace() && *b != b'=')
+        .count();
+    digits as u64 * 3 / 4
 }
 
 /// Extracts one attachment, expanding it if it is a ZIP holding a single file.
@@ -92,27 +192,29 @@ fn read_with_limit(
 ) -> Result<Attachment, AttachmentError> {
     with_attachments(xml, body_index, |nodes| {
         let &node = nodes.get(index as usize).ok_or(AttachmentError::NotFound)?;
-        let name = field(node, "NomeAttachment").unwrap_or_default();
-        let format = field(node, "FormatoAttachment");
-        let format = format.as_deref();
-        let file_name = safe_file_name(&name, format, index);
-        let bytes = data(node)?;
+        extract(node, index, limit)
+    })
+}
 
-        let zipped = field(node, "AlgoritmoCompressione")
-            .is_some_and(|algorithm| algorithm.eq_ignore_ascii_case("ZIP"));
-        if !zipped {
-            return Ok(Attachment { file_name, bytes });
-        }
-        Ok(match single_file(&bytes, limit)? {
-            Some(content) => Attachment {
-                file_name: expanded_name(&name, format, index),
-                bytes: content,
-            },
-            None => Attachment {
-                file_name: with_zip_extension(file_name),
-                bytes,
-            },
-        })
+fn extract(node: Node, index: u32, limit: u64) -> Result<Attachment, AttachmentError> {
+    let name = field(node, "NomeAttachment").unwrap_or_default();
+    let format = field(node, "FormatoAttachment");
+    let format = format.as_deref();
+    let file_name = safe_file_name(&name, format, index);
+    let bytes = data(node)?;
+
+    if !zipped(node) {
+        return Ok(Attachment { file_name, bytes });
+    }
+    Ok(match single_file(&bytes, limit)? {
+        Some(content) => Attachment {
+            file_name: expanded_name(&name, format, index),
+            bytes: content,
+        },
+        None => Attachment {
+            file_name: with_zip_extension(file_name),
+            bytes,
+        },
     })
 }
 
@@ -129,6 +231,21 @@ fn with_attachments<T>(
         .ok_or(AttachmentError::NotFound)?;
     let nodes: Vec<_> = children(body, "Allegati").collect();
     read(&nodes)
+}
+
+fn info(node: Node, index: u32, size: u64) -> AttachmentInfo {
+    AttachmentInfo {
+        index,
+        name: field(node, "NomeAttachment").unwrap_or_default(),
+        format: field(node, "FormatoAttachment"),
+        compression: field(node, "AlgoritmoCompressione"),
+        size,
+    }
+}
+
+fn zipped(node: Node) -> bool {
+    field(node, "AlgoritmoCompressione")
+        .is_some_and(|algorithm| algorithm.eq_ignore_ascii_case("ZIP"))
 }
 
 fn field(node: Node, name: &'static str) -> Option<String> {
@@ -148,21 +265,7 @@ fn single_file(zip: &[u8], limit: u64) -> Result<Option<Vec<u8>>, AttachmentErro
     let broken = || AttachmentError::Decode(BAD_ZIP.into());
     let mut archive = ZipArchive::new(Cursor::new(zip)).map_err(|_| broken())?;
 
-    let mut files = Vec::new();
-    for i in 0..archive.len() {
-        let entry = archive.by_index_raw(i).map_err(|_| broken())?;
-        if !entry.is_file() {
-            continue;
-        }
-        let supported = matches!(
-            entry.compression(),
-            CompressionMethod::Stored | CompressionMethod::Deflated
-        );
-        if entry.encrypted() || !supported {
-            return Err(broken());
-        }
-        files.push(i);
-    }
+    let files = files_of(&mut archive)?;
 
     let first = *files.first().ok_or_else(broken)?;
     if files.len() > 1 {
@@ -180,6 +283,27 @@ fn single_file(zip: &[u8], limit: u64) -> Result<Option<Vec<u8>>, AttachmentErro
         return Err(AttachmentError::Decode(TOO_LARGE.into()));
     }
     Ok(Some(content))
+}
+
+/// The files of a ZIP, which must all be readable.
+fn files_of(archive: &mut ZipArchive<Cursor<&[u8]>>) -> Result<Vec<usize>, AttachmentError> {
+    let broken = || AttachmentError::Decode(BAD_ZIP.into());
+    let mut files = Vec::new();
+    for i in 0..archive.len() {
+        let entry = archive.by_index_raw(i).map_err(|_| broken())?;
+        if !entry.is_file() {
+            continue;
+        }
+        let supported = matches!(
+            entry.compression(),
+            CompressionMethod::Stored | CompressionMethod::Deflated
+        );
+        if entry.encrypted() || !supported {
+            return Err(broken());
+        }
+        files.push(i);
+    }
+    Ok(files)
 }
 
 /// Turns the sender's name into one that is safe for a new file on Windows,
@@ -303,11 +427,18 @@ pub(crate) fn fit(stem: &str, tail: &str) -> String {
 fn is_device_name(name: &str) -> bool {
     let stem = name.split('.').next().unwrap_or_default();
     let stem = stem.trim_end().to_ascii_uppercase();
+    if matches!(stem.as_str(), "CONIN$" | "CONOUT$") {
+        return true;
+    }
     match stem
         .strip_prefix("COM")
         .or_else(|| stem.strip_prefix("LPT"))
     {
-        Some(port) => matches!(port.as_bytes(), [b'1'..=b'9']),
+        // The superscript digits count as digits.
+        Some(port) => matches!(
+            port,
+            "1" | "2" | "3" | "4" | "5" | "6" | "7" | "8" | "9" | "¹" | "²" | "³"
+        ),
         None => matches!(stem.as_str(), "CON" | "PRN" | "AUX" | "NUL"),
     }
 }

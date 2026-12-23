@@ -3,7 +3,8 @@ use std::io::{Cursor, Write};
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
 use invoice_core::{
-    AttachmentError, AttachmentInfo, ParseError, list_attachments, read_attachment, safe_file_name,
+    AttachmentError, AttachmentInfo, ParseError, inspect_attachments, list_attachments,
+    read_attachment, read_attachment_within, safe_file_name, stored_attachments,
 };
 use zip::write::SimpleFileOptions;
 use zip::{CompressionMethod, ZipWriter};
@@ -406,4 +407,102 @@ fn a_returned_zip_is_named_like_one() {
     assert_eq!(named_zip("x", None, two), "x.zip");
     assert_eq!(named_zip("x.zip", None, two), "x.zip");
     assert_eq!(named_zip("x.zip", Some("ZIP"), two), "x.zip");
+}
+
+#[test]
+fn the_less_known_device_names_of_windows_are_escaped() {
+    for name in ["CONIN$", "conout$.txt", "COM¹", "com².log", "LPT³.pdf"] {
+        assert_eq!(safe_file_name(name, None, 0), format!("_{name}"));
+    }
+    assert_eq!(safe_file_name("CONIN$ . .", None, 0), "_CONIN$");
+    for name in ["CONIN.pdf", "COM⁴", "LPT¹0"] {
+        assert_eq!(safe_file_name(name, None, 0), name);
+    }
+}
+
+#[test]
+fn inspecting_gives_the_first_bytes_of_what_reading_would_give() {
+    let zip = zip_of(&[("a.pdf", b"%PDF-1.4 rest")]);
+    let two = zip_of(&[("a.pdf", b"%PDF-1.4"), ("b.pdf", b"%PDF-1.4")]);
+    let xml = invoice_of(&[
+        ("uno", None, b"%PDF-1.7 rest"),
+        ("due.zip", Some("ZIP"), &zip),
+        ("tre.zip", Some("ZIP"), &two),
+        ("rotto.zip", Some("ZIP"), b"not a zip"),
+        ("corto", None, b"ab"),
+    ]);
+    let found = inspect_attachments(&xml, 0, 5).unwrap();
+    let heads: Vec<_> = found.iter().map(|a| a.head.as_slice()).collect();
+    assert_eq!(
+        heads,
+        [&b"%PDF-"[..], b"%PDF-", b"PK\x03\x04\x14", b"", b"ab"]
+    );
+    let infos: Vec<_> = found.into_iter().map(|a| a.info).collect();
+    assert_eq!(infos, list_attachments(&xml, 0).unwrap());
+}
+
+#[test]
+fn what_is_stored_is_not_expanded() {
+    let zip = zip_of(&[("a.pdf", b"%PDF-1.4 rest")]);
+    let mut xml = invoice_of(&[("fattura.pdf", Some("ZIP"), &zip), ("nota", None, b"ciao")]);
+    let broken =
+        "<Allegati><NomeAttachment>x</NomeAttachment><Attachment>%</Attachment></Allegati>";
+    let at = xml
+        .windows(29)
+        .position(|w| w == b"</FatturaElettronicaBody></Fa")
+        .unwrap();
+    xml.splice(at..at, broken.bytes());
+
+    let stored = stored_attachments(&xml, 0).unwrap();
+    assert_eq!(stored.len(), 3);
+    let first = stored[0].as_ref().unwrap();
+    assert_eq!(
+        (first.file_name.as_str(), &first.bytes),
+        ("fattura.zip", &zip)
+    );
+    let second = stored[1].as_ref().unwrap();
+    assert_eq!(
+        (second.file_name.as_str(), &second.bytes[..]),
+        ("nota", &b"ciao"[..])
+    );
+    assert!(matches!(stored[2], Err(AttachmentError::Decode(_))));
+}
+
+#[test]
+fn reading_within_a_limit_refuses_what_is_larger() {
+    let zip = zip_of(&[("a", &[0; 1000])]);
+    let two = zip_of(&[("a", &[1; 10]), ("b", &[2; 10])]);
+    let xml = invoice_of(&[
+        ("plain", None, &[7; 1000]),
+        ("zipped", Some("ZIP"), &zip),
+        ("many", Some("ZIP"), &two),
+    ]);
+    let size = |index, limit| read_attachment_within(&xml, 0, index, limit).map(|a| a.bytes.len());
+    for index in [0, 1] {
+        assert_eq!(size(index, 1000).unwrap(), 1000);
+        assert!(matches!(size(index, 999), Err(AttachmentError::TooLarge)));
+    }
+    assert_eq!(size(2, two.len() as u64).unwrap(), two.len());
+    assert!(matches!(
+        size(2, two.len() as u64 - 1),
+        Err(AttachmentError::TooLarge)
+    ));
+    assert!(matches!(size(3, 1000), Err(AttachmentError::NotFound)));
+}
+
+/// An invoice with these attachments: name, algorithm and content.
+fn invoice_of(attachments: &[(&str, Option<&str>, &[u8])]) -> Vec<u8> {
+    let all: Vec<String> = attachments
+        .iter()
+        .map(|(name, algorithm, data)| {
+            let algorithm = algorithm.map_or(String::new(), |a| {
+                format!("<AlgoritmoCompressione>{a}</AlgoritmoCompressione>")
+            });
+            format!(
+                "<NomeAttachment>{name}</NomeAttachment>{algorithm}<Attachment>{}</Attachment>",
+                STANDARD.encode(data)
+            )
+        })
+        .collect();
+    invoice(&all.join("</Allegati><Allegati>"))
 }
