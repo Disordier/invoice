@@ -1,0 +1,110 @@
+# Motore XSLT e foglio di stile ministeriale
+
+Deciso il 2026-12-23. Riguarda `crates/core/src/render.rs`.
+
+## Decisione
+
+1. Il motore è **`oxslt` 0.1.3**, in puro Rust, bloccato alla versione esatta in `crates/core/Cargo.toml`.
+2. Il foglio ministeriale **non è incluso** nel repository né nel programma: le condizioni del sito ne vietano la
+   ridistribuzione. `View::Ministeriale` riceve il percorso di una copia presente sul computer dell'utente.
+
+## Foglio ministeriale
+
+Pagina: https://www.fatturapa.gov.it/it/norme-e-regole/documentazione-fattura-elettronica/formato-fatturapa/
+
+File sotto `https://www.fatturapa.gov.it/export/documenti/fatturapa/v1.5/`, scaricati il 2026-12-23
+(`Last-Modified` 24 novembre 2026) solo per le prove e poi cancellati:
+
+| File | Per | SHA-256 |
+|---|---|---|
+| `Foglio_di_stile_fattura_ordinaria_ver1.2.4.xsl` | fatture ordinarie tra privati | `7b0ee0a88fddea01dcbd9b042c13fccf4f2d35c8980bdbfed80938914248b9f8` |
+| `Foglio_di_stile_fatturaPA_v1.2.4.xsl` | fatture alla pubblica amministrazione | `802b6c9e5d37f2bc1b0b2b7dc5ca5f22363239cbba49604b36a439e565b402e3` |
+| `Foglio_di_stile_VFSM10_v1.0.3.xsl` | fatture semplificate | `3108f40bd7b5ad195b295b88368bd9a2c726c217e13c2ea225d69a78a0291c6c` |
+
+Condizioni d'uso (https://www.fatturapa.gov.it/it/copyright/index.html, letta il 2026-12-23):
+
+> I contenuti delle pagine del sito non possono, né totalmente né in parte, essere copiati, riprodotti, trasferiti,
+> caricati, pubblicati o distribuiti in qualsiasi modo senza il preventivo consenso scritto del Sistema di
+> Interscambio, fatta salva la possibilità di immagazzinarli nel proprio computer o di stampare estratti delle pagine
+> di questo sito unicamente per utilizzo personale.
+
+I fogli non contengono una licenza propria. Per includerli serve il consenso scritto del Sistema di Interscambio.
+
+Ogni foglio vale per un solo tipo di fattura: applicato a un tipo diverso produce una pagina quasi vuota, senza
+errore. Chi chiama `render` deve scegliere il foglio secondo il formato della fattura.
+
+### Prove con il foglio ufficiale
+
+I test che lo richiedono sono `#[ignore]`. Dopo averlo scaricato:
+
+```
+INVOICE_MINISTERIAL_XSL=/percorso/Foglio_di_stile_fattura_ordinaria_ver1.2.4.xsl \
+  cargo test -p invoice-core --test render -- --ignored
+```
+
+Gli altri test usano un foglio sintetico, scritto da zero, con gli stessi costrutti.
+
+## Scelta del motore
+
+Requisito: eseguire i fogli ministeriali **senza modificarli**. Il piano prevedeva `xrust` e, in caso di fallimento,
+libxslt. `xrust` è stato scartato; prima di passare a libxslt sono stati provati gli altri motori in puro Rust.
+
+| Motore | Fogli ufficiali non modificati | Escape nell'HTML | Licenza | Librerie di sistema | Manutenzione (crates.io / GitHub) |
+|---|---|---|---|---|---|
+| **`oxslt` 0.1.3** | sì, 33 su 33 identici a libxslt byte per byte | corretto, testo e attributi | MIT o Apache-2.0 | nessuna | novembre 2026, un autore, 96 download |
+| `xrust` 2.5.0 | **no**, non compila | non rilevante | Apache-2.0 | nessuna | dal 2021, attivo, 58.751 download |
+| `jits-xslt-core` 1.0.0 | sì, testo identico, spazi diversi | corretto | MIT o Apache-2.0 | nessuna | dicembre 2026, un autore, 15 download |
+| `xmloom` 0.1.0 | sì, testo identico, spazi diversi | corretto | MIT | nessuna | dicembre 2026, 26 download |
+| `oxixml-xslt` 0.1.3 | sì, testo identico, spazi diversi | corretto | Apache-2.0 | nessuna | da luglio 2026, 855 download |
+| libxslt (crate `libxslt` 0.1.5) | sì (motore di riferimento, provato tramite `lxml`) | corretto | MIT | **libxml2 e libxslt** | dal 2018, 23.492 download |
+
+Nessuna licenza GPL, AGPL, LGPL o MPL nelle dipendenze di `oxslt`: `quick-xml` (MIT), `encoding_rs`
+((Apache-2.0 o MIT) e BSD-3-Clause), `memchr` (Unlicense o MIT), più le loro minori, già presenti nel progetto.
+
+**Confronto con libxslt.** Riferimento: libxslt 1.1.43 / libxml2 2.14.6, dal pacchetto Python `lxml`. Tre fogli
+ufficiali per undici XML: i sei esempi pubblicati su fatturapa.gov.it, quattro fixture del progetto e una con testo
+ostile. In più, un foglio di prova con chiavi, ordinamento, numerazione, raggruppamento, `format-number`, ricorsione:
+lì `oxslt` differisce solo per l'arrotondamento di `-1234567.895` a due decimali (`,90`, contro `,89` di libxslt; il
+valore binario è di poco oltre la metà, quindi `,90` è corretto).
+
+**Perché non `xrust`.** Rifiuta `position( )`, con lo spazio tra le parentesi: è XPath valido ed è nel foglio
+ministeriale. Inoltre il valore predefinito di un `xsl:param` non vede i parametri precedenti dello stesso template,
+e manca il serializzatore HTML (scrive `<div/>`, che nei browser è un elemento non chiuso).
+
+**Perché `oxslt` tra quelli che funzionano.**
+
+- Riproduce libxslt byte per byte: il comportamento atteso è documentato e verificabile, e passare a libxslt in futuro
+  non cambierebbe le pagine.
+- Permette di negare ogni accesso ai file (`ResourceLoader::none()`), non scrive file se non richiesto, non ha codice
+  di rete, e ha limiti di profondità, stack e tempo. `jits-xslt-core` è altrettanto chiuso ma non ha un limite di
+  tempo; `oxixml-xslt` rifiuta `format-number` su un testo non numerico, che in XSLT 1.0 dà `NaN`.
+- Nessun codice `unsafe` (`forbid(unsafe_code)`), nessun `build.rs`.
+
+**Perché non libxslt.** Il crate `libxslt` si appoggia a librerie di sistema. Qui non sono installabili, quindi non è
+stato compilato. Per un eseguibile autonomo sui tre sistemi andrebbero inclusi e compilati i sorgenti C di libxml2 e
+libxslt. Resta l'alternativa se `oxslt` venisse abbandonato.
+
+## Rischi
+
+- **`oxslt` è giovane**: poche settimane di vita, un solo autore, dichiarato "early" dal suo README. Mitigazioni:
+  versione esatta, motore usato solo in `render.rs`, comportamento uguale a libxslt. Prima di aggiornarlo, rieseguire
+  i test compresi quelli `--ignored`.
+- **Note di licenza**: `oxslt` riprende parti di libxml2, libxslt e libexslt (MIT). I pacchetti distribuiti devono
+  riportare il suo `THIRD-PARTY-NOTICES.md`.
+- **Memoria**: il tempo è limitato a 20 secondi, la memoria no. Un foglio personalizzato ostile può consumarne molta.
+
+## Limiti applicati ai fogli
+
+Nessuna lettura di file (`document()`, `xsl:include`, `xsl:import`, DTD esterne), nessuna scrittura, nessuna rete.
+Un foglio personalizzato deve quindi stare in un solo file. L'output è sempre UTF-8.
+
+## Verifica sui tre sistemi
+
+Provato **solo su Linux x86_64**. **Windows e macOS non sono verificati**: il repository non ha ancora un remoto e la CI
+non è mai stata eseguita. Al primo push controllare, su `windows-latest` e `macos-latest`:
+
+1. che `cargo test --workspace` compili `oxslt` senza installare nulla (`ci.yml` non è stato modificato);
+2. `ricorsione_infinita`: il thread ha 256 MiB di stack e il motore deve fermarsi con un errore, non far cadere il
+   processo;
+3. `foglio_non_legge_file` e `foglio_non_scrive_file`, che usano percorsi del sistema;
+4. a mano, i test `--ignored` con il foglio ufficiale.

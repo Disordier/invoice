@@ -98,13 +98,22 @@ pub fn extract_body(xml: &[u8], body_index: u32) -> Result<Vec<u8>, ParseError> 
     }
     kept.push_str(&text[copied..]);
 
-    let content = match kept.strip_prefix("<?xml ") {
-        Some(rest) => rest
-            .split_once("?>")
-            .map_or(kept.as_str(), |(_, after)| after),
-        None => &kept,
+    Ok(with_utf8_declaration(&kept))
+}
+
+/// Returns the whole invoice re-encoded as UTF-8.
+pub(crate) fn to_utf8(xml: &[u8]) -> Result<Vec<u8>, ParseError> {
+    let text = decode(xml)?;
+    format_of(&parse_document(&text)?)?;
+    Ok(with_utf8_declaration(&text))
+}
+
+fn with_utf8_declaration(text: &str) -> Vec<u8> {
+    let content = match text.strip_prefix("<?xml ") {
+        Some(rest) => rest.split_once("?>").map_or(text, |(_, after)| after),
+        None => text,
     };
-    Ok(format!(r#"<?xml version="1.0" encoding="UTF-8"?>{content}"#).into_bytes())
+    format!(r#"<?xml version="1.0" encoding="UTF-8"?>{content}"#).into_bytes()
 }
 
 /// Decodes according to the BOM or, failing that, the XML declaration.

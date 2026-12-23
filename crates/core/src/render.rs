@@ -1,0 +1,155 @@
+//! Turns an invoice into HTML with an XSLT 1.0 stylesheet.
+//!
+//! The engine choice is explained in `docs/decisions/xslt-engine.md`. Nothing
+//! outside this file knows which engine is used.
+
+use std::path::{Path, PathBuf};
+use std::time::Duration;
+
+use oxslt::catalog::ResourceLoader;
+use oxslt::parse::{ParseOptions, parse};
+use oxslt::serialize::serialize;
+use oxslt::tree::NamePool;
+use oxslt::xslt::compile::{StylesheetError, compile_with};
+use oxslt::xslt::exec::{Limits, Transform};
+use oxslt::xslt::ir::Stylesheet;
+
+use crate::parse::{ParseError, extract_body, to_utf8};
+
+/// Recursive templates run on a thread of their own, so that their depth does
+/// not depend on the caller's stack.
+const STACK: usize = 256 << 20;
+/// Past this the engine stops with an error instead of overflowing.
+const STACK_LIMIT: usize = STACK / 8 * 7;
+/// Far above any real invoice; stops a custom stylesheet that never ends.
+const TIMEOUT: Duration = Duration::from_secs(20);
+
+/// The stylesheet to show an invoice with.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum View {
+    Semplificata,
+    Completa,
+    /// The official stylesheet, read from this path: its terms of use do not
+    /// allow shipping it with the program.
+    Ministeriale(PathBuf),
+    /// A stylesheet supplied by the user.
+    Custom(PathBuf),
+}
+
+/// Why an invoice could not be rendered.
+#[derive(Debug, thiserror::Error)]
+pub enum RenderError {
+    #[error("foglio di stile {0}")]
+    Stylesheet(String),
+    #[error("trasformazione non riuscita: {0}")]
+    Transform(String),
+    #[error(transparent)]
+    Parse(#[from] ParseError),
+}
+
+/// Renders the whole file or, with `body_index`, only that invoice of a batch.
+///
+/// The stylesheet cannot read or write files, nor use the network.
+pub fn render(xml: &[u8], body_index: Option<u32>, view: &View) -> Result<String, RenderError> {
+    let xml = match body_index {
+        Some(index) => extract_body(xml, index)?,
+        None => to_utf8(xml)?,
+    };
+    let stylesheet = match view {
+        View::Semplificata | View::Completa => {
+            return Err(RenderError::Stylesheet("non disponibile".into()));
+        }
+        View::Ministeriale(path) | View::Custom(path) => std::fs::read(path)
+            .map_err(|_| RenderError::Stylesheet("non leggibile dal disco".into()))?,
+    };
+    on_engine_thread(|| transform(&xml, &stylesheet))
+}
+
+/// Checks that a stylesheet can be used, without running it.
+pub fn validate_stylesheet(xsl: &[u8]) -> Result<(), RenderError> {
+    on_engine_thread(|| compile(xsl, &mut NamePool::new(), &ResourceLoader::none()).map(|_| ()))
+}
+
+fn on_engine_thread<T: Send>(
+    work: impl FnOnce() -> Result<T, RenderError> + Send,
+) -> Result<T, RenderError> {
+    let failed = || RenderError::Transform("errore interno del motore XSLT".into());
+    std::thread::scope(|scope| {
+        std::thread::Builder::new()
+            .name("xslt".into())
+            .stack_size(STACK)
+            .spawn_scoped(scope, work)
+            .map_err(|_| failed())?
+            .join()
+            .map_err(|_| failed())?
+    })
+}
+
+fn transform(xml: &[u8], xsl: &[u8]) -> Result<String, RenderError> {
+    // The engine's own messages are in English and may quote the invoice.
+    let failed =
+        || RenderError::Transform("il foglio di stile non è applicabile a questa fattura".into());
+
+    let names = &mut NamePool::new();
+    let loader = ResourceLoader::none();
+    let stylesheet = compile(xsl, names, &loader)?;
+    let options = parse_options(xml);
+    let source = parse(xml, names, &options).map_err(|_| failed())?;
+    let limits = Limits {
+        timeout: Some(TIMEOUT),
+        stack: Some(STACK_LIMIT),
+        ..Limits::default()
+    };
+    let result = Transform::run(
+        &stylesheet,
+        names,
+        &loader,
+        &options,
+        source,
+        Vec::new(),
+        limits,
+        &mut std::io::sink(),
+    )
+    .map_err(|_| failed())?;
+    String::from_utf8(serialize(result, names, &stylesheet.output)).map_err(|_| failed())
+}
+
+fn compile(
+    xsl: &[u8],
+    names: &mut NamePool,
+    loader: &ResourceLoader,
+) -> Result<Stylesheet, RenderError> {
+    let invalid = |why: String| RenderError::Stylesheet(format!("non valido: {why}"));
+
+    let options = parse_options(xsl);
+    let document = parse(xsl, names, &options)
+        .map_err(|error| invalid(format!("XML non valido alla riga {}", error.line)))?;
+    let mut stylesheet = compile_with(
+        &document,
+        Path::new(""),
+        names,
+        loader,
+        &options,
+        &mut Vec::new(),
+    )
+    .map_err(|error| match error {
+        StylesheetError::Compile(errors) if !errors.is_empty() => {
+            invalid(format!("errore XSLT alla riga {}", errors[0].location.line))
+        }
+        _ => invalid("errore XSLT".into()),
+    })?;
+    // The result is a `String`, whatever encoding the stylesheet asks for.
+    stylesheet.output.encoding = Some("UTF-8".into());
+    Ok(stylesheet)
+}
+
+fn parse_options(content: &[u8]) -> ParseOptions {
+    let defaults = ParseOptions::default();
+    ParseOptions {
+        // Attachments can exceed the default. The content is already in memory.
+        max_text: defaults.max_text.max(content.len()),
+        load_dtd: false,
+        dtd_attributes: false,
+        ..defaults
+    }
+}
