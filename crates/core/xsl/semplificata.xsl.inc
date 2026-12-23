@@ -39,9 +39,31 @@
     </xsl:call-template>
   </xsl:template>
 
-  <xsl:template name="line-details">
-    <xsl:call-template name="article-codes"/>
+  <!-- The article codes take the place of the line number, when any line has one. -->
+  <xsl:template name="line-lead-head">
+    <xsl:param name="lines"/>
+    <xsl:if test="$lines/*[local-name()='CodiceArticolo'][normalize-space()]"><th>Codice articolo</th></xsl:if>
   </xsl:template>
+
+  <xsl:template name="line-lead-cell">
+    <xsl:param name="lines"/>
+    <xsl:if test="$lines/*[local-name()='CodiceArticolo'][normalize-space()]">
+      <td class="codici">
+        <xsl:for-each select="*[local-name()='CodiceArticolo'][normalize-space()]">
+          <xsl:variable name="type" select="*[local-name()='CodiceTipo'][normalize-space()]"/>
+          <div>
+            <xsl:if test="$type">
+              <span class="etichetta"><xsl:apply-templates select="$type" mode="value"/></span>
+              <xsl:text> </xsl:text>
+            </xsl:if>
+            <span><xsl:apply-templates select="*[local-name()='CodiceValore']" mode="value"/></span>
+          </div>
+        </xsl:for-each>
+      </td>
+    </xsl:if>
+  </xsl:template>
+
+  <xsl:template name="line-details"/>
 
   <xsl:template name="vat-details">
     <xsl:call-template name="inline">

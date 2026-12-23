@@ -138,7 +138,33 @@
     </xsl:for-each>
   </xsl:template>
 
+  <xsl:template name="line-lead-head">
+    <th>N.</th>
+  </xsl:template>
+
+  <xsl:template name="line-lead-cell">
+    <td><xsl:apply-templates select="*[local-name()='NumeroLinea']" mode="value"/></td>
+  </xsl:template>
+
+  <xsl:template name="article-codes">
+    <xsl:for-each select="*[local-name()='CodiceArticolo'][normalize-space()]">
+      <xsl:variable name="type" select="*[local-name()='CodiceTipo'][normalize-space()]"/>
+      <div class="nota">
+        <span class="etichetta">
+          <xsl:text>Codice articolo</xsl:text>
+          <xsl:if test="$type"> (<xsl:apply-templates select="$type" mode="value"/>)</xsl:if>
+          <xsl:text>:</xsl:text>
+        </span>
+        <xsl:text> </xsl:text>
+        <span><xsl:apply-templates select="*[local-name()='CodiceValore']" mode="value"/></span>
+      </div>
+    </xsl:for-each>
+  </xsl:template>
+
   <xsl:template name="line-details">
+    <xsl:call-template name="inline">
+      <xsl:with-param name="nodes" select="*[local-name()='Natura']"/>
+    </xsl:call-template>
     <xsl:variable name="data" select="*[local-name()='AltriDatiGestionali'][normalize-space()]"/>
     <xsl:call-template name="article-codes"/>
     <xsl:call-template name="inline">

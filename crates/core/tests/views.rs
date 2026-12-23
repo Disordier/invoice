@@ -148,6 +148,26 @@ fn semplificata_essenziale() {
     }
 }
 
+/// The article codes replace the line number; the VAT nature stays in the summary.
+#[test]
+fn semplificata_righe() {
+    let h = r("completa_tutti_i_campi.xml", View::Semplificata);
+    let lines = h.split_once(r#"class="righe""#).unwrap().1;
+    let lines = lines.split_once("</section>").unwrap().0;
+    assert!(!lines.contains("<th>N.</th>"));
+    assert!(lines.contains("<th>Codice articolo</th><th>Descrizione</th>"));
+    assert!(lines.contains(r#"<span class="etichetta">EAN</span> <span>8001234567890</span>"#));
+    assert!(lines.contains("ART-9"));
+    assert!(!lines.contains("N2.2"));
+    assert!(h.contains("N2.2 – Non soggette - altri casi"));
+
+    // No line has a code: no column.
+    let h = r("ordinaria.xml", View::Semplificata);
+    assert!(!h.contains("Codice articolo"));
+    assert!(h.contains("<tr><th>Descrizione</th>"));
+    assert!(r("ordinaria.xml", View::Completa).contains("<th>N.</th>"));
+}
+
 #[test]
 fn completa_ha_tutto() {
     let xml = fixture("completa_tutti_i_campi.xml");

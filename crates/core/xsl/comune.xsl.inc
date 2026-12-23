@@ -186,7 +186,7 @@
         <table>
           <thead>
             <tr>
-              <th>N.</th>
+              <xsl:call-template name="line-lead-head"><xsl:with-param name="lines" select="$lines"/></xsl:call-template>
               <th>Descrizione</th>
               <xsl:if test="$quantity"><th class="num">Quantità</th></xsl:if>
               <xsl:if test="$unit"><th>U.M.</th></xsl:if>
@@ -199,7 +199,7 @@
           <tbody>
             <xsl:for-each select="$lines">
               <tr>
-                <td><xsl:apply-templates select="*[local-name()='NumeroLinea']" mode="value"/></td>
+                <xsl:call-template name="line-lead-cell"><xsl:with-param name="lines" select="$lines"/></xsl:call-template>
                 <td class="descrizione"><xsl:call-template name="line-description"/></td>
                 <xsl:if test="$quantity">
                   <td class="num"><xsl:apply-templates select="*[local-name()='Quantita']" mode="value"/></td>
@@ -255,9 +255,6 @@
 
   <xsl:template name="line-description">
     <xsl:apply-templates select="*[local-name()='Descrizione']" mode="value"/>
-    <xsl:call-template name="inline">
-      <xsl:with-param name="nodes" select="*[local-name()='Natura']"/>
-    </xsl:call-template>
     <xsl:call-template name="line-details"/>
   </xsl:template>
 
@@ -445,21 +442,6 @@
         </table>
       </section>
     </xsl:if>
-  </xsl:template>
-
-  <xsl:template name="article-codes">
-    <xsl:for-each select="*[local-name()='CodiceArticolo'][normalize-space()]">
-      <xsl:variable name="type" select="*[local-name()='CodiceTipo'][normalize-space()]"/>
-      <div class="nota">
-        <span class="etichetta">
-          <xsl:text>Codice articolo</xsl:text>
-          <xsl:if test="$type"> (<xsl:apply-templates select="$type" mode="value"/>)</xsl:if>
-          <xsl:text>:</xsl:text>
-        </span>
-        <xsl:text> </xsl:text>
-        <span><xsl:apply-templates select="*[local-name()='CodiceValore']" mode="value"/></span>
-      </div>
-    </xsl:for-each>
   </xsl:template>
 
   <xsl:template name="due-date">
