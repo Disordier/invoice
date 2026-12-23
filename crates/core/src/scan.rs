@@ -98,7 +98,7 @@ fn scan_with(
     let mut rows = 0;
     for (position, candidate) in candidates.iter().enumerate() {
         let previous = known.remove(&candidate.relative);
-        if let Some(record) = read_file(candidate, previous, read, &mut report) {
+        if let Some(record) = read_file(root, candidate, previous, read, &mut report) {
             rows += 1 + record.invoices.len();
             pending.push(record);
         }
@@ -123,23 +123,27 @@ fn scan_with(
             .filter(|path| !unlisted.iter().any(|dir| Path::new(path).starts_with(dir)))
             .collect();
         writer.write(&removed, |path| index.remove(path))?;
-        report.removed = removed.len() as u64;
+        report.removed += removed.len() as u64;
     }
     Ok(report)
 }
 
-/// Records what was read of a file. If it has been removed meanwhile its content
-/// is not written back: who removed it may already have made the index forget
-/// it. To be called in a transaction.
+/// Records what was read of a file. If it has been removed meanwhile it is
+/// forgotten instead: who removed it may already have made the index do so, and
+/// what was read must not come back. To be called in a transaction.
 fn save(root: &Path, index: &Index, record: &FileRecord) -> Result<(), IndexError> {
-    let gone = record.content_hash.is_some()
-        && fs::symlink_metadata(root.join(&record.path))
-            .is_err_and(|error| error.kind() == ErrorKind::NotFound);
-    if gone {
+    if gone(root, &root.join(&record.path)) {
         index.remove(&record.path)
     } else {
         index.save(record)
     }
+}
+
+/// Whether a file of the folder has been removed. Not so if the folder cannot
+/// be listed: an unplugged drive too makes its files look removed.
+fn gone(root: &Path, path: &Path) -> bool {
+    fs::symlink_metadata(path).is_err_and(|error| error.kind() == ErrorKind::NotFound)
+        && fs::read_dir(root).is_ok()
 }
 
 /// Writes in short transactions, leaving room between them for other users of
@@ -191,8 +195,8 @@ impl Writer<'_> {
 }
 
 /// The files to index, in a stable order, and the entries that could not be
-/// listed. Symbolic links are not followed, and the folders of the trash that a
-/// drive keeps at its root are not looked into.
+/// listed. Symbolic links are not followed, and the folders of a trash are not
+/// looked into.
 fn list(root: &Path, report: &mut ScanReport) -> (Vec<Candidate>, Vec<PathBuf>) {
     let mut candidates = Vec::new();
     let mut unlisted = Vec::new();
@@ -226,8 +230,16 @@ fn list(root: &Path, report: &mut ScanReport) -> (Vec<Candidate>, Vec<PathBuf>) 
     (candidates, unlisted)
 }
 
-/// Whether this is where a drive keeps what was thrown away: `$RECYCLE.BIN` on
-/// Windows, `.Trashes` on macOS, `.Trash` and `.Trash-<uid>` elsewhere.
+/// Whether this is a folder where what was thrown away is kept. Those, and no
+/// others, are:
+///
+/// - `$RECYCLE.BIN`, in any case (Windows);
+/// - `.Trashes` (volumes of macOS);
+/// - `.Trash`, and `.Trash-` followed by digits only (drives, freedesktop);
+/// - `Trash` with both a folder `files` and a folder `info` in it, wherever it
+///   is: the trash of the user, as `.local/share/Trash` (freedesktop).
+///
+/// A folder of the user whose name only begins or looks like these is read.
 fn is_trash(entry: &DirEntry) -> bool {
     let Some(name) = entry.file_name().to_str() else {
         return false;
@@ -235,10 +247,17 @@ fn is_trash(entry: &DirEntry) -> bool {
     let of_a_user = name
         .strip_prefix(".Trash-")
         .is_some_and(|uid| !uid.is_empty() && uid.bytes().all(|byte| byte.is_ascii_digit()));
+    let of_the_user = || {
+        name == "Trash"
+            && ["files", "info"]
+                .iter()
+                .all(|part| entry.path().join(part).is_dir())
+    };
     entry.file_type().is_dir()
         && (of_a_user
             || matches!(name, ".Trash" | ".Trashes")
-            || name.eq_ignore_ascii_case("$RECYCLE.BIN"))
+            || name.eq_ignore_ascii_case("$RECYCLE.BIN")
+            || of_the_user())
 }
 
 fn has_known_extension(path: &Path) -> bool {
@@ -256,6 +275,7 @@ fn slash_separated(path: &Path) -> Option<String> {
 /// Reads one file; `None` if it has not changed since it was last read.
 /// `previous` is `None` for a new path.
 fn read_file(
+    root: &Path,
     candidate: &Candidate,
     previous: Option<Option<Stamp>>,
     read: Reader,
@@ -285,6 +305,11 @@ fn read_file(
             (_, Some(_)) => report.updated += 1,
             (_, None) => report.added += 1,
         },
+        // It was removed after it was listed: there is nothing wrong to tell.
+        // The record, without content, makes `save` forget what was known.
+        Err(_) if gone(root, &candidate.path) => {
+            report.removed += u64::from(previous.is_some());
+        }
         Err(message) => {
             report
                 .errors

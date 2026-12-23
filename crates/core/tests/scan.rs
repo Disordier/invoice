@@ -491,16 +491,50 @@ fn file_sparito_durante_la_scansione() {
         Continue(())
     })
     .unwrap();
-    assert_eq!(r.added, 1);
-    assert_eq!(
-        r.errors,
-        [(
-            PathBuf::from("b.xml"),
-            "Impossibile leggere il file.".into()
-        )]
-    );
-    assert_eq!(env.scan().removed, 1);
+    // It is simply gone: there is nothing wrong to tell.
+    assert_eq!((r.added, r.removed, r.errors), (1, 0, vec![]));
+    assert_eq!(env.ix.errors().unwrap(), []);
+    assert_eq!(env.scan().removed, 0);
     assert_eq!(env.count(), 1);
+}
+
+/// Like the previous one, for a file that was in the index already.
+#[test]
+fn file_noto_sparito_durante_la_scansione() {
+    let env = Env::new();
+    env.add("a.xml", "ordinaria.xml");
+    env.add("b.xml", "lotto.xml");
+    env.scan();
+    env.write("a.xml", &ordinaria_numbered("1/A"));
+    env.write("b.xml", &ordinaria_numbered("2/B"));
+    let b = env.path("b.xml");
+    let r = scan(env.root.path(), &env.ix, &mut |p| {
+        if p.done == 1 {
+            fs::remove_file(&b).unwrap();
+        }
+        Continue(())
+    })
+    .unwrap();
+    assert_eq!((r.updated, r.removed, r.errors), (1, 1, vec![]));
+    assert_eq!(env.ix.errors().unwrap(), []);
+    assert_eq!(env.count(), 1);
+}
+
+/// An unplugged drive makes its files look removed: that is still told.
+#[test]
+fn cartella_sparita_durante_la_scansione() {
+    let env = Env::new();
+    env.add("a.xml", "ordinaria.xml");
+    env.add("b.xml", "lotto.xml");
+    let root = env.root.path();
+    let r = scan(root, &env.ix, &mut |p| {
+        if p.done == 1 {
+            fs::remove_dir_all(root).unwrap();
+        }
+        Continue(())
+    })
+    .unwrap();
+    assert_eq!(r.errors.len(), 1);
 }
 
 #[cfg(unix)]
@@ -795,21 +829,48 @@ fn troppi_elementi_xml() {
 #[test]
 fn le_cartelle_del_cestino_non_si_leggono() {
     let env = Env::new();
-    // What the system keeps in the trash of a drive that is the working folder.
+    // What the system keeps in the trash of a drive, or of the user.
     for trashed in [
         ".Trash-1000/files/a.xml",
         ".Trash/1000/files/b.xml",
         ".Trashes/501/c.xml",
         "$RECYCLE.BIN/S-1-5-21/$R1.xml",
-        "sub/.Trash-1000/files/d.xml",
+        "altro/$Recycle.Bin/S-1-5-21/$R2.xml",
+        "sub/.Trash-0/files/d.xml",
+        // The one of the user, in the home folder.
+        ".local/share/Trash/files/e.xml",
     ] {
         env.write(trashed, &ordinaria_numbered(trashed));
     }
-    // Folders of the user, however their names look.
-    env.write("Trash/e.xml", &ordinaria_numbered("e"));
-    env.write(".Trash-vecchie/f.xml", &ordinaria_numbered("f"));
-    let report = env.scan();
-    assert_eq!((report.added, env.count()), (2, 2));
+    env.write(".local/share/Trash/info/e.xml.trashinfo", b"[Trash Info]");
+    env.scan();
+    assert_eq!(env.count(), 0);
+}
+
+#[test]
+fn le_cartelle_che_solo_somigliano_al_cestino_si_leggono() {
+    let env = Env::new();
+    let kept = [
+        ".Trash-/a.xml",
+        ".Trash-12a/a.xml",
+        ".Trash vecchio/a.xml",
+        ".Trashed/a.xml",
+        ".trash/a.xml",
+        "Trash/a.xml",
+        // Only one of the two folders that make a trash, or a file for one.
+        "solo-files/Trash/files/a.xml",
+        "solo-info/Trash/info/a.xml",
+        "con-un-file/Trash/files/a.xml",
+        "altro-nome/trash/files/a.xml",
+        "altro-nome/trash/info/a.xml",
+        "$RECYCLE.BIN-copia/a.xml",
+    ];
+    for path in kept {
+        env.write(path, &ordinaria_numbered(path));
+    }
+    env.write("con-un-file/Trash/info", b"non una cartella");
+    env.scan();
+    assert_eq!(env.count(), kept.len() as u64);
 }
 
 #[test]
