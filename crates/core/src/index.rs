@@ -4,6 +4,7 @@
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::time::Duration;
 
 use chrono::Datelike;
@@ -433,12 +434,12 @@ fn migrate(connection: &Connection) -> rusqlite::Result<()> {
 
 /// A row made of `ROW_COLUMNS`.
 fn read_row(row: &rusqlite::Row) -> rusqlite::Result<Row> {
-    let party = |first: usize| -> rusqlite::Result<Party> {
-        Ok(Party {
+    let party = |first: usize| -> rusqlite::Result<Arc<Party>> {
+        Ok(Arc::new(Party {
             name: row.get(first)?,
             vat_id: row.get(first + 1)?,
             tax_code: row.get(first + 2)?,
-        })
+        }))
     };
     let path: Option<String> = row.get(1)?;
     let format = match row.get::<_, String>(4)?.as_str() {
@@ -514,7 +515,7 @@ fn party_id(party: &Party) -> String {
 
 /// What the text filter looks into, in lower case.
 fn search_text(invoice: &InvoiceSummary) -> String {
-    let parties = [&invoice.supplier, &invoice.customer];
+    let parties = [&*invoice.supplier, &*invoice.customer];
     let mut parts = vec![invoice.number.as_str()];
     for party in parties {
         parts.push(&party.name);

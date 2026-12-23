@@ -419,3 +419,43 @@ fn nome_non_utf8() {
     assert_eq!((r.added, r.errors.len()), (0, 1));
     assert_eq!(env.count(), 0);
 }
+
+/// 1 MB that used to take 10 GB of memory and of index.
+#[test]
+fn file_ostile_non_blocca_la_cartella() {
+    let env = Env::new();
+    env.add("a.xml", "ordinaria.xml");
+    env.add("z.xml", "lotto.xml");
+    let hostile = format!(
+        "<FatturaElettronica><FatturaElettronicaHeader><CedentePrestatore><DatiAnagrafici>\
+         <Anagrafica><Denominazione>{}</Denominazione></Anagrafica></DatiAnagrafici>\
+         </CedentePrestatore></FatturaElettronicaHeader>{}</FatturaElettronica>",
+        "A".repeat(500_000),
+        "<FatturaElettronicaBody/>".repeat(20_000)
+    );
+    env.write("ostile.xml", hostile.as_bytes());
+
+    let r = env.scan();
+    assert_eq!(r.added, 2);
+    let message = "il file contiene più di 10.000 fatture".to_owned();
+    assert_eq!(r.errors, [(PathBuf::from("ostile.xml"), message)]);
+    assert_eq!(env.count(), 4);
+
+    let r = env.scan();
+    assert_eq!((r.unchanged, r.errors.len()), (3, 0));
+    assert_eq!(env.count(), 4);
+}
+
+#[test]
+fn nome_lungo_troncato_e_ancora_trovato() {
+    let env = Env::new();
+    let name = format!("PRIMA SECONDA {}", "x".repeat(4_986));
+    let xml = String::from_utf8(fx("ordinaria.xml")).unwrap();
+    env.write("a.xml", xml.replace("ALFA SRL", &name).as_bytes());
+    assert_eq!(env.scan().added, 1);
+
+    let stored = &env.column("SELECT supplier_name FROM invoices")[0];
+    assert_eq!(stored.chars().count(), 1_000);
+    assert!(stored.ends_with("x…"));
+    assert_eq!(env.text("seconda prima"), 1);
+}

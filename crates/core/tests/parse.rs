@@ -218,3 +218,75 @@ fn extract_indice_inesistente() {
         Err(ParseError::Malformed(_))
     ));
 }
+
+#[test]
+fn testi_lunghi_troncati() {
+    let name = format!("ALFA {}", "x".repeat(4_995));
+    let s = &parse_summaries(&ordinaria_with("ALFA SRL", &name)).unwrap()[0];
+    assert_eq!(s.supplier.name.chars().count(), 1_000);
+    assert_eq!(s.supplier.name, format!("ALFA {}…", "x".repeat(994)));
+
+    // Exactly the limit: nothing is cut.
+    let name = "y".repeat(1_000);
+    let s = &parse_summaries(&ordinaria_with("ALFA SRL", &name)).unwrap()[0];
+    assert_eq!(s.supplier.name, name);
+
+    let causale = "z".repeat(5_000);
+    let s = &parse_summaries(&ordinaria_with("Prima", &causale)).unwrap()[0];
+    let found = s.causale.as_deref().unwrap();
+    assert_eq!(found, format!("{}…", "z".repeat(3_999)));
+}
+
+#[test]
+fn ogni_testo_del_riepilogo_ha_un_limite() {
+    let long = "9".repeat(3_000);
+    for from in ["TD01", "42/A", "01234567890", "RSSMRA80A01H501U", "ROSSI"] {
+        let s = &parse_summaries(&ordinaria_with(from, &long)).unwrap()[0];
+        let texts = [
+            Some(&s.doc_type),
+            Some(&s.number),
+            Some(&s.supplier.name),
+            s.supplier.vat_id.as_ref(),
+            Some(&s.customer.name),
+            s.customer.tax_code.as_ref(),
+        ];
+        let longest = texts.into_iter().flatten().map(|t| t.chars().count()).max();
+        assert_eq!(longest, Some(1_000), "{from}");
+    }
+}
+
+#[test]
+fn troncamento_tra_caratteri_di_piu_byte() {
+    for c in ["è", "€", "𝄞"] {
+        let name = c.repeat(1_500);
+        let s = &parse_summaries(&ordinaria_with("ALFA SRL", &name)).unwrap()[0];
+        assert_eq!(s.supplier.name, format!("{}…", c.repeat(999)));
+    }
+}
+
+/// A file with a long supplier name and many empty bodies.
+fn many_bodies(name_length: usize, bodies: usize) -> Vec<u8> {
+    format!(
+        "<FatturaElettronica><FatturaElettronicaHeader><CedentePrestatore><DatiAnagrafici>\
+         <Anagrafica><Denominazione>{}</Denominazione></Anagrafica></DatiAnagrafici>\
+         </CedentePrestatore></FatturaElettronicaHeader>{}</FatturaElettronica>",
+        "A".repeat(name_length),
+        "<FatturaElettronicaBody/>".repeat(bodies)
+    )
+    .into_bytes()
+}
+
+#[test]
+fn numero_massimo_di_fatture_per_file() {
+    let v = parse_summaries(&many_bodies(500_000, 10_000)).unwrap();
+    assert_eq!(v.len(), 10_000);
+    assert_eq!(v[9_999].supplier.name.chars().count(), 1_000);
+    // One name for all, not a copy for each.
+    assert!(std::ptr::eq(
+        v[0].supplier.name.as_str(),
+        v[9_999].supplier.name.as_str()
+    ));
+
+    let error = parse_summaries(&many_bodies(10, 10_001)).unwrap_err();
+    assert_eq!(error.to_string(), "il file contiene più di 10.000 fatture");
+}

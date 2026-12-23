@@ -2,6 +2,7 @@
 //! prefix is accepted.
 
 use std::borrow::Cow;
+use std::sync::Arc;
 
 use chrono::NaiveDate;
 use encoding_rs::{Encoding, UTF_8};
@@ -12,6 +13,13 @@ use crate::model::{DocFormat, InvoiceSummary, Party};
 const XMLDSIG_NS: &str = "http://www.w3.org/2000/09/xmldsig#";
 pub(crate) const BODY: &str = "FatturaElettronicaBody";
 
+/// Limits on what one file can put in memory and in the index: header data is
+/// repeated for every body, so their product matters.
+const MAX_BODIES: usize = 10_000;
+/// In characters, for every text of a summary but `causale`.
+const MAX_TEXT: usize = 1_000;
+const MAX_CAUSALE: usize = 4_000;
+
 /// Why a file could not be read as an invoice.
 #[derive(Debug, thiserror::Error)]
 pub enum ParseError {
@@ -20,6 +28,8 @@ pub enum ParseError {
     NotAnInvoice,
     #[error("fattura non leggibile: {0}")]
     Malformed(String),
+    #[error("il file contiene più di 10.000 fatture")]
+    TooManyInvoices,
     /// Content refused for safety reasons.
     #[error("contenuto non ammesso: {0}")]
     Forbidden(String),
@@ -33,13 +43,17 @@ pub fn parse_summaries(xml: &[u8]) -> Result<Vec<InvoiceSummary>, ParseError> {
     let root = doc.root_element();
 
     let header = child(root, "FatturaElettronicaHeader");
-    let supplier = party(header.and_then(|h| child(h, "CedentePrestatore")));
-    let customer = party(header.and_then(|h| child(h, "CessionarioCommittente")));
+    let party_at = |name| Arc::new(party(header.and_then(|h| child(h, name))));
+    let supplier = party_at("CedentePrestatore");
+    let customer = party_at("CessionarioCommittente");
     let has_xmldsig = root
         .descendants()
         .any(|n| n.has_tag_name((XMLDSIG_NS, "Signature")));
 
-    let bodies: Vec<_> = children(root, BODY).collect();
+    let bodies: Vec<_> = children(root, BODY).take(MAX_BODIES + 1).collect();
+    if bodies.len() > MAX_BODIES {
+        return Err(ParseError::TooManyInvoices);
+    }
     if bodies.is_empty() {
         return Err(ParseError::Malformed(format!("manca {BODY}")));
     }
@@ -51,7 +65,9 @@ pub fn parse_summaries(xml: &[u8]) -> Result<Vec<InvoiceSummary>, ParseError> {
         .map(|(body, body_index)| {
             let general =
                 child(body, "DatiGenerali").and_then(|n| child(n, "DatiGeneraliDocumento"));
-            let field = |name| text_of(general.and_then(|g| child(g, name)));
+            let field = |name| {
+                text_of(general.and_then(|g| child(g, name))).map(|text| shortened(text, MAX_TEXT))
+            };
             let causale: Vec<String> = general
                 .into_iter()
                 .flat_map(|g| children(g, "Causale"))
@@ -65,9 +81,9 @@ pub fn parse_summaries(xml: &[u8]) -> Result<Vec<InvoiceSummary>, ParseError> {
                 doc_type: field("TipoDocumento").unwrap_or_default(),
                 number: field("Numero").unwrap_or_default(),
                 date: field("Data").and_then(|d| parse_date(&d)),
-                supplier: supplier.clone(),
-                customer: customer.clone(),
-                causale: (!causale.is_empty()).then(|| causale.join(" ")),
+                supplier: Arc::clone(&supplier),
+                customer: Arc::clone(&customer),
+                causale: (!causale.is_empty()).then(|| shortened(causale.join(" "), MAX_CAUSALE)),
                 attachment_count: children(body, "Allegati").count() as u32,
                 has_xmldsig,
             }
@@ -205,11 +221,24 @@ fn party(node: Option<Node>) -> Party {
     let vat = ids.and_then(|i| child(i, "IdFiscaleIVA"));
     let vat_part = |name| text_of(vat.and_then(|v| child(v, name)));
 
+    let vat_id = vat_part("IdCodice").map(|code| vat_part("IdPaese").unwrap_or_default() + &code);
+    let tax_code = text_of(ids.and_then(|i| child(i, "CodiceFiscale")));
+
     Party {
-        name,
-        vat_id: vat_part("IdCodice").map(|code| vat_part("IdPaese").unwrap_or_default() + &code),
-        tax_code: text_of(ids.and_then(|i| child(i, "CodiceFiscale"))),
+        name: shortened(name, MAX_TEXT),
+        vat_id: vat_id.map(|id| shortened(id, MAX_TEXT)),
+        tax_code: tax_code.map(|code| shortened(code, MAX_TEXT)),
     }
+}
+
+/// `text` itself if it has at most `max` characters, otherwise its beginning
+/// and an ellipsis, `max` characters in all.
+fn shortened(text: String, max: usize) -> String {
+    if text.chars().nth(max).is_none() {
+        return text;
+    }
+    // A new string: truncating would keep the memory of the whole.
+    text.chars().take(max - 1).chain(['…']).collect()
 }
 
 /// Accepts an `xs:date`, which may carry a time zone.

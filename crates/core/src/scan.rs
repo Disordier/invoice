@@ -9,6 +9,7 @@ use sha2::{Digest, Sha256};
 use walkdir::WalkDir;
 
 use crate::index::{FileRecord, FileStatus, Index, IndexError, Stamp};
+use crate::input::{ReadError, read_invoice_file};
 use crate::parse::{ParseError, parse_summaries};
 use crate::unwrap::unwrap_file;
 
@@ -58,6 +59,18 @@ pub fn scan(
     index: &Index,
     on_progress: &mut dyn FnMut(ScanProgress) -> ControlFlow<()>,
 ) -> Result<ScanReport, IndexError> {
+    scan_with(root, index, &read_invoice_file, on_progress)
+}
+
+/// How the content of a file is obtained; the tests lower the size limit.
+type Reader<'a> = &'a dyn Fn(&Path) -> Result<Vec<u8>, ReadError>;
+
+fn scan_with(
+    root: &Path,
+    index: &Index,
+    read: Reader,
+    on_progress: &mut dyn FnMut(ScanProgress) -> ControlFlow<()>,
+) -> Result<ScanReport, IndexError> {
     // A missing folder, e.g. an unplugged drive, must not empty the index.
     fs::read_dir(root).map_err(IndexError::Folder)?;
 
@@ -69,7 +82,7 @@ pub fn scan(
     let mut transaction = index.begin()?;
     for (position, candidate) in candidates.iter().enumerate() {
         let previous = known.remove(&candidate.relative);
-        index_file(index, candidate, previous, &mut report)?;
+        index_file(index, candidate, previous, read, &mut report)?;
 
         let done = position as u64 + 1;
         if on_progress(ScanProgress { done, total }).is_break() {
@@ -145,6 +158,7 @@ fn index_file(
     index: &Index,
     candidate: &Candidate,
     previous: Option<Option<Stamp>>,
+    read: Reader,
     report: &mut ScanReport,
 ) -> Result<(), IndexError> {
     let relative = candidate.relative.as_str();
@@ -155,17 +169,9 @@ fn index_file(
         return Ok(());
     }
 
-    let Ok(bytes) = fs::read(&candidate.path) else {
-        report.errors.push((relative.into(), UNREADABLE.to_owned()));
-        // No stamp: permissions and locks can change without touching it.
-        return index.save_file(&FileRecord {
-            path: relative,
-            stamp: None,
-            content_hash: None,
-            container: None,
-            status: FileStatus::Error,
-            error: Some(UNREADABLE),
-        });
+    let bytes = match read(&candidate.path) {
+        Ok(bytes) => bytes,
+        Err(error) => return save_unread(index, relative, stamp, &error, report),
     };
 
     let content_hash = sha256_hex(&bytes);
@@ -217,6 +223,31 @@ fn index_file(
     Ok(())
 }
 
+/// Records a file whose content is not available.
+fn save_unread(
+    index: &Index,
+    relative: &str,
+    stamp: Option<Stamp>,
+    error: &ReadError,
+    report: &mut ScanReport,
+) -> Result<(), IndexError> {
+    let message = error.to_string();
+    index.save_file(&FileRecord {
+        path: relative,
+        stamp: match error {
+            ReadError::TooLarge => stamp,
+            // Permissions and locks can change without touching the stamp.
+            ReadError::Io(_) => None,
+        },
+        content_hash: None,
+        container: None,
+        status: FileStatus::Error,
+        error: Some(&message),
+    })?;
+    report.errors.push((relative.into(), message));
+    Ok(())
+}
+
 fn stamp(path: &Path) -> Option<Stamp> {
     let metadata = fs::metadata(path).ok()?;
     Some(Stamp {
@@ -238,4 +269,34 @@ fn sha256_hex(bytes: &[u8]) -> String {
         .iter()
         .map(|byte| format!("{byte:02x}"))
         .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::input::read_with_limit;
+
+    use super::*;
+
+    #[test]
+    fn a_file_over_the_limit_does_not_stop_the_others() {
+        let invoice = include_bytes!("../tests/fixtures/ordinaria.xml");
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path().join("fatture");
+        fs::create_dir(&root).unwrap();
+        fs::write(root.join("a.xml"), [&invoice[..], b"\n"].concat()).unwrap();
+        fs::write(root.join("b.xml"), invoice).unwrap();
+        let index = Index::open(&temp.path().join("index.sqlite")).unwrap();
+        let limit = invoice.len() as u64;
+        let scan = || {
+            let read = |path: &Path| read_with_limit(path, limit);
+            scan_with(&root, &index, &read, &mut |_| ControlFlow::Continue(())).unwrap()
+        };
+
+        let report = scan();
+        let message = "Il file è troppo grande: il massimo è 100 MB.".to_owned();
+        assert_eq!(report.errors, [(PathBuf::from("a.xml"), message)]);
+        assert_eq!(report.added, 1);
+        // Too large until it changes: not even opened again.
+        assert_eq!(scan().unchanged, 2);
+    }
 }

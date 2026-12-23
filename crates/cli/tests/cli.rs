@@ -547,6 +547,23 @@ fn a_missing_file_is_a_runtime_error() {
 }
 
 #[test]
+fn a_file_over_the_size_limit_is_refused() {
+    let temp = tempfile::tempdir().unwrap();
+    let file = temp.path().join("enorme.xml");
+    // Sparse where the file system allows it.
+    let limit = 100 * 1024 * 1024;
+    fs::File::create(&file).unwrap().set_len(limit + 1).unwrap();
+    for command in ["render", "verify", "attachments"] {
+        let output = on_file(command, &file, &[]);
+        assert_eq!(code(&output), 1, "{command}");
+        assert_eq!(
+            err(&output),
+            "Il file è troppo grande: il massimo è 100 MB.\n"
+        );
+    }
+}
+
+#[test]
 fn help_is_in_italian() {
     let commands: [&[&str]; 6] = [
         &["--help"],

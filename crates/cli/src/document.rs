@@ -1,15 +1,18 @@
 //! Reads the file named on the command line.
 
-use std::fs;
 use std::path::Path;
 
-use invoice_core::{parse_summaries, unwrap_file};
+use invoice_core::{ReadError, parse_summaries, read_invoice_file, unwrap_file};
 
 use crate::Failure;
 
 pub fn read(path: &Path) -> Result<Vec<u8>, Failure> {
-    fs::read(path)
-        .map_err(|_| Failure::runtime(format!("Impossibile leggere il file «{}».", path.display())))
+    read_invoice_file(path).map_err(|error| match error {
+        ReadError::Io(_) => {
+            Failure::runtime(format!("Impossibile leggere il file «{}».", path.display()))
+        }
+        ReadError::TooLarge => Failure::runtime(error.to_string()),
+    })
 }
 
 /// The name that `invoice_core` uses to recognise a damaged envelope.

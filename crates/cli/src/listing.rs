@@ -193,15 +193,19 @@ fn row_json(row: &Row) -> Value {
 
 #[cfg(test)]
 mod tests {
+    use std::sync::Arc;
+
     use invoice_core::InvoiceSummary;
 
     use super::*;
 
     fn row(path: &str) -> Row {
-        let party = |name: &str| Party {
-            name: name.to_owned(),
-            vat_id: None,
-            tax_code: None,
+        let party = |name: &str| {
+            Arc::new(Party {
+                name: name.to_owned(),
+                vat_id: None,
+                tax_code: None,
+            })
         };
         Row {
             content_hash: "abc".to_owned(),

@@ -1,5 +1,7 @@
 //! Data read from an invoice.
 
+use std::sync::Arc;
+
 use chrono::NaiveDate;
 
 /// The two public FatturaPA layouts.
@@ -28,6 +30,9 @@ pub struct Party {
 }
 
 /// One invoice body: a file holding a batch yields one summary per body.
+///
+/// The texts come from the sender and may be cut short, ending with `…`: at
+/// 1,000 characters, or 4,000 for `causale`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct InvoiceSummary {
     /// Position of the body in the file, starting from 0.
@@ -40,8 +45,9 @@ pub struct InvoiceSummary {
     pub number: String,
     /// `None` when missing or not a valid date.
     pub date: Option<NaiveDate>,
-    pub supplier: Party,
-    pub customer: Party,
+    /// Shared by all the invoices of a file, like `customer`.
+    pub supplier: Arc<Party>,
+    pub customer: Arc<Party>,
     /// All `Causale` elements joined with a space.
     pub causale: Option<String>,
     pub attachment_count: u32,
