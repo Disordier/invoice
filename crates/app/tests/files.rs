@@ -9,7 +9,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::Ordering;
 
 use invoice_app::backend::{
-    Confirmation, DeleteReport, Event, FileCount, Filter, InvoiceId, ViewRef, html_name,
+    Confirmation, DeleteReport, Event, FileCount, Filter, InvoiceId, ViewRef, html_name, plain_path,
 };
 use invoice_core::{Index, View, render, scan};
 
@@ -45,8 +45,9 @@ fn two_copies_and_a_lot() -> (Lab, App) {
     ])
 }
 
+/// The real path of a file, as it is handed to the system.
 fn real(lab: &Lab, relative: &str) -> PathBuf {
-    fs::canonicalize(lab.root()).unwrap().join(relative)
+    plain_path(&fs::canonicalize(lab.root()).unwrap().join(relative))
 }
 
 fn taken(lab: &Lab) -> Vec<PathBuf> {

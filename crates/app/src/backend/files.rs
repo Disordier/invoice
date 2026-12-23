@@ -139,7 +139,8 @@ fn keep_permissions(_old: &Path, _new: &fs::File) -> io::Result<()> {
 /// The path without the `\\?\` that the real paths of Windows begin with, which
 /// not every program of the system takes; unchanged if without it the path
 /// would name something else.
-fn plain_path(path: &Path) -> PathBuf {
+#[doc(hidden)]
+pub fn plain_path(path: &Path) -> PathBuf {
     let Some(rest) = path.to_str().and_then(|text| text.strip_prefix(r"\\?\")) else {
         return path.to_owned();
     };

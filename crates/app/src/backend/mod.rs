@@ -22,7 +22,7 @@ pub use dto::{
     Signature, Signatures, Stylesheet, Timestamp, ViewRef,
 };
 pub use error::AppError;
-pub use files::{Bin, SystemBin, html_name};
+pub use files::{Bin, SystemBin, html_name, plain_path};
 pub use library::{LocateIndex, Session, Source};
 pub use print::PrintJob;
 
