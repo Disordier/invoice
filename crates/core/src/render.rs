@@ -3,6 +3,7 @@
 //! The engine choice is explained in `docs/decisions/xslt-engine.md`. Nothing
 //! outside this file knows which engine is used.
 
+use std::borrow::Cow;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
@@ -28,10 +29,15 @@ const STACK_LIMIT: usize = STACK / 8 * 7;
 /// Far above any real invoice; stops a custom stylesheet that never ends.
 const TIMEOUT: Duration = Duration::from_secs(20);
 
+const SEMPLIFICATA: &[u8] = include_bytes!("../xsl/semplificata.xsl");
+const COMPLETA: &[u8] = include_bytes!("../xsl/completa.xsl");
+
 /// The stylesheet to show an invoice with.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum View {
+    /// What is needed to read the invoice as a business document.
     Semplificata,
+    /// Every field that has a value.
     Completa,
     /// The official stylesheet, read from this path: its terms of use do not
     /// allow shipping it with the program.
@@ -65,11 +71,11 @@ pub fn render(xml: &[u8], body_index: Option<u32>, view: &View) -> Result<String
         None => to_utf8(xml)?,
     };
     let stylesheet = match view {
-        View::Semplificata | View::Completa => {
-            return Err(RenderError::Stylesheet("non disponibile".into()));
-        }
+        View::Semplificata => Cow::Borrowed(SEMPLIFICATA),
+        View::Completa => Cow::Borrowed(COMPLETA),
         View::Ministeriale(path) | View::Custom(path) => std::fs::read(path)
-            .map_err(|_| RenderError::Stylesheet("non leggibile dal disco".into()))?,
+            .map_err(|_| RenderError::Stylesheet("non leggibile dal disco".into()))?
+            .into(),
     };
     on_engine_thread(|| transform(&xml, &stylesheet))
 }

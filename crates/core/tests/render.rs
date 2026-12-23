@@ -398,11 +398,3 @@ fn xml_non_fattura() {
         Err(RenderError::Parse(ParseError::Malformed(_)))
     ));
 }
-
-#[test]
-fn viste_non_ancora_disponibili() {
-    for view in [View::Semplificata, View::Completa] {
-        let error = render(&fx("ordinaria.xml"), None, &view).unwrap_err();
-        assert!(matches!(error, RenderError::Stylesheet(m) if m == "non disponibile"));
-    }
-}

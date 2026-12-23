@@ -1,0 +1,367 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<p:FatturaElettronica xmlns:p="http://ivaservizi.agenziaentrate.gov.it/docs/xsd/fatture/v1.2" versione="FPR12">
+  <FatturaElettronicaHeader>
+    <DatiTrasmissione>
+      <IdTrasmittente>
+        <IdPaese>"&gt;&lt;img src=x onerror=alert(1)&gt;&lt;script&gt;alert(1)&lt;/script&gt;</IdPaese>
+        <IdCodice>"&gt;&lt;img src=x onerror=alert(1)&gt;&lt;script&gt;alert(1)&lt;/script&gt;</IdCodice>
+      </IdTrasmittente>
+      <ProgressivoInvio>"&gt;&lt;img src=x onerror=alert(1)&gt;&lt;script&gt;alert(1)&lt;/script&gt;</ProgressivoInvio>
+      <FormatoTrasmissione>"&gt;&lt;img src=x onerror=alert(1)&gt;&lt;script&gt;alert(1)&lt;/script&gt;</FormatoTrasmissione>
+      <CodiceDestinatario>"&gt;&lt;img src=x onerror=alert(1)&gt;&lt;script&gt;alert(1)&lt;/script&gt;</CodiceDestinatario>
+      <ContattiTrasmittente>
+        <Telefono>"&gt;&lt;img src=x onerror=alert(1)&gt;&lt;script&gt;alert(1)&lt;/script&gt;</Telefono>
+        <Email>"&gt;&lt;img src=x onerror=alert(1)&gt;&lt;script&gt;alert(1)&lt;/script&gt;</Email>
+      </ContattiTrasmittente>
+      <PECDestinatario>"&gt;&lt;img src=x onerror=alert(1)&gt;&lt;script&gt;alert(1)&lt;/script&gt;</PECDestinatario>
+    </DatiTrasmissione>
+    <CedentePrestatore>
+      <DatiAnagrafici>
+        <IdFiscaleIVA>
+          <IdPaese>"&gt;&lt;img src=x onerror=alert(1)&gt;&lt;script&gt;alert(1)&lt;/script&gt;</IdPaese>
+          <IdCodice>"&gt;&lt;img src=x onerror=alert(1)&gt;&lt;script&gt;alert(1)&lt;/script&gt;</IdCodice>
+        </IdFiscaleIVA>
+        <CodiceFiscale>"&gt;&lt;img src=x onerror=alert(1)&gt;&lt;script&gt;alert(1)&lt;/script&gt;</CodiceFiscale>
+        <Anagrafica>
+          <Denominazione>A &amp; B &lt;b&gt; "&gt;&lt;img src=x onerror=alert(1)&gt;&lt;script&gt;alert(1)&lt;/script&gt;</Denominazione>
+          <Titolo>"&gt;&lt;img src=x onerror=alert(1)&gt;&lt;script&gt;alert(1)&lt;/script&gt;</Titolo>
+          <CodEORI>"&gt;&lt;img src=x onerror=alert(1)&gt;&lt;script&gt;alert(1)&lt;/script&gt;</CodEORI>
+        </Anagrafica>
+        <AlboProfessionale>"&gt;&lt;img src=x onerror=alert(1)&gt;&lt;script&gt;alert(1)&lt;/script&gt;</AlboProfessionale>
+        <ProvinciaAlbo>"&gt;&lt;img src=x onerror=alert(1)&gt;&lt;script&gt;alert(1)&lt;/script&gt;</ProvinciaAlbo>
+        <NumeroIscrizioneAlbo>"&gt;&lt;img src=x onerror=alert(1)&gt;&lt;script&gt;alert(1)&lt;/script&gt;</NumeroIscrizioneAlbo>
+        <DataIscrizioneAlbo>2001-01-11</DataIscrizioneAlbo>
+        <RegimeFiscale>RF01</RegimeFiscale>
+      </DatiAnagrafici>
+      <Sede>
+        <Indirizzo>"&gt;&lt;img src=x onerror=alert(1)&gt;&lt;script&gt;alert(1)&lt;/script&gt;</Indirizzo>
+        <NumeroCivico>"&gt;&lt;img src=x onerror=alert(1)&gt;&lt;script&gt;alert(1)&lt;/script&gt;</NumeroCivico>
+        <CAP>"&gt;&lt;img src=x onerror=alert(1)&gt;&lt;script&gt;alert(1)&lt;/script&gt;</CAP>
+        <Comune>"&gt;&lt;img src=x onerror=alert(1)&gt;&lt;script&gt;alert(1)&lt;/script&gt;</Comune>
+        <Provincia>"&gt;&lt;img src=x onerror=alert(1)&gt;&lt;script&gt;alert(1)&lt;/script&gt;</Provincia>
+        <Nazione>"&gt;&lt;img src=x onerror=alert(1)&gt;&lt;script&gt;alert(1)&lt;/script&gt;</Nazione>
+      </Sede>
+      <StabileOrganizzazione>
+        <Indirizzo>"&gt;&lt;img src=x onerror=alert(1)&gt;&lt;script&gt;alert(1)&lt;/script&gt;</Indirizzo>
+        <NumeroCivico>"&gt;&lt;img src=x onerror=alert(1)&gt;&lt;script&gt;alert(1)&lt;/script&gt;</NumeroCivico>
+        <CAP>"&gt;&lt;img src=x onerror=alert(1)&gt;&lt;script&gt;alert(1)&lt;/script&gt;</CAP>
+        <Comune>"&gt;&lt;img src=x onerror=alert(1)&gt;&lt;script&gt;alert(1)&lt;/script&gt;</Comune>
+        <Provincia>"&gt;&lt;img src=x onerror=alert(1)&gt;&lt;script&gt;alert(1)&lt;/script&gt;</Provincia>
+        <Nazione>"&gt;&lt;img src=x onerror=alert(1)&gt;&lt;script&gt;alert(1)&lt;/script&gt;</Nazione>
+      </StabileOrganizzazione>
+      <IscrizioneREA>
+        <Ufficio>"&gt;&lt;img src=x onerror=alert(1)&gt;&lt;script&gt;alert(1)&lt;/script&gt;</Ufficio>
+        <NumeroREA>"&gt;&lt;img src=x onerror=alert(1)&gt;&lt;script&gt;alert(1)&lt;/script&gt;</NumeroREA>
+        <CapitaleSociale>10000.00</CapitaleSociale>
+        <SocioUnico>SU</SocioUnico>
+        <StatoLiquidazione>LN</StatoLiquidazione>
+      </IscrizioneREA>
+      <Contatti>
+        <Telefono>"&gt;&lt;img src=x onerror=alert(1)&gt;&lt;script&gt;alert(1)&lt;/script&gt;</Telefono>
+        <Fax>"&gt;&lt;img src=x onerror=alert(1)&gt;&lt;script&gt;alert(1)&lt;/script&gt;</Fax>
+        <Email>"&gt;&lt;img src=x onerror=alert(1)&gt;&lt;script&gt;alert(1)&lt;/script&gt;</Email>
+      </Contatti>
+      <RiferimentoAmministrazione>"&gt;&lt;img src=x onerror=alert(1)&gt;&lt;script&gt;alert(1)&lt;/script&gt;</RiferimentoAmministrazione>
+    </CedentePrestatore>
+    <RappresentanteFiscale>
+      <DatiAnagrafici>
+        <IdFiscaleIVA>
+          <IdPaese>"&gt;&lt;img src=x onerror=alert(1)&gt;&lt;script&gt;alert(1)&lt;/script&gt;</IdPaese>
+          <IdCodice>"&gt;&lt;img src=x onerror=alert(1)&gt;&lt;script&gt;alert(1)&lt;/script&gt;</IdCodice>
+        </IdFiscaleIVA>
+        <CodiceFiscale>"&gt;&lt;img src=x onerror=alert(1)&gt;&lt;script&gt;alert(1)&lt;/script&gt;</CodiceFiscale>
+        <Anagrafica>
+          <Nome>"&gt;&lt;img src=x onerror=alert(1)&gt;&lt;script&gt;alert(1)&lt;/script&gt;</Nome>
+          <Cognome>"&gt;&lt;img src=x onerror=alert(1)&gt;&lt;script&gt;alert(1)&lt;/script&gt;</Cognome>
+          <Titolo>"&gt;&lt;img src=x onerror=alert(1)&gt;&lt;script&gt;alert(1)&lt;/script&gt;</Titolo>
+          <CodEORI>"&gt;&lt;img src=x onerror=alert(1)&gt;&lt;script&gt;alert(1)&lt;/script&gt;</CodEORI>
+        </Anagrafica>
+      </DatiAnagrafici>
+    </RappresentanteFiscale>
+    <CessionarioCommittente>
+      <DatiAnagrafici>
+        <IdFiscaleIVA>
+          <IdPaese>"&gt;&lt;img src=x onerror=alert(1)&gt;&lt;script&gt;alert(1)&lt;/script&gt;</IdPaese>
+          <IdCodice>"&gt;&lt;img src=x onerror=alert(1)&gt;&lt;script&gt;alert(1)&lt;/script&gt;</IdCodice>
+        </IdFiscaleIVA>
+        <CodiceFiscale>"&gt;&lt;img src=x onerror=alert(1)&gt;&lt;script&gt;alert(1)&lt;/script&gt;</CodiceFiscale>
+        <Anagrafica>
+          <Denominazione>"&gt;&lt;img src=x onerror=alert(1)&gt;&lt;script&gt;alert(1)&lt;/script&gt;</Denominazione>
+          <Titolo>"&gt;&lt;img src=x onerror=alert(1)&gt;&lt;script&gt;alert(1)&lt;/script&gt;</Titolo>
+          <CodEORI>"&gt;&lt;img src=x onerror=alert(1)&gt;&lt;script&gt;alert(1)&lt;/script&gt;</CodEORI>
+        </Anagrafica>
+      </DatiAnagrafici>
+      <Sede>
+        <Indirizzo>"&gt;&lt;img src=x onerror=alert(1)&gt;&lt;script&gt;alert(1)&lt;/script&gt;</Indirizzo>
+        <NumeroCivico>"&gt;&lt;img src=x onerror=alert(1)&gt;&lt;script&gt;alert(1)&lt;/script&gt;</NumeroCivico>
+        <CAP>"&gt;&lt;img src=x onerror=alert(1)&gt;&lt;script&gt;alert(1)&lt;/script&gt;</CAP>
+        <Comune>"&gt;&lt;img src=x onerror=alert(1)&gt;&lt;script&gt;alert(1)&lt;/script&gt;</Comune>
+        <Provincia>"&gt;&lt;img src=x onerror=alert(1)&gt;&lt;script&gt;alert(1)&lt;/script&gt;</Provincia>
+        <Nazione>"&gt;&lt;img src=x onerror=alert(1)&gt;&lt;script&gt;alert(1)&lt;/script&gt;</Nazione>
+      </Sede>
+      <StabileOrganizzazione>
+        <Indirizzo>"&gt;&lt;img src=x onerror=alert(1)&gt;&lt;script&gt;alert(1)&lt;/script&gt;</Indirizzo>
+        <NumeroCivico>"&gt;&lt;img src=x onerror=alert(1)&gt;&lt;script&gt;alert(1)&lt;/script&gt;</NumeroCivico>
+        <CAP>"&gt;&lt;img src=x onerror=alert(1)&gt;&lt;script&gt;alert(1)&lt;/script&gt;</CAP>
+        <Comune>"&gt;&lt;img src=x onerror=alert(1)&gt;&lt;script&gt;alert(1)&lt;/script&gt;</Comune>
+        <Provincia>"&gt;&lt;img src=x onerror=alert(1)&gt;&lt;script&gt;alert(1)&lt;/script&gt;</Provincia>
+        <Nazione>"&gt;&lt;img src=x onerror=alert(1)&gt;&lt;script&gt;alert(1)&lt;/script&gt;</Nazione>
+      </StabileOrganizzazione>
+      <RappresentanteFiscale>
+        <IdFiscaleIVA>
+          <IdPaese>"&gt;&lt;img src=x onerror=alert(1)&gt;&lt;script&gt;alert(1)&lt;/script&gt;</IdPaese>
+          <IdCodice>"&gt;&lt;img src=x onerror=alert(1)&gt;&lt;script&gt;alert(1)&lt;/script&gt;</IdCodice>
+        </IdFiscaleIVA>
+        <Denominazione>"&gt;&lt;img src=x onerror=alert(1)&gt;&lt;script&gt;alert(1)&lt;/script&gt;</Denominazione>
+      </RappresentanteFiscale>
+    </CessionarioCommittente>
+    <TerzoIntermediarioOSoggettoEmittente>
+      <DatiAnagrafici>
+        <IdFiscaleIVA>
+          <IdPaese>"&gt;&lt;img src=x onerror=alert(1)&gt;&lt;script&gt;alert(1)&lt;/script&gt;</IdPaese>
+          <IdCodice>"&gt;&lt;img src=x onerror=alert(1)&gt;&lt;script&gt;alert(1)&lt;/script&gt;</IdCodice>
+        </IdFiscaleIVA>
+        <CodiceFiscale>"&gt;&lt;img src=x onerror=alert(1)&gt;&lt;script&gt;alert(1)&lt;/script&gt;</CodiceFiscale>
+        <Anagrafica>
+          <Denominazione>"&gt;&lt;img src=x onerror=alert(1)&gt;&lt;script&gt;alert(1)&lt;/script&gt;</Denominazione>
+          <Titolo>"&gt;&lt;img src=x onerror=alert(1)&gt;&lt;script&gt;alert(1)&lt;/script&gt;</Titolo>
+          <CodEORI>"&gt;&lt;img src=x onerror=alert(1)&gt;&lt;script&gt;alert(1)&lt;/script&gt;</CodEORI>
+        </Anagrafica>
+      </DatiAnagrafici>
+    </TerzoIntermediarioOSoggettoEmittente>
+    <SoggettoEmittente>TZ</SoggettoEmittente>
+  </FatturaElettronicaHeader>
+  <FatturaElettronicaBody>
+    <DatiGenerali>
+      <DatiGeneraliDocumento>
+        <TipoDocumento>TD01</TipoDocumento>
+        <Divisa>"&gt;&lt;img src=x onerror=alert(1)&gt;&lt;script&gt;alert(1)&lt;/script&gt;</Divisa>
+        <Data>2026-03-15</Data>
+        <Numero>"&gt;&lt;img src=x onerror=alert(1)&gt;&lt;script&gt;alert(1)&lt;/script&gt;</Numero>
+        <DatiRitenuta>
+          <TipoRitenuta>RT02</TipoRitenuta>
+          <ImportoRitenuta>6.90</ImportoRitenuta>
+          <AliquotaRitenuta>20.00</AliquotaRitenuta>
+          <CausalePagamento>"&gt;&lt;img src=x onerror=alert(1)&gt;&lt;script&gt;alert(1)&lt;/script&gt;</CausalePagamento>
+        </DatiRitenuta>
+        <DatiBollo>
+          <BolloVirtuale>SI</BolloVirtuale>
+          <ImportoBollo>2.00</ImportoBollo>
+        </DatiBollo>
+        <DatiCassaPrevidenziale>
+          <TipoCassa>TC04</TipoCassa>
+          <AlCassa>4.00</AlCassa>
+          <ImportoContributoCassa>1.38</ImportoContributoCassa>
+          <ImponibileCassa>34.50</ImponibileCassa>
+          <AliquotaIVA>22.00</AliquotaIVA>
+          <Ritenuta>SI</Ritenuta>
+          <Natura>N4</Natura>
+          <RiferimentoAmministrazione>"&gt;&lt;img src=x onerror=alert(1)&gt;&lt;script&gt;alert(1)&lt;/script&gt;</RiferimentoAmministrazione>
+        </DatiCassaPrevidenziale>
+        <ScontoMaggiorazione>
+          <Tipo>SC</Tipo>
+          <Importo>1.00</Importo>
+        </ScontoMaggiorazione>
+        <ImportoTotaleDocumento>41.79</ImportoTotaleDocumento>
+        <Arrotondamento>-0.01</Arrotondamento>
+        <Causale>"&gt;&lt;img src=x onerror=alert(1)&gt;&lt;script&gt;alert(1)&lt;/script&gt;</Causale>
+        <Causale>"&gt;&lt;img src=x onerror=alert(1)&gt;&lt;script&gt;alert(1)&lt;/script&gt;</Causale>
+        <Art73>SI</Art73>
+      </DatiGeneraliDocumento>
+      <DatiOrdineAcquisto>
+        <RiferimentoNumeroLinea>1</RiferimentoNumeroLinea>
+        <IdDocumento>"&gt;&lt;img src=x onerror=alert(1)&gt;&lt;script&gt;alert(1)&lt;/script&gt;</IdDocumento>
+        <Data>2026-02-01</Data>
+        <NumItem>"&gt;&lt;img src=x onerror=alert(1)&gt;&lt;script&gt;alert(1)&lt;/script&gt;</NumItem>
+        <CodiceCommessaConvenzione>"&gt;&lt;img src=x onerror=alert(1)&gt;&lt;script&gt;alert(1)&lt;/script&gt;</CodiceCommessaConvenzione>
+        <CodiceCUP>"&gt;&lt;img src=x onerror=alert(1)&gt;&lt;script&gt;alert(1)&lt;/script&gt;</CodiceCUP>
+        <CodiceCIG>"&gt;&lt;img src=x onerror=alert(1)&gt;&lt;script&gt;alert(1)&lt;/script&gt;</CodiceCIG>
+      </DatiOrdineAcquisto>
+      <DatiContratto>
+        <RiferimentoNumeroLinea>2</RiferimentoNumeroLinea>
+        <IdDocumento>"&gt;&lt;img src=x onerror=alert(1)&gt;&lt;script&gt;alert(1)&lt;/script&gt;</IdDocumento>
+        <Data>2026-02-02</Data>
+        <NumItem>"&gt;&lt;img src=x onerror=alert(1)&gt;&lt;script&gt;alert(1)&lt;/script&gt;</NumItem>
+        <CodiceCommessaConvenzione>"&gt;&lt;img src=x onerror=alert(1)&gt;&lt;script&gt;alert(1)&lt;/script&gt;</CodiceCommessaConvenzione>
+        <CodiceCUP>"&gt;&lt;img src=x onerror=alert(1)&gt;&lt;script&gt;alert(1)&lt;/script&gt;</CodiceCUP>
+        <CodiceCIG>"&gt;&lt;img src=x onerror=alert(1)&gt;&lt;script&gt;alert(1)&lt;/script&gt;</CodiceCIG>
+      </DatiContratto>
+      <DatiConvenzione>
+        <IdDocumento>"&gt;&lt;img src=x onerror=alert(1)&gt;&lt;script&gt;alert(1)&lt;/script&gt;</IdDocumento>
+        <Data>2026-02-03</Data>
+        <NumItem>"&gt;&lt;img src=x onerror=alert(1)&gt;&lt;script&gt;alert(1)&lt;/script&gt;</NumItem>
+        <CodiceCommessaConvenzione>"&gt;&lt;img src=x onerror=alert(1)&gt;&lt;script&gt;alert(1)&lt;/script&gt;</CodiceCommessaConvenzione>
+        <CodiceCUP>"&gt;&lt;img src=x onerror=alert(1)&gt;&lt;script&gt;alert(1)&lt;/script&gt;</CodiceCUP>
+        <CodiceCIG>"&gt;&lt;img src=x onerror=alert(1)&gt;&lt;script&gt;alert(1)&lt;/script&gt;</CodiceCIG>
+      </DatiConvenzione>
+      <DatiRicezione>
+        <IdDocumento>"&gt;&lt;img src=x onerror=alert(1)&gt;&lt;script&gt;alert(1)&lt;/script&gt;</IdDocumento>
+        <Data>2026-02-04</Data>
+        <NumItem>"&gt;&lt;img src=x onerror=alert(1)&gt;&lt;script&gt;alert(1)&lt;/script&gt;</NumItem>
+        <CodiceCommessaConvenzione>"&gt;&lt;img src=x onerror=alert(1)&gt;&lt;script&gt;alert(1)&lt;/script&gt;</CodiceCommessaConvenzione>
+        <CodiceCUP>"&gt;&lt;img src=x onerror=alert(1)&gt;&lt;script&gt;alert(1)&lt;/script&gt;</CodiceCUP>
+        <CodiceCIG>"&gt;&lt;img src=x onerror=alert(1)&gt;&lt;script&gt;alert(1)&lt;/script&gt;</CodiceCIG>
+      </DatiRicezione>
+      <DatiFattureCollegate>
+        <IdDocumento>"&gt;&lt;img src=x onerror=alert(1)&gt;&lt;script&gt;alert(1)&lt;/script&gt;</IdDocumento>
+        <Data>2026-02-05</Data>
+        <NumItem>"&gt;&lt;img src=x onerror=alert(1)&gt;&lt;script&gt;alert(1)&lt;/script&gt;</NumItem>
+        <CodiceCommessaConvenzione>"&gt;&lt;img src=x onerror=alert(1)&gt;&lt;script&gt;alert(1)&lt;/script&gt;</CodiceCommessaConvenzione>
+        <CodiceCUP>"&gt;&lt;img src=x onerror=alert(1)&gt;&lt;script&gt;alert(1)&lt;/script&gt;</CodiceCUP>
+        <CodiceCIG>"&gt;&lt;img src=x onerror=alert(1)&gt;&lt;script&gt;alert(1)&lt;/script&gt;</CodiceCIG>
+      </DatiFattureCollegate>
+      <DatiSAL>
+        <RiferimentoFase>8</RiferimentoFase>
+      </DatiSAL>
+      <DatiDDT>
+        <NumeroDDT>"&gt;&lt;img src=x onerror=alert(1)&gt;&lt;script&gt;alert(1)&lt;/script&gt;</NumeroDDT>
+        <DataDDT>2026-03-02</DataDDT>
+        <RiferimentoNumeroLinea>1</RiferimentoNumeroLinea>
+        <RiferimentoNumeroLinea>2</RiferimentoNumeroLinea>
+      </DatiDDT>
+      <DatiTrasporto>
+        <DatiAnagraficiVettore>
+          <IdFiscaleIVA>
+            <IdPaese>"&gt;&lt;img src=x onerror=alert(1)&gt;&lt;script&gt;alert(1)&lt;/script&gt;</IdPaese>
+            <IdCodice>"&gt;&lt;img src=x onerror=alert(1)&gt;&lt;script&gt;alert(1)&lt;/script&gt;</IdCodice>
+          </IdFiscaleIVA>
+          <CodiceFiscale>"&gt;&lt;img src=x onerror=alert(1)&gt;&lt;script&gt;alert(1)&lt;/script&gt;</CodiceFiscale>
+          <Anagrafica>
+            <Denominazione>"&gt;&lt;img src=x onerror=alert(1)&gt;&lt;script&gt;alert(1)&lt;/script&gt;</Denominazione>
+            <Titolo>"&gt;&lt;img src=x onerror=alert(1)&gt;&lt;script&gt;alert(1)&lt;/script&gt;</Titolo>
+            <CodEORI>"&gt;&lt;img src=x onerror=alert(1)&gt;&lt;script&gt;alert(1)&lt;/script&gt;</CodEORI>
+          </Anagrafica>
+          <NumeroLicenzaGuida>"&gt;&lt;img src=x onerror=alert(1)&gt;&lt;script&gt;alert(1)&lt;/script&gt;</NumeroLicenzaGuida>
+        </DatiAnagraficiVettore>
+        <MezzoTrasporto>"&gt;&lt;img src=x onerror=alert(1)&gt;&lt;script&gt;alert(1)&lt;/script&gt;</MezzoTrasporto>
+        <CausaleTrasporto>"&gt;&lt;img src=x onerror=alert(1)&gt;&lt;script&gt;alert(1)&lt;/script&gt;</CausaleTrasporto>
+        <NumeroColli>17</NumeroColli>
+        <Descrizione>"&gt;&lt;img src=x onerror=alert(1)&gt;&lt;script&gt;alert(1)&lt;/script&gt;</Descrizione>
+        <UnitaMisuraPeso>"&gt;&lt;img src=x onerror=alert(1)&gt;&lt;script&gt;alert(1)&lt;/script&gt;</UnitaMisuraPeso>
+        <PesoLordo>120.50</PesoLordo>
+        <PesoNetto>110.25</PesoNetto>
+        <DataOraRitiro>2026-03-03T08:30:00</DataOraRitiro>
+        <DataInizioTrasporto>2026-03-04</DataInizioTrasporto>
+        <TipoResa>"&gt;&lt;img src=x onerror=alert(1)&gt;&lt;script&gt;alert(1)&lt;/script&gt;</TipoResa>
+        <IndirizzoResa>
+          <Indirizzo>"&gt;&lt;img src=x onerror=alert(1)&gt;&lt;script&gt;alert(1)&lt;/script&gt;</Indirizzo>
+          <NumeroCivico>"&gt;&lt;img src=x onerror=alert(1)&gt;&lt;script&gt;alert(1)&lt;/script&gt;</NumeroCivico>
+          <CAP>"&gt;&lt;img src=x onerror=alert(1)&gt;&lt;script&gt;alert(1)&lt;/script&gt;</CAP>
+          <Comune>"&gt;&lt;img src=x onerror=alert(1)&gt;&lt;script&gt;alert(1)&lt;/script&gt;</Comune>
+          <Provincia>"&gt;&lt;img src=x onerror=alert(1)&gt;&lt;script&gt;alert(1)&lt;/script&gt;</Provincia>
+          <Nazione>"&gt;&lt;img src=x onerror=alert(1)&gt;&lt;script&gt;alert(1)&lt;/script&gt;</Nazione>
+        </IndirizzoResa>
+        <DataOraConsegna>2026-03-05T17:45:00</DataOraConsegna>
+      </DatiTrasporto>
+      <FatturaPrincipale>
+        <NumeroFatturaPrincipale>"&gt;&lt;img src=x onerror=alert(1)&gt;&lt;script&gt;alert(1)&lt;/script&gt;</NumeroFatturaPrincipale>
+        <DataFatturaPrincipale>2026-01-20</DataFatturaPrincipale>
+      </FatturaPrincipale>
+    </DatiGenerali>
+    <DatiBeniServizi>
+      <DettaglioLinee>
+        <NumeroLinea>1</NumeroLinea>
+        <CodiceArticolo>
+          <CodiceTipo>"&gt;&lt;img src=x onerror=alert(1)&gt;&lt;script&gt;alert(1)&lt;/script&gt;</CodiceTipo>
+          <CodiceValore>"&gt;&lt;img src=x onerror=alert(1)&gt;&lt;script&gt;alert(1)&lt;/script&gt;</CodiceValore>
+        </CodiceArticolo>
+        <CodiceArticolo>
+          <CodiceTipo>"&gt;&lt;img src=x onerror=alert(1)&gt;&lt;script&gt;alert(1)&lt;/script&gt;</CodiceTipo>
+          <CodiceValore>"&gt;&lt;img src=x onerror=alert(1)&gt;&lt;script&gt;alert(1)&lt;/script&gt;</CodiceValore>
+        </CodiceArticolo>
+        <Descrizione>&lt;script&gt;alert(1)&lt;/script&gt; "&gt;&lt;img src=x onerror=alert(1)&gt;&lt;script&gt;alert(1)&lt;/script&gt;</Descrizione>
+        <Quantita>2.00</Quantita>
+        <UnitaMisura>"&gt;&lt;img src=x onerror=alert(1)&gt;&lt;script&gt;alert(1)&lt;/script&gt;</UnitaMisura>
+        <DataInizioPeriodo>2026-03-06</DataInizioPeriodo>
+        <DataFinePeriodo>2026-03-31</DataFinePeriodo>
+        <PrezzoUnitario>10.50</PrezzoUnitario>
+        <PrezzoTotale>21.00</PrezzoTotale>
+        <AliquotaIVA>22.00</AliquotaIVA>
+        <Ritenuta>SI</Ritenuta>
+        <RiferimentoAmministrazione>"&gt;&lt;img src=x onerror=alert(1)&gt;&lt;script&gt;alert(1)&lt;/script&gt;</RiferimentoAmministrazione>
+        <AltriDatiGestionali>
+          <TipoDato>"&gt;&lt;img src=x onerror=alert(1)&gt;&lt;script&gt;alert(1)&lt;/script&gt;</TipoDato>
+          <RiferimentoTesto>"&gt;&lt;img src=x onerror=alert(1)&gt;&lt;script&gt;alert(1)&lt;/script&gt;</RiferimentoTesto>
+          <RiferimentoNumero>12.345</RiferimentoNumero>
+          <RiferimentoData>2026-03-07</RiferimentoData>
+        </AltriDatiGestionali>
+        <AltriDatiGestionali>
+          <TipoDato>"&gt;&lt;img src=x onerror=alert(1)&gt;&lt;script&gt;alert(1)&lt;/script&gt;</TipoDato>
+          <RiferimentoTesto>"&gt;&lt;img src=x onerror=alert(1)&gt;&lt;script&gt;alert(1)&lt;/script&gt;</RiferimentoTesto>
+        </AltriDatiGestionali>
+      </DettaglioLinee>
+      <DettaglioLinee>
+        <NumeroLinea>2</NumeroLinea>
+        <TipoCessionePrestazione>AC</TipoCessionePrestazione>
+        <Descrizione>"&gt;&lt;img src=x onerror=alert(1)&gt;&lt;script&gt;alert(1)&lt;/script&gt;</Descrizione>
+        <Quantita>3.00</Quantita>
+        <UnitaMisura>"&gt;&lt;img src=x onerror=alert(1)&gt;&lt;script&gt;alert(1)&lt;/script&gt;</UnitaMisura>
+        <PrezzoUnitario>5.00</PrezzoUnitario>
+        <ScontoMaggiorazione>
+          <Tipo>SC</Tipo>
+          <Percentuale>10.00</Percentuale>
+        </ScontoMaggiorazione>
+        <PrezzoTotale>13.50</PrezzoTotale>
+        <AliquotaIVA>0.00</AliquotaIVA>
+        <Natura>N2.2</Natura>
+      </DettaglioLinee>
+      <DatiRiepilogo>
+        <AliquotaIVA>22.00</AliquotaIVA>
+        <ImponibileImporto>22.38</ImponibileImporto>
+        <Imposta>4.92</Imposta>
+        <EsigibilitaIVA>I</EsigibilitaIVA>
+      </DatiRiepilogo>
+      <DatiRiepilogo>
+        <AliquotaIVA>0.00</AliquotaIVA>
+        <Natura>N2.2</Natura>
+        <SpeseAccessorie>13.50</SpeseAccessorie>
+        <Arrotondamento>0.003</Arrotondamento>
+        <ImponibileImporto>13.50</ImponibileImporto>
+        <Imposta>0.00</Imposta>
+        <RiferimentoNormativo>"&gt;&lt;img src=x onerror=alert(1)&gt;&lt;script&gt;alert(1)&lt;/script&gt;</RiferimentoNormativo>
+      </DatiRiepilogo>
+    </DatiBeniServizi>
+    <DatiVeicoli>
+      <Data>2020-06-30</Data>
+      <TotalePercorso>"&gt;&lt;img src=x onerror=alert(1)&gt;&lt;script&gt;alert(1)&lt;/script&gt;</TotalePercorso>
+    </DatiVeicoli>
+    <DatiPagamento>
+      <CondizioniPagamento>TP01</CondizioniPagamento>
+      <DettaglioPagamento>
+        <Beneficiario>"&gt;&lt;img src=x onerror=alert(1)&gt;&lt;script&gt;alert(1)&lt;/script&gt;</Beneficiario>
+        <ModalitaPagamento>MP05</ModalitaPagamento>
+        <DataRiferimentoTerminiPagamento>2026-03-16</DataRiferimentoTerminiPagamento>
+        <GiorniTerminiPagamento>30</GiorniTerminiPagamento>
+        <DataScadenzaPagamento>2026-04-15</DataScadenzaPagamento>
+        <ImportoPagamento>20.00</ImportoPagamento>
+        <IstitutoFinanziario>"&gt;&lt;img src=x onerror=alert(1)&gt;&lt;script&gt;alert(1)&lt;/script&gt;</IstitutoFinanziario>
+        <IBAN>"&gt;&lt;img src=x onerror=alert(1)&gt;&lt;script&gt;alert(1)&lt;/script&gt;</IBAN>
+        <ABI>"&gt;&lt;img src=x onerror=alert(1)&gt;&lt;script&gt;alert(1)&lt;/script&gt;</ABI>
+        <CAB>"&gt;&lt;img src=x onerror=alert(1)&gt;&lt;script&gt;alert(1)&lt;/script&gt;</CAB>
+        <BIC>"&gt;&lt;img src=x onerror=alert(1)&gt;&lt;script&gt;alert(1)&lt;/script&gt;</BIC>
+        <ScontoPagamentoAnticipato>0.50</ScontoPagamentoAnticipato>
+        <DataLimitePagamentoAnticipato>2026-03-25</DataLimitePagamentoAnticipato>
+        <PenalitaPagamentiRitardati>0.75</PenalitaPagamentiRitardati>
+        <DataDecorrenzaPenale>2026-05-01</DataDecorrenzaPenale>
+        <CodicePagamento>"&gt;&lt;img src=x onerror=alert(1)&gt;&lt;script&gt;alert(1)&lt;/script&gt;</CodicePagamento>
+      </DettaglioPagamento>
+      <DettaglioPagamento>
+        <ModalitaPagamento>MP04</ModalitaPagamento>
+        <GiorniTerminiPagamento>60</GiorniTerminiPagamento>
+        <ImportoPagamento>14.89</ImportoPagamento>
+        <CodUfficioPostale>"&gt;&lt;img src=x onerror=alert(1)&gt;&lt;script&gt;alert(1)&lt;/script&gt;</CodUfficioPostale>
+        <CognomeQuietanzante>"&gt;&lt;img src=x onerror=alert(1)&gt;&lt;script&gt;alert(1)&lt;/script&gt;</CognomeQuietanzante>
+        <NomeQuietanzante>"&gt;&lt;img src=x onerror=alert(1)&gt;&lt;script&gt;alert(1)&lt;/script&gt;</NomeQuietanzante>
+        <CFQuietanzante>"&gt;&lt;img src=x onerror=alert(1)&gt;&lt;script&gt;alert(1)&lt;/script&gt;</CFQuietanzante>
+        <TitoloQuietanzante>"&gt;&lt;img src=x onerror=alert(1)&gt;&lt;script&gt;alert(1)&lt;/script&gt;</TitoloQuietanzante>
+      </DettaglioPagamento>
+    </DatiPagamento>
+    <Allegati>
+      <NomeAttachment>"&gt;&lt;img src=x onerror=alert(1)&gt;&lt;script&gt;alert(1)&lt;/script&gt;</NomeAttachment>
+      <AlgoritmoCompressione>"&gt;&lt;img src=x onerror=alert(1)&gt;&lt;script&gt;alert(1)&lt;/script&gt;</AlgoritmoCompressione>
+      <FormatoAttachment>"&gt;&lt;img src=x onerror=alert(1)&gt;&lt;script&gt;alert(1)&lt;/script&gt;</FormatoAttachment>
+      <DescrizioneAttachment>"&gt;&lt;img src=x onerror=alert(1)&gt;&lt;script&gt;alert(1)&lt;/script&gt;</DescrizioneAttachment>
+      <Attachment>Y2lhbw==</Attachment>
+    </Allegati>
+  </FatturaElettronicaBody>
+</p:FatturaElettronica>

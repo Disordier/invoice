@@ -1,0 +1,41 @@
+<html lang="it"><head><meta http-equiv="Content-Type" content="text/html; charset=UTF-8"><title>Fattura elettronica - vista semplificata</title><style>
+@page { size: A4; margin: 12mm }
+html { background: #fff; color: #1c1f23 }
+body { margin: 0; font: 13px/1.45 "Segoe UI", "Helvetica Neue", Arial, sans-serif }
+.fattura { box-sizing: border-box; max-width: 210mm; margin: 0 auto; padding: 12mm; overflow-wrap: break-word }
+h1, h2, h3, p, dl, dd { margin: 0 }
+h1 { font-size: 20px; line-height: 1.25 }
+h2 { margin-bottom: 5px; padding-bottom: 3px; border-bottom: 1px solid #b9c0c8; font-size: 12px; color: #48525e }
+h3 { margin: 7px 0 1px; font-size: 13px }
+section { margin-top: 18px }
+.testata { padding-bottom: 10px; border-bottom: 2px solid #1c1f23 }
+.estremi { margin-top: 3px; font-size: 16px }
+.parti, .gruppi { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0 28px }
+.nome { font-size: 15px; font-weight: 600 }
+.riga { display: block }
+dt { display: inline; color: #5a6470 }
+dd { display: inline }
+.nota { font-size: 12px }
+.etichetta { color: #5a6470 }
+table { width: 100%; border-collapse: collapse; font: inherit; color: inherit }
+thead { display: table-header-group }
+th, td { padding: 4px 6px; text-align: left; vertical-align: top }
+th { border-bottom: 1px solid #b9c0c8; font-weight: 600; font-size: 12px; vertical-align: bottom }
+td { border-bottom: 1px solid #e3e6ea }
+th:first-child, td:first-child { padding-left: 0 }
+th:last-child, td:last-child { padding-right: 0 }
+.num { text-align: right; font-variant-numeric: tabular-nums }
+td.num, .data { white-space: nowrap }
+.descrizione { width: 45% }
+.iban { font-variant-numeric: tabular-nums; word-break: break-all }
+.altri-dati { margin-top: 3px; padding-left: 8px; border-left: 2px solid #e3e6ea }
+.totali { text-align: right }
+.totale { margin-top: 5px; font-size: 16px; font-weight: 600 }
+.totale dt { color: inherit }
+@media print {
+  .fattura { max-width: none; padding: 0 }
+  .fattura + .fattura { break-before: page }
+  h1, h2, h3 { break-after: avoid }
+  tr, .totali { break-inside: avoid }
+}
+    </style></head><body><article class="fattura"><header class="testata"><h1>TD01 – Fattura</h1><p class="estremi">N. <strong>1</strong> del <strong>01/05/2026</strong></p><p class="nota">Importi in <span>EUR</span></p></header><div class="parti"><section class="cedente"><h2>Cedente / prestatore</h2><p class="nome">ALFA SRL</p><p><span class="riga">VIA ROMA 1</span> <span class="riga">00100 ROMA (RM) – IT</span></p><dl><div><dt>Partita IVA:</dt> <dd>IT01234567890</dd></div></dl></section><section class="cessionario"><h2>Cessionario / committente</h2><p class="nome">MARIO ROSSI</p><p><span class="riga">VIA MILANO 2</span> <span class="riga">20100 MILANO (MI) – IT</span></p><dl><div><dt>Codice fiscale:</dt> <dd>RSSMRA80A01H501U</dd></div></dl></section></div><section class="righe"><h2>Beni e servizi</h2><table><thead><tr><th>N.</th><th>Descrizione</th><th class="num">Prezzo unitario</th><th class="num">IVA</th><th class="num">Importo</th></tr></thead><tbody><tr><td>1</td><td class="descrizione">Servizio 1</td><td class="num">10,00</td><td class="num">22,00%</td><td class="num">10,00</td></tr></tbody></table></section><section class="riepilogo-iva"><h2>Riepilogo IVA</h2><table><thead><tr><th>Aliquota / natura</th><th class="num">Imponibile</th><th class="num">Imposta</th></tr></thead><tbody><tr><td>22,00%</td><td class="num">10,00</td><td class="num">2,20</td></tr></tbody></table></section><section class="totali"><dl><div class="totale"><dt>Imponibile più imposta (calcolato, totale non indicato in fattura):</dt> <dd><span>EUR</span> <span>12,20</span></dd></div></dl></section></article><article class="fattura"><header class="testata"><h1>TD01 – Fattura</h1><p class="estremi">N. <strong>2</strong> del <strong>02/05/2026</strong></p><p class="nota">Importi in <span>EUR</span></p></header><div class="parti"><section class="cedente"><h2>Cedente / prestatore</h2><p class="nome">ALFA SRL</p><p><span class="riga">VIA ROMA 1</span> <span class="riga">00100 ROMA (RM) – IT</span></p><dl><div><dt>Partita IVA:</dt> <dd>IT01234567890</dd></div></dl></section><section class="cessionario"><h2>Cessionario / committente</h2><p class="nome">MARIO ROSSI</p><p><span class="riga">VIA MILANO 2</span> <span class="riga">20100 MILANO (MI) – IT</span></p><dl><div><dt>Codice fiscale:</dt> <dd>RSSMRA80A01H501U</dd></div></dl></section></div><section class="righe"><h2>Beni e servizi</h2><table><thead><tr><th>N.</th><th>Descrizione</th><th class="num">Prezzo unitario</th><th class="num">IVA</th><th class="num">Importo</th></tr></thead><tbody><tr><td>1</td><td class="descrizione">Servizio 2</td><td class="num">10,00</td><td class="num">22,00%</td><td class="num">10,00</td></tr></tbody></table></section><section class="riepilogo-iva"><h2>Riepilogo IVA</h2><table><thead><tr><th>Aliquota / natura</th><th class="num">Imponibile</th><th class="num">Imposta</th></tr></thead><tbody><tr><td>22,00%</td><td class="num">10,00</td><td class="num">2,20</td></tr></tbody></table></section><section class="totali"><dl><div class="totale"><dt>Imponibile più imposta (calcolato, totale non indicato in fattura):</dt> <dd><span>EUR</span> <span>12,20</span></dd></div></dl></section></article><article class="fattura"><header class="testata"><h1>TD01 – Fattura</h1><p class="estremi">N. <strong>3</strong> del <strong>03/05/2026</strong></p><p class="nota">Importi in <span>EUR</span></p></header><div class="parti"><section class="cedente"><h2>Cedente / prestatore</h2><p class="nome">ALFA SRL</p><p><span class="riga">VIA ROMA 1</span> <span class="riga">00100 ROMA (RM) – IT</span></p><dl><div><dt>Partita IVA:</dt> <dd>IT01234567890</dd></div></dl></section><section class="cessionario"><h2>Cessionario / committente</h2><p class="nome">MARIO ROSSI</p><p><span class="riga">VIA MILANO 2</span> <span class="riga">20100 MILANO (MI) – IT</span></p><dl><div><dt>Codice fiscale:</dt> <dd>RSSMRA80A01H501U</dd></div></dl></section></div><section class="righe"><h2>Beni e servizi</h2><table><thead><tr><th>N.</th><th>Descrizione</th><th class="num">Prezzo unitario</th><th class="num">IVA</th><th class="num">Importo</th></tr></thead><tbody><tr><td>1</td><td class="descrizione">Servizio 3</td><td class="num">10,00</td><td class="num">22,00%</td><td class="num">10,00</td></tr></tbody></table></section><section class="riepilogo-iva"><h2>Riepilogo IVA</h2><table><thead><tr><th>Aliquota / natura</th><th class="num">Imponibile</th><th class="num">Imposta</th></tr></thead><tbody><tr><td>22,00%</td><td class="num">10,00</td><td class="num">2,20</td></tr></tbody></table></section><section class="totali"><dl><div class="totale"><dt>Imponibile più imposta (calcolato, totale non indicato in fattura):</dt> <dd><span>EUR</span> <span>12,20</span></dd></div></dl></section></article></body></html>
