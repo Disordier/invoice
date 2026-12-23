@@ -809,6 +809,24 @@ fn xades_multipla_e_con_certificato_illeggibile() {
 }
 
 #[test]
+fn xades_con_certificato_a_capo_e_senza_riempimento() {
+    let xml = String::from_utf8(fx("ordinaria_xades.xml")).unwrap();
+    let (before, rest) = xml.split_once("<ds:X509Certificate>").unwrap();
+    let (certificate, after) = rest.split_once("</ds:X509Certificate>").unwrap();
+    assert!(certificate.ends_with('='));
+    let bare = certificate.trim_end_matches('=');
+    let lines: Vec<_> = bare.as_bytes().chunks(64).collect();
+    let lines = String::from_utf8(lines.join(&b"\r\n"[..])).unwrap();
+    let with = |certificate: &str| {
+        format!("{before}<ds:X509Certificate>{certificate}</ds:X509Certificate>{after}")
+    };
+    let r = verify("a.xml", with(&format!("\n{lines}\n")).as_bytes()).unwrap();
+    assert_xades(&r.signatures[0], "CN=Test Firmatario, O=Test, C=IT");
+    let r = verify("a.xml", with(&lines.replace("\r\n", "\r\n-")).as_bytes()).unwrap();
+    assert_xades(&r.signatures[0], "non disponibile");
+}
+
+#[test]
 fn xades_dentro_cades() {
     let mut p7m = Envelope::open("ordinaria.xml.p7m");
     *p7m.content() = fx("ordinaria_xades.xml");

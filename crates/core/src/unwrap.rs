@@ -5,13 +5,12 @@
 
 use std::borrow::Cow;
 
-use base64::Engine;
-use base64::engine::general_purpose::STANDARD;
 use cms::content_info::ContentInfo;
 use cms::signed_data::EncapsulatedContentInfo;
 use der::asn1::{ObjectIdentifier, OctetString};
 use der::{Any, Decode, Tag, Tagged};
 
+use crate::b64;
 use crate::ber;
 use crate::model::Container;
 use crate::text::{is_xml, without_padding};
@@ -152,9 +151,8 @@ fn as_der(data: &[u8]) -> Option<Cow<'_, [u8]>> {
         .filter(|line| !line.starts_with(b"-----"))
         .flatten()
         .copied()
-        .filter(|b| !b.is_ascii_whitespace())
         .collect();
-    let decoded = STANDARD.decode(base64).ok()?;
+    let decoded = b64::decode(&base64)?;
     (decoded.first() == Some(&DER_SEQUENCE)).then_some(Cow::Owned(decoded))
 }
 

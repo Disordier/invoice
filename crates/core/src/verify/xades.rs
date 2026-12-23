@@ -1,10 +1,9 @@
-use base64::Engine;
-use base64::engine::general_purpose::STANDARD;
 use chrono::DateTime;
 use roxmltree::Node;
 
 use super::certificate::{Certificate, readable_name, unknown_name};
 use super::{SignatureInfo, SignatureKind, not_verified};
+use crate::b64;
 use crate::ber::{self, elements};
 use crate::parse::{self, child, children, text_of};
 use crate::text::decode;
@@ -58,8 +57,7 @@ fn descend<'a, 'input: 'a>(
 
 /// Subject and issuer of a certificate in base64.
 fn certificate_names(base64: &str) -> Option<(String, String)> {
-    let base64: String = base64.split_ascii_whitespace().collect();
-    let der = ber::to_der(&STANDARD.decode(base64).ok()?)?;
+    let der = ber::to_der(&b64::decode(base64.as_bytes())?)?;
     let certificate = Certificate::parse(*elements(&der)?.first()?)?;
     Some((
         readable_name(certificate.subject),

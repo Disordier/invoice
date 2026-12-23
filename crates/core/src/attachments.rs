@@ -4,12 +4,10 @@
 
 use std::io::{Cursor, Read};
 
-use base64::Engine;
-use base64::alphabet;
-use base64::engine::general_purpose::{GeneralPurpose, PAD_INDIFFERENT};
 use roxmltree::Node;
 use zip::{CompressionMethod, ZipArchive};
 
+use crate::b64;
 use crate::parse::{BODY, ParseError, child, children, format_of, parse_document, text_of};
 use crate::text::decode;
 
@@ -18,8 +16,6 @@ const MAX_DECOMPRESSED: u64 = 200 * 1024 * 1024;
 /// Longest file name, in characters and in the bytes file systems accept.
 const MAX_NAME_CHARS: usize = 150;
 const MAX_NAME_BYTES: usize = 255;
-
-const BASE64: GeneralPurpose = GeneralPurpose::new(&alphabet::STANDARD, PAD_INDIFFERENT);
 
 const BAD_BASE64: &str = "codifica base64 non valida";
 const BAD_ZIP: &str = "archivio ZIP danneggiato o non supportato";
@@ -139,13 +135,11 @@ fn field(node: Node, name: &'static str) -> Option<String> {
     text_of(child(node, name))
 }
 
-/// The decoded `Attachment` element. Line wrapping and missing padding are
-/// common in real invoices.
+/// The decoded `Attachment` element.
 fn data(node: Node) -> Result<Vec<u8>, AttachmentError> {
     let broken = || AttachmentError::Decode(BAD_BASE64.into());
-    let mut encoded = field(node, "Attachment").ok_or_else(broken)?.into_bytes();
-    encoded.retain(|b| !matches!(b, b' ' | b'\t' | b'\r' | b'\n'));
-    BASE64.decode(encoded).map_err(|_| broken())
+    let encoded = field(node, "Attachment").ok_or_else(broken)?;
+    b64::decode(encoded.as_bytes()).ok_or_else(broken)
 }
 
 /// The content of the only file in the ZIP, or `None` if it holds several.

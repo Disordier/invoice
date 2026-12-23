@@ -222,3 +222,36 @@ fn p7m_seguito_da_altro() {
         assert!(matches!(result, Err(UnwrapError::Malformed(_))), "{tail:?}");
     }
 }
+
+#[test]
+fn p7m_base64_come_lo_scrivono_i_vari_programmi() {
+    // A length that needs padding: one or two NULs after the envelope at most.
+    let mut bytes = fx("ordinaria.xml.p7m");
+    while bytes.len() % 3 != 1 {
+        bytes.push(0);
+    }
+    let whole = STANDARD.encode(&bytes);
+    assert!(whole.ends_with("=="));
+    let bare = whole.trim_end_matches('=');
+    let lines = |text: &str, end: &str| {
+        let lines: Vec<_> = text.as_bytes().chunks(64).collect();
+        lines.join(end.as_bytes())
+    };
+    for text in [
+        bare.as_bytes().to_vec(),
+        lines(&whole, "\r\n"),
+        lines(bare, "\r\n"),
+        lines(bare, " \t\n"),
+    ] {
+        assert_signed_ordinaria(unwrap_file("a.xml.p7m", &text).unwrap());
+    }
+
+    for garbage in ["-", "%", "\u{e0}", "\0"] {
+        let text = format!("{}{garbage}{}", &whole[..100], &whole[100..]);
+        let result = unwrap_file("a.xml.p7m", text.as_bytes());
+        assert!(
+            matches!(result, Err(UnwrapError::Malformed(_))),
+            "{garbage:?}"
+        );
+    }
+}
