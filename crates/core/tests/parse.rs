@@ -130,6 +130,16 @@ fn malformato() {
 }
 
 #[test]
+fn messaggio_senza_contenuto_del_file() {
+    let xml = ordinaria_with("ALFA SRL", "ALFA &Segreto; SRL");
+    let message = parse_summaries(&xml).unwrap_err().to_string();
+    assert_eq!(
+        message,
+        "fattura non leggibile: XML non valido alla riga 20, colonna 31"
+    );
+}
+
+#[test]
 fn codifica_non_valida() {
     // Latin-1 bytes in a document that claims to be UTF-8.
     let mut xml = fx("win1252.xml");
@@ -213,6 +223,17 @@ fn extract_indice_inesistente() {
 fn labels() {
     assert_eq!(doc_type_label("TD01"), Some("Fattura"));
     assert_eq!(doc_type_label("TD04"), Some("Nota di credito"));
+    assert_eq!(
+        doc_type_label("TD20"),
+        Some(
+            "Autofattura per regolarizzazione e integrazione delle fatture \
+             (ex art.6 c.8 e 9-bis d.lgs. 471/97 o art.46 c.5 D.L. 331/93)"
+        )
+    );
+    assert_eq!(
+        doc_type_label("TD24"),
+        Some("Fattura differita di cui all'art. 21, comma 4, terzo periodo lett. a) DPR 633/72")
+    );
     for n in (1..=9).chain(16..=28) {
         let code = format!("TD{n:02}");
         assert!(doc_type_label(&code).is_some(), "{code}");

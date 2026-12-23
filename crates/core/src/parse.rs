@@ -153,7 +153,14 @@ fn parse_document(text: &str) -> Result<Document<'_>, ParseError> {
         roxmltree::Error::DtdDetected => {
             ParseError::Forbidden("dichiarazione DOCTYPE presente".into())
         }
-        other => ParseError::Malformed(other.to_string()),
+        // The library's own message is in English and quotes names from the file.
+        other => {
+            let at = other.pos();
+            ParseError::Malformed(format!(
+                "XML non valido alla riga {}, colonna {}",
+                at.row, at.col
+            ))
+        }
     })
 }
 
