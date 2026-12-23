@@ -9,7 +9,7 @@ use common::Lab;
 use invoice_app::backend::{Backend, InvoiceId, ViewRef};
 use invoice_app::navigation::allowed_in;
 use invoice_app::only_main;
-use invoice_app::print_window::response;
+use invoice_app::print_window::{gone, response};
 use tauri::Url;
 use tauri::ipc::{CallbackFn, InvokeBody};
 use tauri::test::{INVOKE_KEY, get_ipc_response, mock_builder, mock_context, noop_assets};
@@ -122,10 +122,30 @@ fn the_document_is_handed_over_once_and_to_the_print_window_only() {
     assert_eq!(served.status(), 200);
     assert_eq!(served.headers()["content-type"], "text/html; charset=utf-8");
     assert_eq!(served.headers()["cache-control"], "no-store");
+    assert_eq!(served.headers()["x-content-type-options"], "nosniff");
     assert_eq!(
         served.headers()["content-security-policy"],
         "default-src 'none'; style-src 'unsafe-inline'; img-src data:"
     );
     assert!(served.body().starts_with(b"<!DOCTYPE html>"));
     assert_eq!(response(Some(backend), "print", &path).status(), 404);
+}
+
+/// The app listens for the end of every window before there is any: a listener
+/// put on the window once it is made could miss it.
+#[test]
+fn the_job_is_over_when_the_window_that_prints_is_gone() {
+    let lab = Lab::with_fixtures();
+    let app = lab.app();
+    app.open(&lab.root());
+    app.wait_finished();
+    let row = app.row("ordinaria.xml").id;
+    let ids = [InvoiceId { body: 0, ..row }];
+    let backend: &Backend = &app.backend;
+    let view = ViewRef::Semplificata;
+    backend.prepare_print(&ids, &view).unwrap();
+    gone(Some(backend), "main");
+    assert!(backend.prepare_print(&ids, &view).is_err());
+    gone(Some(backend), "print");
+    assert!(backend.prepare_print(&ids, &view).is_ok());
 }

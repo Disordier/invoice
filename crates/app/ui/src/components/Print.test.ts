@@ -65,6 +65,19 @@ test('for more than one it asks first, and Annulla prints nothing', async () => 
   expect(api.printInvoices).toHaveBeenCalledExactlyOnceWith(app.selection, app.view);
 });
 
+test('they are printed in the order of the list, not in that of the clicks', async () => {
+  const { app, api } = await renderApp();
+  const chosen = () => good().slice(0, 3);
+  await click(chosen()[2]!);
+  await click(chosen()[0]!, { ctrlKey: true });
+  await click(chosen()[1]!, { ctrlKey: true });
+  const [third, first, second] = app.selection;
+
+  await click(fromList());
+  await click(inDialog('Stampa'));
+  expect(api.printInvoices).toHaveBeenCalledExactlyOnceWith([first, second, third], app.view);
+});
+
 test('the invoice of the preview is printed alone, whatever is selected', async () => {
   const { app, api } = await selected(2);
   await click(buttons()[1]!);

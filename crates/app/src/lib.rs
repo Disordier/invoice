@@ -31,9 +31,15 @@ pub fn run(backend: Result<Backend, AppError>) -> tauri::Result<()> {
                 request.uri().path(),
             )
         })
-        // The window that prints does not keep the application open.
+        // Set here, before any window: no end of one is missed.
         .on_window_event(|window, event| {
-            if window.label() == MAIN_WINDOW && matches!(event, WindowEvent::Destroyed) {
+            if !matches!(event, WindowEvent::Destroyed) {
+                return;
+            }
+            let backend = window.try_state::<Backend>();
+            print_window::gone(backend.as_deref(), window.label());
+            // The window that prints does not keep the application open.
+            if window.label() == MAIN_WINDOW {
                 print_window::close(window.app_handle());
             }
         })

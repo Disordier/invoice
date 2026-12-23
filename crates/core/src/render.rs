@@ -100,11 +100,17 @@ pub fn render(xml: &[u8], body_index: Option<u32>, view: &View) -> Result<String
     })
 }
 
-/// What is inside a page of [`render`], to be put in another one: cleaned as that
-/// of a [`View::Custom`], with each style sheet and each `style` attribute as
-/// `css` says.
-pub fn page_content(page: &str, css: impl Fn(&str) -> String) -> Result<String, RenderError> {
-    content(page, &css, Instant::now() + TIMEOUT).map_err(unfit)
+/// What is inside a page of [`render`] made with `view`, to be put in another
+/// one: cleaned as that of a [`View::Custom`], with each style sheet and each
+/// `style` attribute as `css` says. The page of an own view is taken whole,
+/// however large: the limits are for the style sheets of others.
+pub fn page_content(
+    page: &str,
+    view: &View,
+    css: impl Fn(&str) -> String,
+) -> Result<String, RenderError> {
+    let deadline = matches!(view, View::Custom(_)).then(|| Instant::now() + TIMEOUT);
+    content(page, &css, deadline).map_err(unfit)
 }
 
 /// Why a page could not be cleaned.

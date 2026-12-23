@@ -90,6 +90,7 @@ pub(crate) enum Unfit {
 
 /// A page that can neither run nor ask anything.
 pub(crate) fn sanitize(html: &str, deadline: Instant) -> Result<String, Unfit> {
+    let deadline = Some(deadline);
     write(&read(html, deadline)?, START, None, deadline)
 }
 
@@ -97,13 +98,14 @@ pub(crate) fn sanitize(html: &str, deadline: Instant) -> Result<String, Unfit> {
 pub(crate) type Css<'a> = &'a dyn Fn(&str) -> String;
 
 /// The same without what comes before the content of a page, and with each style
-/// sheet and each `style` attribute as `css` says.
-pub(crate) fn content(html: &str, css: Css, deadline: Instant) -> Result<String, Unfit> {
+/// sheet and each `style` attribute as `css` says. Without a `deadline` there
+/// are no limits, of time or of size: for a page of our own style sheets.
+pub(crate) fn content(html: &str, css: Css, deadline: Option<Instant>) -> Result<String, Unfit> {
     write(&read(html, deadline)?, "", Some(css), deadline)
 }
 
 /// Parses the page a step at a time, because the parser cannot be stopped.
-fn read(html: &str, deadline: Instant) -> Result<Vec<Node>, Unfit> {
+fn read(html: &str, deadline: Option<Instant>) -> Result<Vec<Node>, Unfit> {
     let mut parser = parser();
     if feed(&mut parser, html, deadline) {
         Ok(parser.finish())
@@ -120,9 +122,9 @@ fn parser() -> Parser<Tree> {
     parse_fragment(Tree::default(), options, context, Vec::new(), false)
 }
 
-/// Whether the page is within the limits.
-fn feed(parser: &mut Parser<Tree>, html: &str, deadline: Instant) -> bool {
-    if html.len() > MAX_SIZE {
+/// Whether the page is within the limits, if there are any.
+fn feed(parser: &mut Parser<Tree>, html: &str, deadline: Option<Instant>) -> bool {
+    if deadline.is_some() && html.len() > MAX_SIZE {
         return false;
     }
     // The mark of the order of the bytes.
@@ -131,7 +133,8 @@ fn feed(parser: &mut Parser<Tree>, html: &str, deadline: Instant) -> bool {
         let (step, after) = rest.split_at(rest.floor_char_boundary(STEP));
         parser.process(step.into());
         rest = after;
-        if parser.tokenizer.sink.sink.too_large.get() || Instant::now() > deadline {
+        let tree = &parser.tokenizer.sink.sink;
+        if deadline.is_some_and(|end| tree.too_large.get() || Instant::now() > end) {
             return false;
         }
     }
@@ -149,13 +152,13 @@ fn write(
     nodes: &[Node],
     start: &str,
     css: Option<Css>,
-    deadline: Instant,
+    deadline: Option<Instant>,
 ) -> Result<String, Unfit> {
     let mut page = HtmlSerializer::new(start.as_bytes().to_vec(), Default::default());
     let mut has_text = false;
     let mut to_visit = vec![Visit::Node(DOCUMENT)];
     while let Some(visit) = to_visit.pop() {
-        if page.writer.len() > MAX_SIZE || Instant::now() > deadline {
+        if deadline.is_some_and(|end| page.writer.len() > MAX_SIZE || Instant::now() > end) {
             return Err(Unfit::TooLarge);
         }
         let node = match visit {

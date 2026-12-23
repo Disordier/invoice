@@ -1,8 +1,11 @@
 mod common;
 
 use std::fs;
+use std::time::Duration;
 
-use invoice_app::backend::print::{MAX_PRINTED, PrintItem, adapt_css, css_string, document};
+use invoice_app::backend::print::{
+    MAX_PRINTED, PrintItem, PrintLimits, adapt_css, css_string, document,
+};
 use invoice_app::backend::{AppError, InvoiceId, PrintJob, ViewRef};
 
 use common::{App, Lab, code};
@@ -238,6 +241,14 @@ fn the_css_is_changed_only_where_it_must() {
         (
             "a{background-position:0;object-position:0}.position{}",
             "a{background-position:0;object-position:0}.position{}",
+        ),
+        // A line ending of two characters is one space after an escape.
+        ("a{p\\6f\r\nsition:x}", "a{x-position:x}"),
+        ("a{\\70\r\nage:x}", "a{x-page:x}"),
+        // The root after another part of a selector does not run into it.
+        (
+            "html:root{}.a:root>p{}",
+            "x-html:is(x-html){}.a:is(x-html)>p{}",
         ),
         // The elements that are not in a shadow root.
         (
@@ -506,4 +517,123 @@ fn measure_200_invoices() {
         let elapsed = start.elapsed();
         println!("{view:?}: {elapsed:?}, {} bytes", printed(&app, &job).len());
     }
+}
+
+/// An imported style sheet can be of megabytes: a time that grew with the square
+/// of its length would hold the job for hours.
+#[test]
+fn the_css_is_rewritten_in_a_time_that_grows_with_its_length() {
+    const SIZE: usize = 400 << 10;
+    for piece in [
+        "\\",
+        "body ",
+        "html ",
+        ":root ",
+        "page ",
+        "position/*",
+        "page/**/",
+        "\\70 ",
+    ] {
+        let css = piece.repeat(SIZE / piece.len());
+        let (done, wait) = std::sync::mpsc::channel();
+        std::thread::spawn(move || done.send(adapt_css(&css).len()));
+        assert!(
+            wait.recv_timeout(Duration::from_secs(2)).is_ok(),
+            "{piece:?} takes too long"
+        );
+    }
+}
+
+/// The limits of a job that nothing reaches.
+fn limits(each: &dyn Fn()) -> PrintLimits<'_> {
+    PrintLimits {
+        time: Duration::from_secs(600),
+        bytes: 1 << 30,
+        each,
+    }
+}
+
+#[test]
+fn a_job_that_takes_too_much_is_given_up() {
+    let lab = Lab::with_fixtures();
+    let app = open(&lab);
+    let ids = [id(&app, "ordinaria.xml"), id(&app, "lotto.xml")];
+    let view = ViewRef::Semplificata;
+    let slow = || std::thread::sleep(Duration::from_millis(20));
+    let mut late = limits(&slow);
+    late.time = Duration::from_millis(1);
+    let mut large = limits(&|| {});
+    large.bytes = 1000;
+    for limits in [late, large] {
+        let error = app
+            .backend
+            .prepare_print_within(&ids, &view, &limits)
+            .unwrap_err();
+        assert_eq!(error.code, "stampa_troppo_grande");
+        assert_eq!(
+            error.message,
+            "La stampa è troppo grande o richiede troppo tempo: seleziona meno fatture."
+        );
+    }
+    let job = app.backend.prepare_print(&ids, &view).unwrap();
+    app.backend.end_print(&job.token);
+}
+
+#[test]
+fn a_job_that_breaks_does_not_keep_its_place() {
+    let lab = Lab::with_fixtures();
+    let app = open(&lab);
+    let ids = [id(&app, "ordinaria.xml")];
+    let view = ViewRef::Semplificata;
+    let broken = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        let each = || panic!("broken");
+        app.backend
+            .prepare_print_within(&ids, &view, &limits(&each))
+    }));
+    assert!(broken.is_err());
+    assert!(app.backend.prepare_print(&ids, &view).is_ok());
+}
+
+/// The page of an imported style sheet can pass its limits only once its CSS is
+/// rewritten: the invoice is then not in the document, and the user is told.
+#[test]
+fn an_invoice_whose_page_cannot_be_converted_is_counted() {
+    let lab = Lab::with_fixtures();
+    let app = open(&lab);
+    // Each `@` becomes four characters: 5 MB of them pass the limit of a page.
+    // The sheet itself can be of 1 MB: it makes them by doubling.
+    let double: String = (1..=9)
+        .map(|n| {
+            let half = format!("$v{}", n - 1);
+            let all = [half.as_str(); 4].join(", ");
+            format!(r#"<xsl:variable name="v{n}" select="concat({all})"/>"#)
+        })
+        .collect();
+    let stylesheet = format!(
+        r#"<xsl:stylesheet version="1.0" xmlns:xsl="http://www.w3.org/1999/XSL/Transform">
+<xsl:output method="html"/><xsl:template match="/"><html><body>
+<xsl:variable name="v0" select="'@@@@@@@@@@@@@@@@'"/>{double}
+<xsl:if test="//DettaglioLinee"><style><xsl:value-of select="concat($v9, $v8)"/></style></xsl:if>
+<p>buona</p></body></html></xsl:template></xsl:stylesheet>"#
+    );
+    let sheet = lab
+        .store()
+        .add_stylesheet("grande.xsl", stylesheet.as_bytes())
+        .unwrap()
+        .id;
+    let view = ViewRef::Custom { id: sheet };
+    let fine = id(&app, "semplificata.xml");
+    let large = id(&app, "ordinaria.xml");
+
+    let job = app
+        .backend
+        .prepare_print(&[fine.clone(), large.clone()], &view)
+        .unwrap();
+    assert_eq!(job.left_out, 1);
+    let document = printed(&app, &job);
+    assert_eq!(document.matches("<template shadowrootmode").count(), 1);
+    assert!(!document.contains("non si può stampare"));
+
+    // Nothing to print: no document.
+    assert!(app.backend.prepare_print(&[large], &view).is_err());
 }

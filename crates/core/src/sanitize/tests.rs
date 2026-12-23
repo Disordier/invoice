@@ -478,7 +478,7 @@ fn names(built: &Built) -> HashSet<QualName> {
 /// For any page: only what is allowed is left, no text is lost, and cleaning
 /// again changes neither.
 fn assert_properties(html: &str) -> bool {
-    let expected = visible_text(&read(html, later()).unwrap());
+    let expected = visible_text(&read(html, Some(later())).unwrap());
     let page = match try_page(html) {
         Ok(page) => page,
         Err(unfit) => {
@@ -564,7 +564,7 @@ fn attributes_have_a_limit() {
     ] {
         let mut parser = parser();
         let start = Instant::now();
-        assert!(!feed(&mut parser, &page, later()), "{what}");
+        assert!(!feed(&mut parser, &page, Some(later())), "{what}");
         let time = start.elapsed();
         let tree = &parser.tokenizer.sink.sink;
         // What a step adds past the limit is little.

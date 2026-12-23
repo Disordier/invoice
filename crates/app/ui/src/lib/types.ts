@@ -132,10 +132,10 @@ export type AppInfo = { version: string; logPath: string; dataPath: string };
 /** Stops listening to an event. */
 export type Unlisten = () => void;
 
-/** The commands and the events of the backend. A command that fails rejects with an `AppError`. */
 /** The invoices left out of the document, as their file cannot be read. */
 export type PrintReport = { leftOut: number };
 
+/** The commands and the events of the backend. A command that fails rejects with an `AppError`. */
 export interface Api {
   /** Asks the user for a folder, with the dialog of the system; undefined if none is chosen. */
   pickFolder(title?: string): Promise<string | undefined>;

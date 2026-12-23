@@ -8,9 +8,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 use tauri::http::{Response, StatusCode, header};
 use tauri::webview::{NewWindowResponse, PageLoadEvent};
-use tauri::{
-    AppHandle, Manager, Url, WebviewUrl, WebviewWindow, WebviewWindowBuilder, WindowEvent,
-};
+use tauri::{AppHandle, Manager, Url, WebviewUrl, WebviewWindow, WebviewWindowBuilder};
 
 use crate::backend::print::{CSP, PRINT_WINDOW};
 use crate::backend::{AppError, Backend};
@@ -34,6 +32,7 @@ pub fn response(backend: Option<&Backend>, label: &str, path: &str) -> Response<
         (header::CONTENT_TYPE, "text/html; charset=utf-8"),
         (header::CACHE_CONTROL, "no-store"),
         (header::CONTENT_SECURITY_POLICY, CSP),
+        (header::X_CONTENT_TYPE_OPTIONS, "nosniff"),
     ] {
         headers.insert(name, header::HeaderValue::from_static(value));
     }
@@ -41,13 +40,22 @@ pub fn response(backend: Option<&Backend>, label: &str, path: &str) -> Response<
 }
 
 /// Opens the window on the document of the job with this token: the dialog
-/// comes up when it is loaded. The job ends when the window is gone.
+/// comes up when it is loaded. The job ends when the window is [`gone`].
 pub fn open(app: &AppHandle, token: &str) -> Result<(), AppError> {
     let opened = build(app, token);
     if opened.is_err() {
         end(app, token);
     }
     opened.map_err(|_| AppError::new("stampa", "Non è stato possibile aprire la stampa."))
+}
+
+/// The window with this label is gone: if it is the one that prints, the job is
+/// over. The application listens to all windows from the start, so that no end
+/// is missed.
+pub fn gone(backend: Option<&Backend>, label: &str) {
+    if let Some(backend) = backend.filter(|_| label == PRINT_WINDOW) {
+        backend.end_printing();
+    }
 }
 
 /// Closes the window that prints, if there is one.
@@ -67,7 +75,7 @@ fn build(app: &AppHandle, token: &str) -> tauri::Result<()> {
     let url =
         Url::parse(&format!("{SCHEME}://localhost/{token}")).map_err(tauri::Error::InvalidUrl)?;
     let asked = AtomicBool::new(false);
-    let window = WebviewWindowBuilder::new(app, PRINT_WINDOW, WebviewUrl::CustomProtocol(url))
+    WebviewWindowBuilder::new(app, PRINT_WINDOW, WebviewUrl::CustomProtocol(url))
         .title("Stampa")
         .inner_size(900.0, 700.0)
         .disable_javascript()
@@ -79,26 +87,33 @@ fn build(app: &AppHandle, token: &str) -> tauri::Result<()> {
             }
         })
         .build()?;
-    let app = app.clone();
-    let token = token.to_owned();
-    window.on_window_event(move |event| {
-        if matches!(event, WindowEvent::Destroyed) {
-            end(&app, &token);
-        }
-    });
     Ok(())
 }
+
+#[cfg(target_os = "linux")]
+const FAILED: &str = "La stampa non è riuscita. Controlla la stampante e riprova.";
 
 /// Here the system says when it is done: the window is closed then, or when the
 /// dialog is cancelled.
 #[cfg(target_os = "linux")]
 fn print(window: &WebviewWindow) -> tauri::Result<()> {
+    use tauri_plugin_dialog::{DialogExt, MessageDialogKind};
     use webkit2gtk::{PrintOperation, PrintOperationExt, PrintOperationResponse};
 
     let shown = window.clone();
     window.with_webview(move |webview| {
         let operation = PrintOperation::new(&webview.inner());
         let printed = shown.clone();
+        // Followed by `finished`, which closes the window.
+        let app = shown.app_handle().clone();
+        operation.connect_failed(move |_, _| {
+            // The text of the system may tell of files and of printers.
+            app.dialog()
+                .message(FAILED)
+                .title("Stampa")
+                .kind(MessageDialogKind::Error)
+                .show(|_| {});
+        });
         // Also after a failure.
         operation.connect_finished(move |_| {
             let _ = printed.destroy();

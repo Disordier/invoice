@@ -969,3 +969,19 @@ fn golden() {
         }
     }
 }
+
+/// The layout for a narrow window is not for paper: some engines measure a
+/// printed page as narrow.
+#[test]
+fn the_rules_for_a_narrow_window_are_only_for_the_screen() {
+    for stylesheet in invoice_core::own_stylesheets() {
+        let narrow: Vec<&str> = stylesheet
+            .lines()
+            .filter(|line| line.contains("@media") && line.contains("max-width"))
+            .collect();
+        assert!(!narrow.is_empty());
+        for rule in narrow {
+            assert!(rule.contains("@media screen and ("), "{rule}");
+        }
+    }
+}

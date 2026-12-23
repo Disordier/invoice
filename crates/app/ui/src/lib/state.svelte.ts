@@ -682,7 +682,10 @@ export class AppState {
   /** The answer comes when the window that prints is open. */
   async #print(ids: InvoiceId[]): Promise<void> {
     this.printing = { step: 'preparing' };
-    const report = await this.#guard(() => this.#api.printInvoices(ids, this.view));
+    const view = this.view;
+    const report = await this.#guard(async () =>
+      this.#api.printInvoices(await this.#inListOrder(ids), view),
+    );
     this.printing = undefined;
     const left = report?.leftOut ?? 0;
     if (left === 1) {
@@ -690,6 +693,26 @@ export class AppState {
     } else if (left > 1) {
       this.problem = `${formatCount(left)} fatture non sono state incluse nella stampa: non è stato possibile leggerle.`;
     }
+  }
+
+  /**
+   * The same invoices as the list shows them, whatever the order of the clicks.
+   * The pages in memory may not have them all, so the list is read from the top.
+   */
+  async #inListOrder(ids: InvoiceId[]): Promise<InvoiceId[]> {
+    if (ids.length < 2) return ids;
+    const missing = new Set(ids.map(keyOf));
+    const places = new Map<string, number>();
+    for (let offset = 0; missing.size > 0; offset += MAX_ROWS) {
+      const { total, rows } = await this.#fetch(offset, MAX_ROWS);
+      rows.forEach((row, i) => {
+        if (missing.delete(keyOf(row.id))) places.set(keyOf(row.id), offset + i);
+      });
+      if (offset + MAX_ROWS >= total) break;
+    }
+    // What the list does not have any more comes last.
+    const place = (id: InvoiceId) => places.get(keyOf(id)) ?? Number.MAX_SAFE_INTEGER;
+    return [...ids].sort((a, b) => place(a) - place(b));
   }
 
   async reveal(row: Row): Promise<void> {

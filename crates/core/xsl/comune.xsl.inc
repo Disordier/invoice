@@ -1013,7 +1013,7 @@ td.num, .data, .codici div, .sconti div { white-space: nowrap }
 .totali { text-align: right }
 .totale { margin-top: 5px; font-size: 16px; font-weight: 600 }
 .totale dt { color: inherit }
-@media (max-width: 560px) {
+@media screen and (max-width: 560px) {
   .fattura { padding: 12px }
   .parti, .gruppi { grid-template-columns: minmax(0, 1fr) }
 }
