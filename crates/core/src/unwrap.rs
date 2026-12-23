@@ -1,6 +1,7 @@
 //! `.p7m` (CAdES) and `.tsd` (RFC 5544) envelopes → invoice XML.
 //!
-//! Signatures and timestamps are only opened here, never verified.
+//! Signatures and timestamps are only opened here, never verified: that is the
+//! job of `verify`, which walks the same envelopes through [`walk`].
 
 use std::borrow::Cow;
 
@@ -64,6 +65,23 @@ fn malformed() -> UnwrapError {
 /// The content decides the type; `file_name` only tells apart a damaged
 /// envelope from a file that never was one.
 pub fn unwrap_file(file_name: &str, bytes: &[u8]) -> Result<Unwrapped, UnwrapError> {
+    walk(file_name, bytes, |_, _| ())
+}
+
+/// A CMS envelope, normalised to DER.
+pub(crate) struct Envelope {
+    pub(crate) kind: Container,
+    /// Elements of the `SignedData` or `TimeStampedData`.
+    pub(crate) fields: Vec<Any>,
+}
+
+/// Does the work of [`unwrap_file`], showing every envelope to `visit` from the
+/// outermost in, with the content it holds (`None` if it is not included).
+pub(crate) fn walk(
+    file_name: &str,
+    bytes: &[u8],
+    mut visit: impl FnMut(&Envelope, Option<&[u8]>),
+) -> Result<Unwrapped, UnwrapError> {
     let mut data = Cow::Borrowed(bytes);
     let mut container = Container::Xml;
     let (mut signed, mut timestamped) = (false, false);
@@ -89,13 +107,17 @@ pub fn unwrap_file(file_name: &str, bytes: &[u8]) -> Result<Unwrapped, UnwrapErr
             break;
         }
 
-        let (kind, content) = open(&der)?;
-        match kind {
+        let envelope = open(&der)?;
+        let content = envelope.content()?;
+        visit(&envelope, content.as_deref());
+        let content = content.ok_or_else(|| unsupported(DETACHED))?;
+
+        match envelope.kind {
             Container::Tsd => timestamped = true,
             _ => signed = true,
         }
         if layers == 0 {
-            container = kind;
+            container = envelope.kind;
         }
         data = Cow::Owned(content);
     }
@@ -129,41 +151,49 @@ fn as_der(data: &[u8]) -> Option<Cow<'_, [u8]>> {
     (decoded.first() == Some(&DER_SEQUENCE)).then_some(Cow::Owned(decoded))
 }
 
-/// Opens one envelope, returning its kind and what it holds.
-fn open(envelope: &[u8]) -> Result<(Container, Vec<u8>), UnwrapError> {
+/// Opens one envelope.
+fn open(envelope: &[u8]) -> Result<Envelope, UnwrapError> {
     let der = ber::to_der(envelope).ok_or_else(malformed)?;
     let info = ContentInfo::from_der(&der).map_err(|_| malformed())?;
+    let kind = match info.content_type {
+        ID_SIGNED_DATA => Container::P7m,
+        ID_TIMESTAMPED_DATA => Container::Tsd,
+        _ => return Err(unsupported(UNKNOWN_ENVELOPE)),
+    };
     // Both structures are read as plain lists of elements: only the content
     // matters here, so odd certificates or evidence must not stop extraction.
-    let fields: Vec<Any> = info.content.decode_as().map_err(|_| malformed())?;
-    match info.content_type {
-        ID_SIGNED_DATA => Ok((Container::P7m, signed_content(&fields)?)),
-        ID_TIMESTAMPED_DATA => Ok((Container::Tsd, timestamped_content(&fields)?)),
-        _ => Err(unsupported(UNKNOWN_ENVELOPE)),
+    let fields = info.content.decode_as().map_err(|_| malformed())?;
+    Ok(Envelope { kind, fields })
+}
+
+impl Envelope {
+    fn content(&self) -> Result<Option<Vec<u8>>, UnwrapError> {
+        match self.kind {
+            Container::Tsd => Ok(self.timestamped_content()),
+            _ => self.signed_content(),
+        }
     }
-}
 
-/// `SignedData ::= SEQUENCE { version, digestAlgorithms, encapContentInfo, … }`
-fn signed_content(fields: &[Any]) -> Result<Vec<u8>, UnwrapError> {
-    let encapsulated: EncapsulatedContentInfo = fields
-        .get(2)
-        .ok_or_else(malformed)?
-        .decode_as()
-        .map_err(|_| malformed())?;
-    let content: OctetString = encapsulated
-        .econtent
-        .ok_or_else(|| unsupported(DETACHED))?
-        .decode_as()
-        .map_err(|_| malformed())?;
-    Ok(content.into_bytes())
-}
+    /// `SignedData ::= SEQUENCE { version, digestAlgorithms, encapContentInfo, … }`
+    fn signed_content(&self) -> Result<Option<Vec<u8>>, UnwrapError> {
+        let encapsulated: EncapsulatedContentInfo = self
+            .fields
+            .get(2)
+            .ok_or_else(malformed)?
+            .decode_as()
+            .map_err(|_| malformed())?;
+        let Some(content) = encapsulated.econtent else {
+            return Ok(None);
+        };
+        let content: OctetString = content.decode_as().map_err(|_| malformed())?;
+        Ok(Some(content.into_bytes()))
+    }
 
-/// `TimeStampedData` has a single `OCTET STRING` among its elements: the
-/// optional `content`.
-fn timestamped_content(fields: &[Any]) -> Result<Vec<u8>, UnwrapError> {
-    let content = fields
-        .iter()
-        .find(|field| field.tag() == Tag::OctetString)
-        .ok_or_else(|| unsupported(DETACHED))?;
-    Ok(content.value().to_vec())
+    /// `TimeStampedData` has a single `OCTET STRING` among its elements: the
+    /// optional `content`.
+    fn timestamped_content(&self) -> Option<Vec<u8>> {
+        let mut fields = self.fields.iter();
+        let content = fields.find(|field| field.tag() == Tag::OctetString)?;
+        Some(content.value().to_vec())
+    }
 }

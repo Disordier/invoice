@@ -9,6 +9,7 @@ mod parse;
 mod render;
 mod scan;
 mod unwrap;
+mod verify;
 
 pub use attachments::{
     Attachment, AttachmentError, AttachmentInfo, list_attachments, read_attachment, safe_file_name,
@@ -22,3 +23,4 @@ pub use render::own_stylesheets;
 pub use render::{RenderError, View, render, validate_stylesheet};
 pub use scan::{ScanProgress, ScanReport, scan};
 pub use unwrap::{UnwrapError, Unwrapped, unwrap_file};
+pub use verify::{Integrity, SignatureInfo, SignatureKind, SignatureReport, TimestampInfo, verify};

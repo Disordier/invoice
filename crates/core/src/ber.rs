@@ -104,8 +104,36 @@ fn split_content(first_length: u8, input: &[u8]) -> Option<(&[u8], &[u8])> {
     input.split_at_checked(length)
 }
 
+/// One element of a definite-length encoding.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct Element<'a> {
+    /// First byte of the tag, which is the whole of it for numbers below 31.
+    pub(crate) tag: u8,
+    pub(crate) content: &'a [u8],
+    /// The element as encoded, tag and length included.
+    pub(crate) raw: &'a [u8],
+}
+
+/// Splits what a constructed element holds into its children, without looking
+/// inside them. `None` if it is not a sequence of definite-length elements.
+pub(crate) fn elements(mut input: &[u8]) -> Option<Vec<Element<'_>>> {
+    let mut found = Vec::new();
+    while !input.is_empty() {
+        let (tag, rest) = input.split_at(tag_size(input)?);
+        let (&first_length, rest) = rest.split_first()?;
+        let (content, rest) = split_content(first_length, rest)?;
+        found.push(Element {
+            tag: tag[0],
+            content,
+            raw: &input[..input.len() - rest.len()],
+        });
+        input = rest;
+    }
+    Some(found)
+}
+
 /// Appends an element with its length in the shortest form, as DER requires.
-fn push_element(tag: &[u8], content: &[u8], output: &mut Vec<u8>) {
+pub(crate) fn push_element(tag: &[u8], content: &[u8], output: &mut Vec<u8>) {
     output.extend_from_slice(tag);
     let length = content.len();
     if length < usize::from(INDEFINITE) {
