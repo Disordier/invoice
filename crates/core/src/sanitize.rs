@@ -483,7 +483,15 @@ impl TreeSink for Tree {
     fn parse_error(&self, _: Cow<'static, str>) {}
     fn append_doctype_to_document(&self, _: StrTendril, _: StrTendril, _: StrTendril) {}
     fn set_quirks_mode(&self, _: QuirksMode) {}
-    fn add_attrs_if_missing(&self, _: &usize, _: Vec<Attribute>) {}
+    /// Of a second `<html>` or `<body>`: a browser gives them to the first,
+    /// here they are dropped.
+    fn add_attrs_if_missing(&self, _element: &usize, _attributes: Vec<Attribute>) {
+        #[cfg(test)]
+        if !_attributes.is_empty() {
+            let name = self.nodes.borrow()[*_element].name.clone();
+            self.seen.borrow_mut().push((name, _attributes));
+        }
+    }
 }
 
 #[cfg(test)]

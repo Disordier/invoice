@@ -448,7 +448,7 @@ impl Random {
         for word in 0..5 + self.below(40) {
             let list = [&ELEMENTS[..], &REMOVED, &BLOCKS, OTHERS][self.below(4)];
             let name = self.pick(list);
-            match self.below(8) {
+            match self.below(10) {
                 0..=2 => {
                     html.push_str(&format!("<{name}"));
                     for _ in 0..self.below(3) {
@@ -460,6 +460,9 @@ impl Random {
                 }
                 3 | 4 => html.push_str(&format!("</{name}>")),
                 5 => html.push_str(self.pick(PIECES)),
+                // Kept or not according to their value: often.
+                6 => html.push_str(&format!("<a href=\"{}\">", self.pick(VALUES))),
+                7 => html.push_str(&format!("<img src=\"{}\">", self.pick(VALUES))),
                 _ => html.push_str(&format!("t{word} ")),
             }
         }
@@ -492,6 +495,32 @@ fn assert_properties(html: &str) -> bool {
     assert_eq!(again.text, expected, "{html:?}\n{page}");
     assert!(names(&again).is_subset(&names(&built)), "{html:?}\n{page}");
     true
+}
+
+/// The generator often makes the two attributes that are kept or not according
+/// to their value.
+#[test]
+fn the_generator_makes_links_and_images() {
+    let mut random = Random(0x5EED_CAFE_F00D);
+    let pages: Vec<_> = (0..500).map(|_| random.soup()).collect();
+    for start in ["<a href=", "<img src="] {
+        let with = pages.iter().filter(|page| page.contains(start)).count();
+        assert!(with > 350, "{start}: {with}");
+    }
+}
+
+/// A second `<html>` or `<body>` makes no element, but a browser gives its
+/// attributes to the first: the checks must see them.
+#[test]
+#[should_panic(expected = "onclick")]
+fn an_attribute_merged_onto_the_body_is_seen() {
+    assert_safe(&format!("{START}<p>x</p><body onclick=x()>"));
+}
+
+#[test]
+#[should_panic(expected = "onclick")]
+fn an_attribute_merged_onto_the_root_is_seen() {
+    assert_safe(&format!("{START}<p>x</p><html onclick=x()>"));
 }
 
 #[test]
