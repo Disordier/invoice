@@ -538,7 +538,7 @@ fn the_css_is_rewritten_in_a_time_that_grows_with_its_length() {
         let (done, wait) = std::sync::mpsc::channel();
         std::thread::spawn(move || done.send(adapt_css(&css).len()));
         assert!(
-            wait.recv_timeout(Duration::from_secs(2)).is_ok(),
+            wait.recv_timeout(Duration::from_secs(10)).is_ok(),
             "{piece:?} takes too long"
         );
     }

@@ -468,9 +468,9 @@ export class AppState {
     this.total = total;
   }
 
-  async #fetch(offset: number, limit: number): Promise<InvoicePage> {
+  async #fetch(offset: number, limit: number, filter = this.filter): Promise<InvoicePage> {
     const asked = this.#clock;
-    const { total, rows } = await this.#api.listInvoices(this.filter, offset, limit);
+    const { total, rows } = await this.#api.listInvoices(filter, offset, limit);
     const flag = (row: Row) => {
       const own = this.#flags.get(row.id.hash);
       return own && own.since > asked ? { ...row, flagged: own.flagged } : row;
@@ -682,16 +682,17 @@ export class AppState {
   /** The answer comes when the window that prints is open. */
   async #print(ids: InvoiceId[]): Promise<void> {
     this.printing = { step: 'preparing' };
-    const view = this.view;
+    // Those of now, whatever changes while the list is read.
+    const { view, filter } = this;
     const report = await this.#guard(async () =>
-      this.#api.printInvoices(await this.#inListOrder(ids), view),
+      this.#api.printInvoices(await this.#inListOrder(ids, filter), view),
     );
     this.printing = undefined;
     const left = report?.leftOut ?? 0;
     if (left === 1) {
-      this.problem = '1 fattura non è stata inclusa nella stampa: non è stato possibile leggerla.';
+      this.problem = '1 fattura non è stata inclusa nella stampa: non è stato possibile prepararla.';
     } else if (left > 1) {
-      this.problem = `${formatCount(left)} fatture non sono state incluse nella stampa: non è stato possibile leggerle.`;
+      this.problem = `${formatCount(left)} fatture non sono state incluse nella stampa: non è stato possibile prepararle.`;
     }
   }
 
@@ -699,12 +700,12 @@ export class AppState {
    * The same invoices as the list shows them, whatever the order of the clicks.
    * The pages in memory may not have them all, so the list is read from the top.
    */
-  async #inListOrder(ids: InvoiceId[]): Promise<InvoiceId[]> {
+  async #inListOrder(ids: InvoiceId[], filter: Filter): Promise<InvoiceId[]> {
     if (ids.length < 2) return ids;
     const missing = new Set(ids.map(keyOf));
     const places = new Map<string, number>();
     for (let offset = 0; missing.size > 0; offset += MAX_ROWS) {
-      const { total, rows } = await this.#fetch(offset, MAX_ROWS);
+      const { total, rows } = await this.#fetch(offset, MAX_ROWS, filter);
       rows.forEach((row, i) => {
         if (missing.delete(keyOf(row.id))) places.set(keyOf(row.id), offset + i);
       });

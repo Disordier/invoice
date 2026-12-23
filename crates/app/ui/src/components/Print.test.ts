@@ -2,7 +2,7 @@ import { fireEvent, screen, within } from '@testing-library/svelte';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 
 import { BROKEN_HASH } from '../lib/mock';
-import type { PrintReport } from '../lib/types';
+import type { InvoicePage, PrintReport } from '../lib/types';
 import { deferred, renderApp, rows, settle, spyApi, stubLayout } from '../test/render';
 
 beforeEach(() => stubLayout());
@@ -78,6 +78,31 @@ test('they are printed in the order of the list, not in that of the clicks', asy
   expect(api.printInvoices).toHaveBeenCalledExactlyOnceWith([first, second, third], app.view);
 });
 
+test('the whole order is read with the filter of the moment of the printing', async () => {
+  const { app, api } = await selected(2);
+  const chosen = [...app.selection];
+  const listed = good().length;
+  const { rows: all } = await api.listInvoices(app.filter, 0, listed + 5);
+  const asked = app.filter;
+  const first = deferred<InvoicePage>();
+  api.listInvoices.mockClear();
+  api.listInvoices.mockReturnValueOnce(first.promise);
+  api.listInvoices.mockResolvedValue({ total: 501, rows: all });
+
+  await click(fromList());
+  await click(inDialog('Stampa'));
+  app.filter = { text: 'altro' };
+  first.resolve({ total: 501, rows: [] });
+  await settle();
+
+  const read = api.listInvoices.mock.calls.filter(([, , limit]) => limit === 500);
+  expect(read.map(([filter, offset]) => [filter, offset])).toEqual([
+    [asked, 0],
+    [asked, 500],
+  ]);
+  expect(api.printInvoices).toHaveBeenCalledExactlyOnceWith(chosen, app.view);
+});
+
 test('the invoice of the preview is printed alone, whatever is selected', async () => {
   const { app, api } = await selected(2);
   await click(buttons()[1]!);
@@ -98,8 +123,8 @@ test('while the document is built no other printing can be asked', async () => {
 });
 
 test.each([
-  [1, '1 fattura non è stata inclusa nella stampa: non è stato possibile leggerla.'],
-  [2, '2 fatture non sono state incluse nella stampa: non è stato possibile leggerle.'],
+  [1, '1 fattura non è stata inclusa nella stampa: non è stato possibile prepararla.'],
+  [2, '2 fatture non sono state incluse nella stampa: non è stato possibile prepararle.'],
 ])('the user is told how many were left out: %i', async (leftOut, message) => {
   const api = spyApi();
   api.printInvoices.mockResolvedValue({ leftOut });

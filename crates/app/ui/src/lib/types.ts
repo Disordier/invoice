@@ -132,7 +132,7 @@ export type AppInfo = { version: string; logPath: string; dataPath: string };
 /** Stops listening to an event. */
 export type Unlisten = () => void;
 
-/** The invoices left out of the document, as their file cannot be read. */
+/** The invoices left out of the document, as they could not be prepared. */
 export type PrintReport = { leftOut: number };
 
 /** The commands and the events of the backend. A command that fails rejects with an `AppError`. */

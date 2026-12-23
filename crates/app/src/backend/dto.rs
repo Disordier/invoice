@@ -331,7 +331,7 @@ impl AttachmentData {
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PrintReport {
-    /// The invoices that are not in the document, as their file cannot be read.
+    /// The invoices that are not in the document, as they could not be prepared.
     pub left_out: u32,
 }
 

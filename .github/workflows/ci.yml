@@ -16,7 +16,7 @@ jobs:
       - run: cargo fmt --all --check
       # The app has a job of its own: it needs more than Rust.
       - run: cargo clippy -p invoice-core -p invoice-cli -- -D warnings
-      - run: cargo test -p invoice-core -p invoice-cli
+      - run: cargo test --no-fail-fast -p invoice-core -p invoice-cli
   app:
     strategy:
       fail-fast: false
@@ -45,7 +45,7 @@ jobs:
       - run: npm run build
         working-directory: crates/app/ui
       - run: cargo clippy -p invoice-app -- -D warnings
-      - run: cargo test -p invoice-app
+      - run: cargo test --no-fail-fast -p invoice-app
       - run: cargo build --release -p invoice-app
       # Not an installer: only to try the app.
       - uses: actions/upload-artifact@v4
@@ -59,4 +59,4 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - run: cargo test -p invoice-core --release --test load -- --ignored --nocapture
+      - run: cargo test --no-fail-fast -p invoice-core --release --test load -- --ignored --nocapture
