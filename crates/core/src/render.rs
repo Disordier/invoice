@@ -29,8 +29,20 @@ const STACK_LIMIT: usize = STACK / 8 * 7;
 /// Far above any real invoice; stops a custom stylesheet that never ends.
 const TIMEOUT: Duration = Duration::from_secs(20);
 
-const SEMPLIFICATA: &[u8] = include_bytes!("../xsl/semplificata.xsl");
-const COMPLETA: &[u8] = include_bytes!("../xsl/completa.xsl");
+/// The engine accepts only self-contained stylesheets, so the part that the two
+/// views share is joined to each of them here.
+macro_rules! own_stylesheet {
+    ($view:literal) => {
+        concat!(
+            include_str!($view),
+            include_str!("../xsl/comune.xsl.inc"),
+            "</xsl:stylesheet>\n"
+        )
+    };
+}
+
+const SEMPLIFICATA: &str = own_stylesheet!("../xsl/semplificata.xsl.inc");
+const COMPLETA: &str = own_stylesheet!("../xsl/completa.xsl.inc");
 
 /// The stylesheet to show an invoice with.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -71,13 +83,19 @@ pub fn render(xml: &[u8], body_index: Option<u32>, view: &View) -> Result<String
         None => to_utf8(xml)?,
     };
     let stylesheet = match view {
-        View::Semplificata => Cow::Borrowed(SEMPLIFICATA),
-        View::Completa => Cow::Borrowed(COMPLETA),
+        View::Semplificata => Cow::Borrowed(SEMPLIFICATA.as_bytes()),
+        View::Completa => Cow::Borrowed(COMPLETA.as_bytes()),
         View::Ministeriale(path) | View::Custom(path) => std::fs::read(path)
             .map_err(|_| RenderError::Stylesheet("non leggibile dal disco".into()))?
             .into(),
     };
     on_engine_thread(|| transform(&xml, &stylesheet))
+}
+
+/// The stylesheets of `View::Semplificata` and `View::Completa`, for the tests.
+#[doc(hidden)]
+pub fn own_stylesheets() -> [&'static str; 2] {
+    [SEMPLIFICATA, COMPLETA]
 }
 
 /// Checks that a stylesheet can be used, without running it.

@@ -1,215 +1,6 @@
-<?xml version="1.0" encoding="UTF-8"?>
-<!-- The "Completa" view: every field of the invoice that has a value. -->
-<xsl:stylesheet version="1.0" xmlns:xsl="http://www.w3.org/1999/XSL/Transform">
-  <xsl:output method="html" encoding="UTF-8" indent="no"/>
-
-  <xsl:template match="/">
-    <html lang="it">
-      <head>
-        <title>Fattura elettronica - vista completa</title>
-        <xsl:call-template name="style"/>
-      </head>
-      <body><xsl:apply-templates select="*/*[local-name()='FatturaElettronicaBody']"/></body>
-    </html>
-  </xsl:template>
-
-  <xsl:template match="*[local-name()='FatturaElettronicaBody']">
-    <xsl:variable name="header" select="../*[local-name()='FatturaElettronicaHeader']"/>
-    <xsl:variable name="general" select="*[local-name()='DatiGenerali']"/>
-    <article class="fattura">
-      <xsl:call-template name="title"/>
-      <xsl:call-template name="parties"/>
-      <xsl:call-template name="representatives">
-        <xsl:with-param name="header" select="$header"/>
-      </xsl:call-template>
-      <xsl:call-template name="reasons"/>
-      <xsl:call-template name="references">
-        <xsl:with-param name="nodes" select="$general/*[contains(' DatiOrdineAcquisto DatiContratto DatiConvenzione DatiRicezione DatiFattureCollegate DatiSAL DatiDDT FatturaPrincipale DatiFatturaRettificata ', concat(' ', local-name(), ' '))]"/>
-      </xsl:call-template>
-      <xsl:call-template name="lines"/>
-      <xsl:call-template name="vat"/>
-      <xsl:call-template name="charges"/>
-      <xsl:call-template name="totals"/>
-      <xsl:call-template name="payment"/>
-      <xsl:apply-templates select="$general/*[local-name()='DatiTrasporto'][normalize-space()]" mode="transport"/>
-      <xsl:for-each select="*[local-name()='DatiVeicoli'][normalize-space()]">
-        <section class="veicoli">
-          <h2>Veicolo</h2>
-          <xsl:call-template name="fields">
-            <xsl:with-param name="nodes" select="*"/>
-          </xsl:call-template>
-        </section>
-      </xsl:for-each>
-      <xsl:call-template name="attachments"/>
-      <!-- Whatever has no place of its own, known to this stylesheet or not. -->
-      <xsl:call-template name="other-fields">
-        <xsl:with-param name="nodes" select="
-          $general/*[local-name()='DatiGeneraliDocumento']/*[not(contains(' TipoDocumento Divisa Data Numero DatiRitenuta DatiBollo BolloVirtuale DatiCassaPrevidenziale ScontoMaggiorazione ImportoTotaleDocumento Arrotondamento Causale ', concat(' ', local-name(), ' ')))]
-          | $general/*[not(contains(' DatiGeneraliDocumento DatiOrdineAcquisto DatiContratto DatiConvenzione DatiRicezione DatiFattureCollegate DatiSAL DatiDDT DatiTrasporto FatturaPrincipale DatiFatturaRettificata ', concat(' ', local-name(), ' ')))]
-          | *[not(contains(' DatiGenerali DatiBeniServizi DatiVeicoli DatiPagamento Allegati ', concat(' ', local-name(), ' ')))]"/>
-      </xsl:call-template>
-      <xsl:call-template name="transmission">
-        <xsl:with-param name="nodes" select="$header/*[not(contains(' CedentePrestatore RappresentanteFiscale CessionarioCommittente TerzoIntermediarioOSoggettoEmittente ', concat(' ', local-name(), ' ')))]"/>
-      </xsl:call-template>
-    </article>
-  </xsl:template>
-
-  <xsl:template name="representatives">
-    <xsl:param name="header"/>
-    <xsl:variable name="representative" select="$header/*[local-name()='RappresentanteFiscale'][normalize-space()]"/>
-    <xsl:variable name="intermediary" select="$header/*[local-name()='TerzoIntermediarioOSoggettoEmittente'][normalize-space()]"/>
-    <xsl:if test="$representative or $intermediary">
-      <div class="parti">
-        <xsl:if test="$representative">
-          <section class="rappresentante">
-            <h2>Rappresentante fiscale del cedente / prestatore</h2>
-            <xsl:apply-templates select="$representative" mode="party"/>
-          </section>
-        </xsl:if>
-        <xsl:if test="$intermediary">
-          <section class="intermediario">
-            <h2>Terzo intermediario o soggetto emittente</h2>
-            <xsl:apply-templates select="$intermediary" mode="party"/>
-          </section>
-        </xsl:if>
-      </div>
-    </xsl:if>
-  </xsl:template>
-
-  <xsl:template match="*" mode="transport">
-    <xsl:variable name="carrier" select="*[local-name()='DatiAnagraficiVettore'][normalize-space()]"/>
-    <section class="trasporto">
-      <h2>Trasporto</h2>
-      <div class="gruppi">
-        <xsl:if test="$carrier">
-          <div>
-            <h3>Vettore</h3>
-            <xsl:apply-templates select="$carrier" mode="party"/>
-          </div>
-        </xsl:if>
-        <div>
-          <xsl:call-template name="fields">
-            <xsl:with-param name="nodes" select="*[local-name()!='DatiAnagraficiVettore']"/>
-          </xsl:call-template>
-        </div>
-      </div>
-    </section>
-  </xsl:template>
-
-  <!-- The files themselves are never copied into the page. -->
-  <xsl:template name="attachments">
-    <xsl:variable name="files" select="*[local-name()='Allegati'][*[local-name()!='Attachment'][normalize-space()]]"/>
-    <xsl:if test="$files">
-      <section class="allegati">
-        <h2>Allegati</h2>
-        <table>
-          <thead>
-            <tr><th>Nome</th><th>Formato</th><th>Descrizione</th></tr>
-          </thead>
-          <tbody>
-            <xsl:for-each select="$files">
-              <tr>
-                <td><xsl:apply-templates select="*[local-name()='NomeAttachment']" mode="value"/></td>
-                <td><xsl:apply-templates select="*[local-name()='FormatoAttachment']" mode="value"/></td>
-                <td>
-                  <xsl:apply-templates select="*[local-name()='DescrizioneAttachment']" mode="value"/>
-                  <xsl:call-template name="inline">
-                    <xsl:with-param name="nodes" select="*[not(contains(' NomeAttachment FormatoAttachment DescrizioneAttachment Attachment ', concat(' ', local-name(), ' ')))]"/>
-                  </xsl:call-template>
-                </td>
-              </tr>
-            </xsl:for-each>
-          </tbody>
-        </table>
-      </section>
-    </xsl:if>
-  </xsl:template>
-
-  <xsl:template name="other-fields">
-    <xsl:param name="nodes"/>
-    <xsl:if test="$nodes[normalize-space()]">
-      <section class="altri-dati-documento">
-        <h2>Altri dati del documento</h2>
-        <xsl:call-template name="fields">
-          <xsl:with-param name="nodes" select="$nodes"/>
-        </xsl:call-template>
-      </section>
-    </xsl:if>
-  </xsl:template>
-
-  <xsl:template name="transmission">
-    <xsl:param name="nodes"/>
-    <xsl:if test="$nodes[normalize-space()]">
-      <section class="trasmissione">
-        <h2>Dati di trasmissione</h2>
-        <xsl:call-template name="fields">
-          <xsl:with-param name="nodes" select="$nodes"/>
-        </xsl:call-template>
-      </section>
-    </xsl:if>
-  </xsl:template>
-
-  <!-- Hooks of the shared part: every field it does not show by itself. -->
-
-  <xsl:template name="party-details">
-    <xsl:variable name="groups" select=". | *[contains(' DatiAnagrafici IdentificativiFiscali AltriDatiIdentificativi ', concat(' ', local-name(), ' '))]"/>
-    <xsl:call-template name="fields">
-      <xsl:with-param name="nodes" select="($groups | $groups/*[local-name()='Anagrafica'])/*[not(contains(' DatiAnagrafici IdentificativiFiscali AltriDatiIdentificativi Anagrafica IdFiscaleIVA CodiceFiscale Denominazione Nome Cognome Sede StabileOrganizzazione RappresentanteFiscale ', concat(' ', local-name(), ' ')))]"/>
-    </xsl:call-template>
-    <xsl:for-each select="$groups/*[local-name()='StabileOrganizzazione'][normalize-space()]">
-      <h3>Stabile organizzazione</h3>
-      <p><xsl:apply-templates select="." mode="address"/></p>
-    </xsl:for-each>
-    <xsl:for-each select="$groups/*[local-name()='RappresentanteFiscale'][normalize-space()]">
-      <h3>Rappresentante fiscale</h3>
-      <xsl:apply-templates select="." mode="party"/>
-    </xsl:for-each>
-  </xsl:template>
-
-  <xsl:template name="line-details">
-    <xsl:variable name="data" select="*[local-name()='AltriDatiGestionali'][normalize-space()]"/>
-    <xsl:for-each select="*[local-name()='CodiceArticolo'][normalize-space()]">
-      <xsl:variable name="type" select="*[local-name()='CodiceTipo'][normalize-space()]"/>
-      <div class="nota">
-        <span class="etichetta">
-          <xsl:text>Codice articolo</xsl:text>
-          <xsl:if test="$type"> (<xsl:apply-templates select="$type" mode="value"/>)</xsl:if>
-          <xsl:text>:</xsl:text>
-        </span>
-        <xsl:text> </xsl:text>
-        <span><xsl:apply-templates select="*[local-name()='CodiceValore']" mode="value"/></span>
-      </div>
-    </xsl:for-each>
-    <xsl:call-template name="inline">
-      <xsl:with-param name="nodes" select="*[not(contains(' NumeroLinea CodiceArticolo Descrizione Quantita UnitaMisura PrezzoUnitario ScontoMaggiorazione PrezzoTotale AliquotaIVA Natura AltriDatiGestionali Importo DatiIVA ', concat(' ', local-name(), ' ')))]"/>
-    </xsl:call-template>
-    <xsl:if test="$data">
-      <div class="altri-dati">
-        <div class="nota">Altri dati gestionali</div>
-        <xsl:for-each select="$data">
-          <xsl:call-template name="inline">
-            <xsl:with-param name="nodes" select="*"/>
-          </xsl:call-template>
-        </xsl:for-each>
-      </div>
-    </xsl:if>
-  </xsl:template>
-
-  <xsl:template name="vat-details">
-    <xsl:call-template name="inline">
-      <xsl:with-param name="nodes" select="*[not(contains(' AliquotaIVA Natura ImponibileImporto Imposta EsigibilitaIVA ', concat(' ', local-name(), ' ')))]"/>
-    </xsl:call-template>
-  </xsl:template>
-
-  <xsl:template name="payment-details">
-    <xsl:call-template name="inline">
-      <xsl:with-param name="nodes" select="*[not(contains(' ModalitaPagamento DataScadenzaPagamento ImportoPagamento IBAN ', concat(' ', local-name(), ' ')))]"/>
-    </xsl:call-template>
-  </xsl:template>
-
-  <!-- BEGIN SHARED: this part is identical in semplificata.xsl and completa.xsl.
-       The engine refuses xsl:import and xsl:include, so it is duplicated and the
-       test "parte_comune_identica" compares the two copies.
+  <!-- FRAGMENT, not a stylesheet: the part that the Semplificata and Completa views
+       share. The engine accepts only one self-contained document, so render.rs puts
+       each view together at compile time: its own fragment, this one, the end tag.
 
        Written from the public FatturaPA record layout only. The texts of the codes
        come from docs/decisions/tipo-documento.md and tabelle-codici.md.
@@ -228,7 +19,7 @@
          address      an address
          discount     a discount or a surcharge
 
-       Each stylesheet defines these on its own: the template of the invoice body,
+       Each view defines these on its own: the template of the invoice body,
        and the hooks party-details, line-details, vat-details, payment-details. -->
 
   <xsl:decimal-format name="it" decimal-separator="," grouping-separator="."/>
@@ -536,7 +327,8 @@
     <xsl:variable name="rounding" select="$document/*[local-name()='Arrotondamento'][normalize-space()]"/>
     <xsl:variable name="total" select="$document/*[local-name()='ImportoTotaleDocumento'][normalize-space()]"/>
     <!-- The total is optional in the ordinary layout and missing in the simplified
-         one. What is worked out here is always presented as such. -->
+         one. What is worked out here is always presented as such, and is the only
+         arithmetic of the stylesheets. -->
     <xsl:variable name="goods" select="*[local-name()='DatiBeniServizi']"/>
     <xsl:variable name="summary" select="$goods/*[local-name()='DatiRiepilogo']/*[local-name()='ImponibileImporto' or local-name()='Imposta'][normalize-space()]"/>
     <xsl:variable name="amounts" select="$goods/*[local-name()='Importo'][normalize-space()]"/>
@@ -718,14 +510,7 @@
       <xsl:when test="starts-with($name, ' Data') or $name=' RiferimentoData '">
         <xsl:call-template name="date"/>
       </xsl:when>
-      <!-- Amounts: two decimals. -->
-      <xsl:when test="contains(' PrezzoTotale ImportoTotaleDocumento ImponibileImporto Imposta SpeseAccessorie ImportoRitenuta ImportoBollo ImportoContributoCassa ImponibileCassa ImportoPagamento ScontoPagamentoAnticipato PenalitaPagamentiRitardati CapitaleSociale ', $name)">
-        <xsl:call-template name="number">
-          <xsl:with-param name="two-decimals" select="true()"/>
-        </xsl:call-template>
-      </xsl:when>
-      <!-- At least two decimals, and all the significant ones. -->
-      <xsl:when test="contains(' Quantita PrezzoUnitario Importo Arrotondamento RiferimentoNumero PesoLordo PesoNetto ', $name)">
+      <xsl:when test="contains(' Quantita PrezzoUnitario PrezzoTotale Importo Arrotondamento ImportoTotaleDocumento ImponibileImporto Imposta SpeseAccessorie ImportoRitenuta ImportoBollo ImportoContributoCassa ImponibileCassa ImportoPagamento ScontoPagamentoAnticipato PenalitaPagamentiRitardati CapitaleSociale RiferimentoNumero PesoLordo PesoNetto ', $name)">
         <xsl:call-template name="number"/>
       </xsl:when>
       <xsl:when test="contains(' AliquotaIVA Aliquota AliquotaRitenuta AlCassa Percentuale ', $name)">
@@ -761,11 +546,10 @@
     </xsl:choose>
   </xsl:template>
 
-  <!-- A number with Italian separators; anything else is left as it is. Unless
-       two decimals are asked for, the decimals are handled as text, so that none
-       is lost or made up. -->
+  <!-- A decimal number with Italian separators and at least two decimals; anything
+       else is left as it is. It works on the text and never converts it to a
+       number: no digit written in the invoice may be rounded, lost or made up. -->
   <xsl:template name="number">
-    <xsl:param name="two-decimals" select="false()"/>
     <xsl:param name="suffix"/>
     <xsl:variable name="value" select="normalize-space()"/>
     <xsl:variable name="signed" select="starts-with($value, '-') or starts-with($value, '+')"/>
@@ -773,40 +557,71 @@
     <xsl:variable name="whole" select="substring-before(concat($digits, '.'), '.')"/>
     <xsl:variable name="decimals" select="substring-after($digits, '.')"/>
     <xsl:choose>
-      <xsl:when test="concat($whole, $decimals)='' or translate(concat($whole, $decimals), '0123456789', '') or string-length($whole) > 15 or string-length($decimals) > 20">
+      <xsl:when test="concat($whole, $decimals)='' or translate(concat($whole, $decimals), '0123456789', '')">
         <xsl:value-of select="$value"/>
       </xsl:when>
       <xsl:otherwise>
-        <xsl:if test="starts-with($value, '-')">-</xsl:if>
+        <!-- Zero has no sign. -->
+        <xsl:if test="$signed and translate($digits, '0.', '')">
+          <xsl:value-of select="substring($value, 1, 1)"/>
+        </xsl:if>
+        <!-- Without the zeros at the start: from the first other digit on. -->
+        <xsl:variable name="first" select="substring(translate($whole, '0', ''), 1, 1)"/>
         <xsl:choose>
-          <xsl:when test="$two-decimals">
-            <xsl:value-of select="format-number(number($digits), '#.##0,00', 'it')"/>
-          </xsl:when>
-          <xsl:otherwise>
-            <xsl:value-of select="format-number(number(concat('0', $whole)), '#.##0', 'it')"/>
-            <xsl:text>,</xsl:text>
-            <xsl:call-template name="decimals">
-              <xsl:with-param name="digits" select="$decimals"/>
+          <xsl:when test="$first">
+            <xsl:call-template name="thousands">
+              <xsl:with-param name="digits" select="concat($first, substring-after($whole, $first))"/>
             </xsl:call-template>
-          </xsl:otherwise>
+          </xsl:when>
+          <xsl:otherwise>0</xsl:otherwise>
         </xsl:choose>
+        <xsl:value-of select="concat(',', substring(concat($decimals, '00'), 1, 2))"/>
+        <xsl:call-template name="without-final-zeros">
+          <xsl:with-param name="digits" select="substring($decimals, 3)"/>
+        </xsl:call-template>
         <xsl:value-of select="$suffix"/>
       </xsl:otherwise>
     </xsl:choose>
   </xsl:template>
 
-  <!-- Drops the zeros at the end, but keeps at least two digits. -->
-  <xsl:template name="decimals">
+  <!-- Both templates below split the digits in half, so that even an absurdly long
+       number needs few nested calls. -->
+
+  <xsl:template name="thousands">
     <xsl:param name="digits"/>
     <xsl:variable name="length" select="string-length($digits)"/>
     <xsl:choose>
-      <xsl:when test="$length > 2 and substring($digits, $length)='0'">
-        <xsl:call-template name="decimals">
-          <xsl:with-param name="digits" select="substring($digits, 1, $length - 1)"/>
+      <xsl:when test="$length > 3">
+        <xsl:variable name="left" select="$length - 3 * floor(ceiling($length div 3) div 2)"/>
+        <xsl:call-template name="thousands">
+          <xsl:with-param name="digits" select="substring($digits, 1, $left)"/>
+        </xsl:call-template>
+        <xsl:text>.</xsl:text>
+        <xsl:call-template name="thousands">
+          <xsl:with-param name="digits" select="substring($digits, $left + 1)"/>
+        </xsl:call-template>
+      </xsl:when>
+      <xsl:otherwise><xsl:value-of select="$digits"/></xsl:otherwise>
+    </xsl:choose>
+  </xsl:template>
+
+  <xsl:template name="without-final-zeros">
+    <xsl:param name="digits"/>
+    <xsl:variable name="half" select="floor(string-length($digits) div 2)"/>
+    <xsl:variable name="end" select="substring($digits, $half + 1)"/>
+    <xsl:choose>
+      <xsl:when test="not(translate($digits, '0', ''))"/>
+      <xsl:when test="$half = 0"><xsl:value-of select="$digits"/></xsl:when>
+      <xsl:when test="translate($end, '0', '')">
+        <xsl:value-of select="substring($digits, 1, $half)"/>
+        <xsl:call-template name="without-final-zeros">
+          <xsl:with-param name="digits" select="$end"/>
         </xsl:call-template>
       </xsl:when>
       <xsl:otherwise>
-        <xsl:value-of select="concat($digits, substring('00', 1 + $length))"/>
+        <xsl:call-template name="without-final-zeros">
+          <xsl:with-param name="digits" select="substring($digits, 1, $half)"/>
+        </xsl:call-template>
       </xsl:otherwise>
     </xsl:choose>
   </xsl:template>
@@ -1153,6 +968,3 @@ td.num, .data { white-space: nowrap }
 }
     </style>
   </xsl:template>
-
-  <!-- END SHARED -->
-</xsl:stylesheet>

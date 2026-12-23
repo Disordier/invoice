@@ -13,6 +13,8 @@ pub use doctype::{doc_type_codes, doc_type_label};
 pub use index::{Facet, Filter, Index, IndexError, Row};
 pub use model::{Container, DocFormat, InvoiceSummary, Party};
 pub use parse::{ParseError, extract_body, parse_summaries};
+#[doc(hidden)]
+pub use render::own_stylesheets;
 pub use render::{RenderError, View, render, validate_stylesheet};
 pub use scan::{ScanProgress, ScanReport, scan};
 pub use unwrap::{UnwrapError, Unwrapped, unwrap_file};

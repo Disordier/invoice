@@ -1,6 +1,6 @@
 # Tabelle dei codici FatturaPA
 
-Testi usati dai fogli `crates/core/xsl/semplificata.xsl` e `completa.xsl`. Scaricati il 2026-12-23.
+Testi usati dalle viste Semplificata e Completa (`crates/core/xsl/comune.xsl.inc`). Scaricati il 2026-12-23.
 La tabella `TipoDocumento` è in `tipo-documento.md`. Il test `ogni_codice_ha_la_descrizione_ufficiale` legge questo file
 e controlla che i due fogli mostrino esattamente questi testi.
 

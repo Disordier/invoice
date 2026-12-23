@@ -2,7 +2,9 @@
 
 use std::path::{Path, PathBuf};
 
-use invoice_core::{View, doc_type_codes, doc_type_label, render};
+use invoice_core::{
+    View, doc_type_codes, doc_type_label, own_stylesheets, render, validate_stylesheet,
+};
 use roxmltree::{Document, Node};
 
 const OWN_VIEWS: [View; 2] = [View::Semplificata, View::Completa];
@@ -26,11 +28,6 @@ fn show(xml: &str, view: &View) -> String {
 
 fn r(name: &str, view: View) -> String {
     show(&fixture(name), &view)
-}
-
-/// The stylesheets as they are in the repository.
-fn stylesheets() -> [String; 2] {
-    ["xsl/semplificata.xsl", "xsl/completa.xsl"].map(read)
 }
 
 fn escaped(text: &str) -> String {
@@ -402,8 +399,8 @@ fn nessun_contesto_eseguibile() {
 #[test]
 fn fogli_senza_costrutti_pericolosi() {
     const XSLT: &str = "http://www.w3.org/1999/XSL/Transform";
-    for sheet in stylesheets() {
-        let doc = Document::parse(&sheet).unwrap();
+    for sheet in own_stylesheets() {
+        let doc = Document::parse(sheet).unwrap();
         for node in doc.descendants().filter(Node::is_element) {
             let name = node.tag_name().name();
             if node.tag_name().namespace() == Some(XSLT) {
@@ -466,16 +463,34 @@ fn stampa_a4() {
     }
 }
 
-/// The engine accepts one file per stylesheet, so this part is duplicated.
+/// The engine accepts one document per stylesheet: the fragments in `xsl/` are
+/// put together when the program is compiled.
 #[test]
-fn parte_comune_identica() {
-    let shared = stylesheets().map(|sheet| {
-        let (_, rest) = sheet.split_once("<!-- BEGIN SHARED").unwrap();
-        let (shared, _) = rest.split_once("<!-- END SHARED").unwrap();
-        shared.to_owned()
-    });
-    assert!(shared[0].contains("<xsl:template"));
-    assert!(shared[0] == shared[1], "the shared parts differ");
+fn fogli_assemblati() {
+    let sheets = own_stylesheets();
+    assert_ne!(sheets[0], sheets[1]);
+    for sheet in sheets {
+        validate_stylesheet(sheet.as_bytes()).unwrap();
+
+        let doc = Document::parse(sheet).unwrap();
+        assert_eq!(doc.root_element().tag_name().name(), "stylesheet");
+        assert_eq!(sheet.matches("<?xml ").count(), 1);
+        assert_eq!(sheet.matches("<xsl:stylesheet").count(), 1);
+        assert!(!sheet.contains("xsl:import") && !sheet.contains("xsl:include"));
+
+        // The engine only notices these when they are reached.
+        let named = |tag: &str| -> Vec<&str> {
+            let nodes = doc.descendants().filter(|n| n.tag_name().name() == tag);
+            nodes.filter_map(|n| n.attribute("name")).collect()
+        };
+        let templates = named("template");
+        for (i, name) in templates.iter().enumerate() {
+            assert!(!templates[..i].contains(name), "{name} defined twice");
+        }
+        for name in named("call-template") {
+            assert!(templates.contains(&name), "{name} is missing");
+        }
+    }
 }
 
 /// A minimal invoice with `code` in the only place where `field` is allowed.
@@ -613,14 +628,13 @@ fn numeri() {
             "999999999999.12345678",
             "+3",
             "7",
-            ["999.999.999.999,12345678", "3,00", "7,00"],
+            ["999.999.999.999,12345678", "+3,00", "7,00"],
         ),
-        // Amounts have two decimals.
         (
             "3",
             "0.33333333",
             "0.99999999",
-            ["3,00", "0,33333333", "1,00"],
+            ["3,00", "0,33333333", "0,99999999"],
         ),
         // Not numbers: shown as they are.
         ("1,5", "1.2.3", "n/d", ["1,5", "1.2.3", "n/d"]),
@@ -633,6 +647,142 @@ fn numeri() {
                 assert!(html.contains(&format!(">{value}<")), "{value}");
             }
             assert!(!html.contains("NaN"));
+        }
+    }
+}
+
+/// `xml` with another value in the first `field`.
+fn with_field(xml: &str, field: &str, value: &str) -> String {
+    let (before, rest) = xml.split_once(&format!("<{field}>")).unwrap();
+    let (_, after) = rest.split_once('<').unwrap();
+    format!("{before}<{field}>{value}<{after}")
+}
+
+/// A viewer shows the amounts of the invoice, it does not round them.
+#[test]
+fn importi_mai_arrotondati() {
+    let xml = fixture("completa_tutti_i_campi.xml");
+    let in_both = [
+        "PrezzoTotale",
+        "ImponibileImporto",
+        "Imposta",
+        "ImportoTotaleDocumento",
+        "ImportoPagamento",
+        "Quantita",
+        "PrezzoUnitario",
+        "ImportoRitenuta",
+        "ImportoBollo",
+        "ImportoContributoCassa",
+        "ImponibileCassa",
+        "Arrotondamento",
+    ];
+    let only_full = [
+        "CapitaleSociale",
+        "SpeseAccessorie",
+        "ScontoPagamentoAnticipato",
+        "PenalitaPagamentiRitardati",
+        "RiferimentoNumero",
+        "PesoLordo",
+        "PesoNetto",
+    ];
+    for (value, shown) in [
+        ("1.005", "1,005"),
+        ("0.145", "0,145"),
+        ("1.23500000", "1,235"),
+        ("0.125", "0,125"),
+        ("-0.004", "-0,004"),
+        ("-0.00", "0,00"),
+        ("1234567.5", "1.234.567,50"),
+        ("abc", "abc"),
+        // Every length of the first group, and zeros in the middle.
+        ("7", "7,00"),
+        ("100", "100,00"),
+        ("1000", "1.000,00"),
+        ("10020.0300400", "10.020,03004"),
+        ("100000", "100.000,00"),
+        // Beyond the precision of floating point numbers.
+        (
+            "-12345678901234567890.12345678",
+            "-12.345.678.901.234.567.890,12345678",
+        ),
+        ("0007.10", "7,10"),
+        (".5", "0,50"),
+        ("-0", "0,00"),
+        ("--1", "--1"),
+        ("1 000.00", "1 000.00"),
+    ] {
+        for (view, fields) in [
+            (View::Semplificata, in_both.to_vec()),
+            (View::Completa, [&in_both[..], &only_full[..]].concat()),
+        ] {
+            // Each field must add one: the text may be in the page already.
+            let count = |value: &str| {
+                let set = |xml: String, field: &&str| with_field(&xml, field, value);
+                let html = show(&fields.iter().fold(xml.clone(), set), &view);
+                html.matches(&format!(">{shown}<")).count()
+            };
+            assert_eq!(count(value), count("") + fields.len(), "{value}");
+        }
+    }
+    for (field, value, shown) in [
+        ("Importo", "1.005", "Sconto 1,005<"),
+        ("Percentuale", "12.345", "Sconto 12,345%<"),
+        ("AliquotaRitenuta", "11.505", ">11,505%<"),
+    ] {
+        for view in OWN_VIEWS {
+            let html = show(&with_field(&xml, field, value), &view);
+            assert!(html.contains(shown), "{field}");
+        }
+    }
+}
+
+/// Not a real value, but it must not stop the page.
+#[test]
+fn numeri_lunghissimi() {
+    let xml = fixture("completa_tutti_i_campi.xml");
+    for (value, shown) in [
+        (
+            "1".repeat(100_000),
+            format!("1{},00", ".111".repeat(33_333)),
+        ),
+        (format!("1.5{}", "0".repeat(100_000)), "1,50".into()),
+    ] {
+        for view in OWN_VIEWS {
+            let html = show(&with_field(&xml, "PrezzoTotale", &value), &view);
+            assert!(html.contains(&format!(">{shown}<")), "{value:.9}");
+        }
+    }
+}
+
+/// For a credit note the original invoice is what the reader needs.
+#[test]
+fn fatture_collegate() {
+    let linked = r("completa_tutti_i_campi.xml", View::Semplificata);
+    let (_, block) = linked.split_once(r#"class="riferimenti""#).unwrap();
+    let (block, _) = block.split_once("</section>").unwrap();
+    for s in ["Fattura collegata", ">FTC-DOC-1<", ">05/02/2026<"] {
+        assert!(block.contains(s), "{s}");
+    }
+}
+
+#[test]
+fn fattura_rettificata() {
+    let xml = replace_once(
+        &fixture("semplificata.xml"),
+        "</DatiGenerali>",
+        "<DatiFatturaRettificata><NumeroFR>RETT-5</NumeroFR><DataFR>2026-02-28</DataFR><ElementiRettificati>Importo errato</ElementiRettificati></DatiFatturaRettificata></DatiGenerali>",
+    );
+    for view in OWN_VIEWS {
+        let html = show(&xml, &view);
+        let (_, block) = html.split_once(r#"class="riferimenti""#).unwrap();
+        let (block, _) = block.split_once("</section>").unwrap();
+        for s in [
+            "Fattura rettificata",
+            ">RETT-5<",
+            ">28/02/2026<",
+            ">Importo errato<",
+        ] {
+            assert!(block.contains(s), "{s}");
         }
     }
 }
