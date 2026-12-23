@@ -8,7 +8,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use sha2::{Digest, Sha256};
 use walkdir::WalkDir;
 
-use crate::index::{FileRecord, FileStatus, Index, IndexError, Stamp};
+use crate::index::{self, FileRecord, FileStatus, Index, IndexError, Stamp};
 use crate::input::{ReadError, read_invoice_file};
 use crate::parse::{ParseError, parse_summaries};
 use crate::unwrap::{UnwrapError, unwrap_file};
@@ -19,6 +19,7 @@ const BATCH: usize = 500;
 const EXTENSIONS: [&str; 3] = ["xml", "p7m", "tsd"];
 
 const UNREADABLE: &str = "Impossibile leggere il file.";
+const TOO_MUCH_TEXT: &str = "Il file contiene troppo testo da indicizzare: il massimo è 8 MB.";
 const BAD_NAME: &str = "Il nome del file contiene caratteri non validi.";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -196,6 +197,7 @@ fn index_file(
         Ok(unwrapped) => {
             record.container = Some(unwrapped.container);
             match parse_summaries(&unwrapped.xml) {
+                Ok(invoices) if !index::fits(&invoices) => TOO_MUCH_TEXT.to_owned(),
                 Ok(invoices) => {
                     record.status = FileStatus::Ok;
                     index.save_file(&record)?;

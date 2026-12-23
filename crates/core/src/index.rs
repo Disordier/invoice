@@ -21,10 +21,15 @@ use crate::model::{Container, DocFormat, InvoiceSummary, Party};
 /// Bump when tables change or when parsing/unwrapping accepts more or reads
 /// differently: files that have not changed, including those in error, are not
 /// read again. A database of another version is rebuilt by the next scan.
-const SCHEMA_VERSION: i64 = 4;
+const SCHEMA_VERSION: i64 = 5;
 
 /// How long to wait for another process that is using the database.
 const BUSY_TIMEOUT: Duration = Duration::from_secs(5);
+
+/// Most text that one file may put in `invoices`, in bytes of UTF-8. The parties
+/// are written once in a file but stored with every invoice, twice: without a
+/// limit a small file could fill the disk.
+const MAX_STORED_TEXT: usize = 8 * 1024 * 1024;
 
 /// Marks a database as an index of ours ("FPAi"); never to be changed.
 const APPLICATION_ID: i64 = 0x4650_4169;
@@ -463,10 +468,6 @@ impl Index {
         signed: bool,
         timestamped: bool,
     ) -> Result<(), IndexError> {
-        let format = match invoice.format {
-            DocFormat::Ordinaria => "ordinaria",
-            DocFormat::Semplificata => "semplificata",
-        };
         let (supplier, customer) = (&invoice.supplier, &invoice.customer);
         self.connection
             .prepare_cached(concat!(
@@ -485,7 +486,7 @@ impl Index {
                 content_hash,
                 invoice.body_index,
                 invoice.body_count,
-                format,
+                format_name(invoice.format),
                 invoice.doc_type,
                 invoice.number,
                 invoice.date.map(|d| d.to_string()),
@@ -708,6 +709,53 @@ fn where_clause(f: &Filter) -> (String, Vec<Value>) {
     (conditions.join(" AND "), values)
 }
 
+/// Whether the invoices of one file take no more than `MAX_STORED_TEXT`.
+pub(crate) fn fits(invoices: &[InvoiceSummary]) -> bool {
+    let mut left = MAX_STORED_TEXT;
+    invoices.iter().all(|invoice| {
+        let size = stored_text(invoice);
+        let fits = size <= left;
+        left = left.saturating_sub(size);
+        fits
+    })
+}
+
+/// Bytes of all the texts that `save_invoice` writes, without making them.
+fn stored_text(invoice: &InvoiceSummary) -> usize {
+    let lower = |text: &str| -> usize {
+        let chars = text.chars().flat_map(char::to_lowercase);
+        chars.map(char::len_utf8).sum()
+    };
+    // Each text once in its column and once in `search`, with a separator.
+    let twice = |text: &str| text.len() + lower(text) + 1;
+    let party = |party: &Party| {
+        let codes = [&party.vat_id, &party.tax_code].into_iter().flatten();
+        let id = match party.vat_id.as_ref().or(party.tax_code.as_ref()) {
+            Some(code) => code.len(),
+            None => lower(&party.name),
+        };
+        twice(&party.name) + codes.map(|code| twice(code)).sum::<usize>() + id
+    };
+    const HASH: usize = 64;
+    const DATE: usize = 10;
+    HASH + format_name(invoice.format).len()
+        + invoice.doc_type.len()
+        + invoice.date.map_or(0, |_| DATE)
+        // The first text of `search`, without separator.
+        + invoice.number.len()
+        + lower(&invoice.number)
+        + party(&invoice.supplier)
+        + party(&invoice.customer)
+        + invoice.causale.as_deref().map_or(0, twice)
+}
+
+fn format_name(format: DocFormat) -> &'static str {
+    match format {
+        DocFormat::Ordinaria => "ordinaria",
+        DocFormat::Semplificata => "semplificata",
+    }
+}
+
 /// VAT number, or tax code, or the name in lower case.
 fn party_id(party: &Party) -> String {
     party
@@ -728,4 +776,83 @@ fn search_text(invoice: &InvoiceSummary) -> String {
     }
     parts.extend(invoice.causale.as_deref());
     parts.join("\n").to_lowercase()
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Arc;
+
+    use super::*;
+
+    #[test]
+    fn the_size_of_the_stored_text_is_exact() {
+        let index = Index::open(Path::new(":memory:")).unwrap();
+        let party = |name: &str, vat_id: Option<&str>, tax_code: Option<&str>| {
+            Arc::new(Party {
+                name: name.to_owned(),
+                vat_id: vat_id.map(str::to_owned),
+                tax_code: tax_code.map(str::to_owned),
+            })
+        };
+        let full = InvoiceSummary {
+            body_index: 0,
+            body_count: 2,
+            format: DocFormat::Semplificata,
+            doc_type: "TD07".to_owned(),
+            number: "7/È".to_owned(),
+            date: "2026-03-15".parse().ok(),
+            supplier: party("ΣΑΣ", Some("IT1"), Some("CF")),
+            // Longer in lower case.
+            customer: party("ȺİSTANBUL", None, None),
+            causale: Some("Prima €".to_owned()),
+            attachment_count: 0,
+            has_xmldsig: false,
+        };
+        let bare = InvoiceSummary {
+            body_index: 1,
+            format: DocFormat::Ordinaria,
+            doc_type: String::new(),
+            number: String::new(),
+            date: None,
+            supplier: party("", None, None),
+            customer: party("", None, Some("CF")),
+            causale: None,
+            ..full.clone()
+        };
+        for invoice in [&full, &bare] {
+            index
+                .save_invoice(&"0".repeat(64), invoice, false, false)
+                .unwrap();
+        }
+
+        let columns = [
+            "content_hash",
+            "format",
+            "doc_type",
+            "number",
+            "date",
+            "supplier_name",
+            "supplier_id",
+            "supplier_vat_id",
+            "supplier_tax_code",
+            "customer_name",
+            "customer_id",
+            "customer_vat_id",
+            "customer_tax_code",
+            "causale",
+            "search",
+        ];
+        let sizes = columns.map(|c| format!("ifnull(octet_length({c}), 0)"));
+        let sql = format!(
+            "SELECT {} FROM invoices ORDER BY body_index",
+            sizes.join(" + ")
+        );
+        let mut statement = index.connection.prepare(&sql).unwrap();
+        let stored = statement.query_map([], |row| row.get(0)).unwrap();
+        let stored: Vec<i64> = stored.map(Result::unwrap).collect();
+        assert_eq!(
+            stored,
+            [&full, &bare].map(|invoice| stored_text(invoice) as i64)
+        );
+    }
 }

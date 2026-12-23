@@ -31,8 +31,7 @@ pub struct Party {
 
 /// One invoice body: a file holding a batch yields one summary per body.
 ///
-/// The texts come from the sender and may be cut short, ending with `…`: at
-/// 1,000 characters, or 4,000 for `causale`.
+/// The texts come from the sender and may be cut short, ending with `…`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct InvoiceSummary {
     /// Position of the body in the file, starting from 0.

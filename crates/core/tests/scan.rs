@@ -458,7 +458,7 @@ fn nome_lungo_troncato_e_ancora_trovato() {
     assert_eq!(env.scan().added, 1);
 
     let stored = &env.column("SELECT supplier_name FROM invoices")[0];
-    assert_eq!(stored.chars().count(), 1_000);
+    assert_eq!(stored.chars().count(), 300);
     assert!(stored.ends_with("x…"));
     assert_eq!(env.text("seconda prima"), 1);
 }
@@ -560,4 +560,91 @@ fn altri_documenti_firmati() {
     let errors = env.ix.errors().unwrap();
     assert_eq!(errors.len(), 1);
     assert_eq!(errors[0].0, "x.xml.p7m");
+}
+
+/// Six long party fields, written once in the file, for each of 10,000 bodies.
+fn repeated_header() -> Vec<u8> {
+    let long = "𝄞".repeat(1_000);
+    let party = format!(
+        "<DatiAnagrafici><IdFiscaleIVA><IdCodice>{long}</IdCodice></IdFiscaleIVA>\
+         <CodiceFiscale>{long}</CodiceFiscale><Anagrafica><Denominazione>{long}\
+         </Denominazione></Anagrafica></DatiAnagrafici>"
+    );
+    format!(
+        "<FatturaElettronica><FatturaElettronicaHeader>\
+         <CedentePrestatore>{party}</CedentePrestatore>\
+         <CessionarioCommittente>{party}</CessionarioCommittente>\
+         </FatturaElettronicaHeader>{}</FatturaElettronica>",
+        "<FatturaElettronicaBody/>".repeat(10_000)
+    )
+    .into_bytes()
+}
+
+#[test]
+fn intestazione_ripetuta_non_gonfia_l_indice() {
+    let env = Env::new();
+    env.add("a.xml", "ordinaria.xml");
+    env.add("z.xml", "lotto.xml");
+    let hostile = repeated_header();
+    for i in 0..5 {
+        // Different contents, or they would be one.
+        let bytes = [&hostile[..], &b" ".repeat(i)].concat();
+        env.write(&format!("ostile{i}.xml"), &bytes);
+    }
+    for unchanged in [0, 7] {
+        let r = env.scan();
+        assert_eq!(r.unchanged, unchanged);
+        assert_eq!(env.count(), 4);
+        let errors = env.ix.errors().unwrap();
+        assert_eq!(errors.len(), 5);
+        for (_, message) in errors {
+            let expected = "Il file contiene troppo testo da indicizzare: il massimo è 8 MB.";
+            assert_eq!(message, expected);
+        }
+        let size: u64 = fs::read_dir(env.db.path())
+            .unwrap()
+            .map(|entry| entry.unwrap().metadata().unwrap().len())
+            .sum();
+        assert!(size < 2 << 20, "{size}");
+    }
+}
+
+/// A file that becomes too large for the index leaves nothing behind.
+#[test]
+fn fattura_sostituita_da_un_file_ostile() {
+    let env = Env::new();
+    env.add("a.xml", "ordinaria.xml");
+    env.scan();
+    env.write("a.xml", &repeated_header());
+    assert_eq!(env.scan().errors.len(), 1);
+    assert_eq!(env.count(), 0);
+}
+
+#[test]
+fn lotto_legittimo_molto_grande() {
+    let xml = String::from_utf8(fx("ordinaria.xml")).unwrap();
+    let start = xml.find("<FatturaElettronicaBody>").unwrap();
+    let end = xml.find("</p:FatturaElettronica>").unwrap();
+    let env = Env::new();
+    let lot = [&xml[..start], &xml[start..end].repeat(10_000), &xml[end..]].concat();
+    env.write("lotto.xml", lot.as_bytes());
+    let r = env.scan();
+    assert_eq!((r.added, r.errors), (1, vec![]));
+    assert_eq!(env.count(), 10_000);
+}
+
+#[test]
+fn troppi_elementi_xml() {
+    let env = Env::new();
+    env.add("a.xml", "ordinaria.xml");
+    let elements = "<a/>".repeat(4_000_000);
+    env.write("ostile.xml", format!("<x>{elements}</x>").as_bytes());
+    assert_eq!(env.scan().added, 1);
+    assert_eq!(
+        env.ix.errors().unwrap(),
+        [(
+            "ostile.xml".to_owned(),
+            "il file contiene più di 4.000.000 di elementi XML".to_owned()
+        )]
+    );
 }

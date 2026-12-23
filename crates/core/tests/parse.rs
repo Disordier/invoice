@@ -1,5 +1,5 @@
 use chrono::NaiveDate;
-use invoice_core::{DocFormat, ParseError, extract_body, parse_summaries};
+use invoice_core::{DocFormat, InvoiceSummary, ParseError, extract_body, parse_summaries};
 
 fn fx(name: &str) -> Vec<u8> {
     let path = format!("{}/tests/fixtures/{name}", env!("CARGO_MANIFEST_DIR"));
@@ -223,35 +223,34 @@ fn extract_indice_inesistente() {
 fn testi_lunghi_troncati() {
     let name = format!("ALFA {}", "x".repeat(4_995));
     let s = &parse_summaries(&ordinaria_with("ALFA SRL", &name)).unwrap()[0];
-    assert_eq!(s.supplier.name.chars().count(), 1_000);
-    assert_eq!(s.supplier.name, format!("ALFA {}…", "x".repeat(994)));
+    assert_eq!(s.supplier.name.chars().count(), 300);
+    assert_eq!(s.supplier.name, format!("ALFA {}…", "x".repeat(294)));
 
     // Exactly the limit: nothing is cut.
-    let name = "y".repeat(1_000);
+    let name = "y".repeat(300);
     let s = &parse_summaries(&ordinaria_with("ALFA SRL", &name)).unwrap()[0];
     assert_eq!(s.supplier.name, name);
-
-    let causale = "z".repeat(5_000);
-    let s = &parse_summaries(&ordinaria_with("Prima", &causale)).unwrap()[0];
-    let found = s.causale.as_deref().unwrap();
-    assert_eq!(found, format!("{}…", "z".repeat(3_999)));
 }
 
 #[test]
 fn ogni_testo_del_riepilogo_ha_un_limite() {
     let long = "9".repeat(3_000);
-    for from in ["TD01", "42/A", "01234567890", "RSSMRA80A01H501U", "ROSSI"] {
+    type Field = fn(&InvoiceSummary) -> &str;
+    let fields: [(&str, usize, Field); 7] = [
+        ("TD01", 10, |s| &s.doc_type),
+        ("42/A", 40, |s| &s.number),
+        ("ALFA SRL", 300, |s| &s.supplier.name),
+        ("01234567890", 40, |s| s.supplier.vat_id.as_deref().unwrap()),
+        ("ROSSI", 300, |s| &s.customer.name),
+        ("RSSMRA80A01H501U", 40, |s| {
+            s.customer.tax_code.as_deref().unwrap()
+        }),
+        ("Prima", 1_000, |s| s.causale.as_deref().unwrap()),
+    ];
+    for (from, limit, field) in fields {
         let s = &parse_summaries(&ordinaria_with(from, &long)).unwrap()[0];
-        let texts = [
-            Some(&s.doc_type),
-            Some(&s.number),
-            Some(&s.supplier.name),
-            s.supplier.vat_id.as_ref(),
-            Some(&s.customer.name),
-            s.customer.tax_code.as_ref(),
-        ];
-        let longest = texts.into_iter().flatten().map(|t| t.chars().count()).max();
-        assert_eq!(longest, Some(1_000), "{from}");
+        assert_eq!(field(s).chars().count(), limit, "{from}");
+        assert!(field(s).ends_with("9…"), "{from}");
     }
 }
 
@@ -260,7 +259,7 @@ fn troncamento_tra_caratteri_di_piu_byte() {
     for c in ["è", "€", "𝄞"] {
         let name = c.repeat(1_500);
         let s = &parse_summaries(&ordinaria_with("ALFA SRL", &name)).unwrap()[0];
-        assert_eq!(s.supplier.name, format!("{}…", c.repeat(999)));
+        assert_eq!(s.supplier.name, format!("{}…", c.repeat(299)));
     }
 }
 
@@ -280,7 +279,7 @@ fn many_bodies(name_length: usize, bodies: usize) -> Vec<u8> {
 fn numero_massimo_di_fatture_per_file() {
     let v = parse_summaries(&many_bodies(500_000, 10_000)).unwrap();
     assert_eq!(v.len(), 10_000);
-    assert_eq!(v[9_999].supplier.name.chars().count(), 1_000);
+    assert_eq!(v[9_999].supplier.name.chars().count(), 300);
     // One name for all, not a copy for each.
     assert!(std::ptr::eq(
         v[0].supplier.name.as_str(),

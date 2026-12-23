@@ -12,12 +12,18 @@ use crate::text::decode;
 const XMLDSIG_NS: &str = "http://www.w3.org/2000/09/xmldsig#";
 pub(crate) const BODY: &str = "FatturaElettronicaBody";
 
-/// Limits on what one file can put in memory and in the index: header data is
-/// repeated for every body, so their product matters.
 const MAX_BODIES: usize = 10_000;
-/// In characters, for every text of a summary but `causale`.
-const MAX_TEXT: usize = 1_000;
-const MAX_CAUSALE: usize = 4_000;
+/// Bounds the memory taken by the tree of a document, many times its size
+/// when it is made of tiny elements.
+const MAX_NODES: u32 = 4_000_000;
+
+/// Longest texts of a summary, in characters.
+const MAX_NAME: usize = 300;
+/// VAT number, with the country, and tax code.
+const MAX_PARTY_CODE: usize = 40;
+const MAX_DOC_TYPE: usize = 10;
+const MAX_NUMBER: usize = 40;
+const MAX_CAUSALE: usize = 1_000;
 
 /// Why a file could not be read as an invoice.
 #[derive(Debug, thiserror::Error)]
@@ -29,6 +35,8 @@ pub enum ParseError {
     Malformed(String),
     #[error("il file contiene più di 10.000 fatture")]
     TooManyInvoices,
+    #[error("il file contiene più di 4.000.000 di elementi XML")]
+    TooManyElements,
     /// Content refused for safety reasons.
     #[error("contenuto non ammesso: {0}")]
     Forbidden(String),
@@ -64,9 +72,8 @@ pub fn parse_summaries(xml: &[u8]) -> Result<Vec<InvoiceSummary>, ParseError> {
         .map(|(body, body_index)| {
             let general =
                 child(body, "DatiGenerali").and_then(|n| child(n, "DatiGeneraliDocumento"));
-            let field = |name| {
-                text_of(general.and_then(|g| child(g, name))).map(|text| shortened(text, MAX_TEXT))
-            };
+            let field = |name| text_of(general.and_then(|g| child(g, name)));
+            let short = |name, max| field(name).map(|text| shortened(text, max));
             let causale: Vec<String> = general
                 .into_iter()
                 .flat_map(|g| children(g, "Causale"))
@@ -77,8 +84,8 @@ pub fn parse_summaries(xml: &[u8]) -> Result<Vec<InvoiceSummary>, ParseError> {
                 body_index,
                 body_count,
                 format,
-                doc_type: field("TipoDocumento").unwrap_or_default(),
-                number: field("Numero").unwrap_or_default(),
+                doc_type: short("TipoDocumento", MAX_DOC_TYPE).unwrap_or_default(),
+                number: short("Numero", MAX_NUMBER).unwrap_or_default(),
                 date: field("Data").and_then(|d| parse_date(&d)),
                 supplier: Arc::clone(&supplier),
                 customer: Arc::clone(&customer),
@@ -131,16 +138,23 @@ fn with_utf8_declaration(text: &str) -> Vec<u8> {
     format!(r#"<?xml version="1.0" encoding="UTF-8"?>{content}"#).into_bytes()
 }
 
-/// Parses with DTDs refused, which rules out entity expansion and XXE.
+/// Parses with DTDs refused, which rules out entity expansion and XXE, and with
+/// a limit on the size of the tree.
 pub(crate) fn parse_document(text: &str) -> Result<Document<'_>, ParseError> {
+    parse_with_limit(text, MAX_NODES)
+}
+
+fn parse_with_limit(text: &str, nodes_limit: u32) -> Result<Document<'_>, ParseError> {
     let options = ParsingOptions {
         allow_dtd: false,
+        nodes_limit,
         ..ParsingOptions::default()
     };
     Document::parse_with_options(text, options).map_err(|error| match error {
         roxmltree::Error::DtdDetected => {
             ParseError::Forbidden("dichiarazione DOCTYPE presente".into())
         }
+        roxmltree::Error::NodesLimitReached => ParseError::TooManyElements,
         // The library's own message is in English and quotes names from the file.
         other => {
             let at = other.pos();
@@ -188,9 +202,9 @@ fn party(node: Option<Node>) -> Party {
     let tax_code = text_of(ids.and_then(|i| child(i, "CodiceFiscale")));
 
     Party {
-        name: shortened(name, MAX_TEXT),
-        vat_id: vat_id.map(|id| shortened(id, MAX_TEXT)),
-        tax_code: tax_code.map(|code| shortened(code, MAX_TEXT)),
+        name: shortened(name, MAX_NAME),
+        vat_id: vat_id.map(|id| shortened(id, MAX_PARTY_CODE)),
+        tax_code: tax_code.map(|code| shortened(code, MAX_PARTY_CODE)),
     }
 }
 
@@ -233,4 +247,21 @@ pub(crate) fn text_of(node: Option<Node>) -> Option<String> {
         .collect();
     let text = text.trim();
     (!text.is_empty()).then(|| text.to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_tree_has_a_maximum_size() {
+        assert_eq!(MAX_NODES, 4_000_000);
+        // The root of the tree counts, as do the texts.
+        let xml = "<a><b/>testo<c/></a>";
+        assert!(parse_with_limit(xml, 5).is_ok());
+        assert!(matches!(
+            parse_with_limit(xml, 4),
+            Err(ParseError::TooManyElements)
+        ));
+    }
 }
