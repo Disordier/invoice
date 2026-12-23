@@ -20,9 +20,16 @@ const END_OF_CONTENTS: &[u8] = &[0, 0];
 /// `None` if `input` is truncated, malformed, nested too deeply or followed by
 /// other data.
 pub(crate) fn to_der(input: &[u8]) -> Option<Vec<u8>> {
+    let (output, rest) = first_to_der(input)?;
+    rest.is_empty().then_some(output)
+}
+
+/// Like [`to_der`] for the first element of `input`, returned with whatever
+/// follows it: the caller decides what to make of that.
+pub(crate) fn first_to_der(input: &[u8]) -> Option<(Vec<u8>, &[u8])> {
     let mut output = Vec::with_capacity(input.len());
     let rest = copy_element(input, 0, &mut output)?;
-    rest.is_empty().then_some(output)
+    Some((output, rest))
 }
 
 /// Appends the first element of `input` to `output`, returning what follows it.

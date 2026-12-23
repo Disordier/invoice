@@ -266,6 +266,28 @@ fn cades_ber() {
 }
 
 #[test]
+fn cades_seguita_da_spazi_o_nul() {
+    let tails: [&[u8]; 3] = [b"\r\n", &[0; 16], b" \t\r\n\n\0\r\n "];
+    for name in [
+        "ordinaria.xml.p7m",
+        "ordinaria_ber.xml.p7m",
+        "ordinaria_b64.xml.p7m",
+        "ordinaria_doppia.xml.p7m.p7m",
+    ] {
+        let expected = report(&fx(name));
+        for tail in tails {
+            let found = report(&[&fx(name), tail].concat());
+            assert_eq!(found, expected, "{name} {tail:?}");
+            for signature in &found.signatures {
+                assert_valid(signature, "Test Firmatario");
+            }
+        }
+    }
+    let other = [&fx("ordinaria.xml.p7m")[..], b"\r\nX"].concat();
+    assert!(verify("a.xml.p7m", &other).is_err());
+}
+
+#[test]
 fn cades_pss() {
     assert_valid(&only(&fx("ordinaria_pss.xml.p7m")), "Test Firmatario");
 }

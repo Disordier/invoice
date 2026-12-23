@@ -165,3 +165,42 @@ fn p7m_annidamento_ber_ostile() {
     let result = unwrap_file("a.p7m", &bytes);
     assert!(matches!(result, Err(UnwrapError::Malformed(_))));
 }
+
+/// Bytes that mail and download tools add at the end of a file.
+const TAILS: [&[u8]; 4] = [b"\r\n", &[0; 16], b" \t\r\n\n\0\r\n ", b"\n"];
+
+fn followed_by(bytes: Vec<u8>, tail: &[u8]) -> Vec<u8> {
+    [bytes, tail.to_vec()].concat()
+}
+
+#[test]
+fn p7m_seguito_da_spazi_o_nul() {
+    for name in [
+        "ordinaria.xml.p7m",
+        "ordinaria_ber.xml.p7m",
+        "ordinaria_doppia.xml.p7m.p7m",
+        "ordinaria_b64.xml.p7m",
+    ] {
+        for tail in TAILS {
+            let bytes = followed_by(fx(name), tail);
+            assert_signed_ordinaria(unwrap_file(name, &bytes).unwrap());
+        }
+    }
+}
+
+#[test]
+fn buste_interne_seguite_da_spazi() {
+    let inner = followed_by(fx("ordinaria.xml.p7m"), b"\r\n");
+    let u = unwrap_file("a.xml.p7m.p7m", &signed(Some(&inner))).unwrap();
+    assert_signed_ordinaria(u);
+    let u = unwrap_file("a.tsd", &followed_by(timestamped(&inner), b"\n")).unwrap();
+    assert_eq!(u.xml, fx("ordinaria.xml"));
+}
+
+#[test]
+fn p7m_seguito_da_altro() {
+    for tail in [&b"\r\nX"[..], b"X", b"\0\x01", b"\xA0"] {
+        let result = unwrap_file("a.xml.p7m", &followed_by(fx("ordinaria.xml.p7m"), tail));
+        assert!(matches!(result, Err(UnwrapError::Malformed(_))), "{tail:?}");
+    }
+}

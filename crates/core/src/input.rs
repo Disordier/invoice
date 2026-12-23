@@ -4,7 +4,8 @@ use std::fs::File;
 use std::io::{self, Read};
 use std::path::Path;
 
-/// Largest invoice file that is read; real ones stay far below. The message of [`ReadError::TooLarge`] states it.
+/// Largest invoice file that is read; real ones stay far below. The message of
+/// [`ReadError::TooLarge`] states it.
 const MAX_FILE_SIZE: u64 = 100 * 1024 * 1024;
 
 /// Why a file could not be read; the messages are user-facing.

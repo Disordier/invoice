@@ -140,7 +140,7 @@ fn as_der(data: &[u8]) -> Option<Cow<'_, [u8]>> {
     if data.first() == Some(&DER_SEQUENCE) {
         return Some(Cow::Borrowed(data));
     }
-    let base64: Vec<u8> = data
+    let base64: Vec<u8> = without_padding(data)
         .split(|&b| b == b'\n')
         .filter(|line| !line.starts_with(b"-----"))
         .flatten()
@@ -151,17 +151,29 @@ fn as_der(data: &[u8]) -> Option<Cow<'_, [u8]>> {
     (decoded.first() == Some(&DER_SEQUENCE)).then_some(Cow::Owned(decoded))
 }
 
-/// Opens one envelope.
+/// `data` without the white space and NUL bytes at its end, which mail and
+/// download tools may add to a file.
+fn without_padding(data: &[u8]) -> &[u8] {
+    let is_padding = |b: &u8| b.is_ascii_whitespace() || *b == 0;
+    let end = data.iter().rposition(|b| !is_padding(b));
+    &data[..end.map_or(0, |last| last + 1)]
+}
+
+/// Opens one envelope. Padding after it is ignored, any other data is an error.
 fn open(envelope: &[u8]) -> Result<Envelope, UnwrapError> {
-    let der = ber::to_der(envelope).ok_or_else(malformed)?;
+    let (der, rest) = ber::first_to_der(envelope).ok_or_else(malformed)?;
+    if !without_padding(rest).is_empty() {
+        return Err(malformed());
+    }
     let info = ContentInfo::from_der(&der).map_err(|_| malformed())?;
     let kind = match info.content_type {
         ID_SIGNED_DATA => Container::P7m,
         ID_TIMESTAMPED_DATA => Container::Tsd,
         _ => return Err(unsupported(UNKNOWN_ENVELOPE)),
     };
-    // Both structures are read as plain lists of elements: only the content
-    // matters here, so odd certificates or evidence must not stop extraction.
+    // Both structures are read as plain lists of elements, so what certificates
+    // and evidence say does not matter here. They must still be well-formed BER,
+    // like all the rest of the envelope, or nothing is extracted.
     let fields = info.content.decode_as().map_err(|_| malformed())?;
     Ok(Envelope { kind, fields })
 }
