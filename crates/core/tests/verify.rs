@@ -78,17 +78,20 @@ impl Node {
         nodes.remove(0)
     }
 
+    /// Reads `der` up to where it was cut: the lengths of the elements left
+    /// open are repaired, an element cut in its header is dropped.
     fn read_all(mut der: &[u8]) -> Vec<Self> {
         let mut nodes = Vec::new();
-        while !der.is_empty() {
-            let (tag, mut length, mut start) = (der[0], usize::from(der[1]), 2);
+        while let &[tag, length, ref rest @ ..] = der {
+            let (mut length, mut rest) = (usize::from(length), rest);
             if length > 0x80 {
-                start += length - 0x80;
-                length = der[2..start]
-                    .iter()
-                    .fold(0, |n, &b| n << 8 | usize::from(b));
+                let Some((bytes, after)) = rest.split_at_checked(length - 0x80) else {
+                    break;
+                };
+                length = bytes.iter().fold(0, |n, &b| n << 8 | usize::from(b));
+                rest = after;
             }
-            let (content, rest) = der[start..].split_at(length);
+            let (content, rest) = rest.split_at(length.min(rest.len()));
             nodes.push(if tag & 0x20 == 0 {
                 Self::primitive(tag, content)
             } else {
@@ -749,6 +752,23 @@ fn assert_token(timestamp: &TimestampInfo) {
     assert_eq!(digits.as_bytes(), &token[at + 2..at + 2 + 19]);
 }
 
+/// A `.tsd` of `content` with one timestamp token as evidence.
+fn tsd_with(content: &[u8], token: Node) -> Vec<u8> {
+    let mut tsd = Node::read(&timestamped(content));
+    tsd.at(&[1, 0, 2]).children = vec![Node::constructed(0x30, vec![token])];
+    tsd.write()
+}
+
+/// `ordinaria.xml.p7m` with a timestamp of the signature.
+fn p7m_with_token() -> Vec<u8> {
+    let mut p7m = Envelope::open("ordinaria.xml.p7m");
+    let values = Node::constructed(0x31, vec![Node::read(&fx("marca.tst"))]);
+    let attribute = Node::constructed(0x30, vec![Node::oid(TIMESTAMP_TOKEN), values]);
+    let attributes = Node::constructed(0xA1, vec![attribute]);
+    p7m.signer().children.push(attributes);
+    p7m.write()
+}
+
 #[test]
 fn tsd_senza_evidenze() {
     let r = verify("a.xml.p7m.tsd", &timestamped(&fx("ordinaria.xml.p7m"))).unwrap();
@@ -772,12 +792,7 @@ fn tsd_con_marca() {
 
 #[test]
 fn marca_della_firma() {
-    let mut p7m = Envelope::open("ordinaria.xml.p7m");
-    let values = Node::constructed(0x31, vec![Node::read(&fx("marca.tst"))]);
-    let attribute = Node::constructed(0x30, vec![Node::oid(TIMESTAMP_TOKEN), values]);
-    let attributes = Node::constructed(0xA1, vec![attribute]);
-    p7m.signer().children.push(attributes);
-    let r = report(&p7m.write());
+    let r = report(&p7m_with_token());
     assert_eq!(r.signatures.len(), 1);
     assert_valid(&r.signatures[0], "Test Firmatario");
     assert_eq!(r.timestamps.len(), 1);
@@ -822,13 +837,53 @@ fn file_troncati() {
             assert!(verify("a.xml.p7m", &bytes[..end]).is_err(), "{name} {end}");
         }
     }
-    // Truncated content of well-formed outer elements.
-    let token = fx("marca.tst");
-    for end in 0..token.len() {
-        let mut tsd = Node::read(&timestamped(b"<a/>"));
-        tsd.at(&[1, 0, 2]).children = vec![Node::primitive(0x04, &token[..end])];
-        assert!(verify("a.tsd", &tsd.write()).unwrap().timestamps.is_empty());
+}
+
+/// The timestamps read from a `.tsd` whose only evidence is `token`.
+fn evidence(token: Node) -> Vec<TimestampInfo> {
+    verify("a.tsd", &tsd_with(b"<a/>", token))
+        .unwrap()
+        .timestamps
+}
+
+#[test]
+fn marche_troncate() {
+    let bytes = fx("marca.tst");
+    let intact = evidence(Node::read(&bytes));
+    assert_eq!(intact.len(), 1);
+    assert_token(&intact[0]);
+
+    let mut outcomes = [0, 0];
+    let mut check = |token: Node| {
+        let timestamps = evidence(token);
+        outcomes[timestamps.len()] += 1;
+        // What comes after the time may be missing, what is read is genuine.
+        for timestamp in timestamps {
+            assert_eq!(timestamp.time, intact[0].time);
+            assert_eq!(timestamp.policy_oid, intact[0].policy_oid);
+        }
+    };
+    // The token, cut anywhere past its header. The lengths are repaired, or the
+    // file would be refused before the token is looked at.
+    for end in 4..bytes.len() {
+        check(Node::read_all(&bytes[..end]).remove(0));
     }
+    // The TSTInfo inside its OCTET STRING, both with and without the repair.
+    let content = [1, 0, 2, 1, 0];
+    let info = Node::read(&bytes).at(&content).value.clone();
+    for end in 0..info.len() {
+        let repaired = Node::read_all(&info[..end]);
+        for cut in [
+            info[..end].to_vec(),
+            repaired.iter().flat_map(Node::write).collect(),
+        ] {
+            let mut token = Node::read(&bytes);
+            token.at(&content).value = cut;
+            check(token);
+        }
+    }
+    // Both outcomes are common: the cuts do reach the reading of the token.
+    assert!(outcomes.iter().all(|&count| count > 100), "{outcomes:?}");
 }
 
 /// Changes one to four bytes at a time: nothing panics, and nothing that is not
@@ -844,9 +899,11 @@ fn file_alterati_a_caso() {
         (state % limit as u64) as usize
     };
     let original = fx("ordinaria.xml");
-    let mut read = 0;
-    for name in SIGNED.into_iter().chain(["ordinaria_ber.xml.p7m"]) {
-        let bytes = fx(name);
+    let files = SIGNED.into_iter().chain(["ordinaria_ber.xml.p7m"]).map(fx);
+    let token = Node::read(&fx("marca.tst"));
+    let with_token = [p7m_with_token(), tsd_with(&fx("ordinaria.xml.p7m"), token)];
+    let (mut read, mut timestamps) = (0, 0);
+    for bytes in files.chain(with_token) {
         for _ in 0..500 {
             let mut bytes = bytes.clone();
             for _ in 0..=random(4) {
@@ -857,6 +914,7 @@ fn file_alterati_a_caso() {
                 continue;
             };
             read += 1;
+            timestamps += report.timestamps.len();
             if report
                 .signatures
                 .iter()
@@ -868,5 +926,6 @@ fn file_alterati_a_caso() {
         }
     }
     // Most changes must get past the parsing for this to prove anything.
-    assert!(read > 1000, "{read}");
+    assert!(read > 1500, "{read}");
+    assert!(timestamps > 100, "{timestamps}");
 }
