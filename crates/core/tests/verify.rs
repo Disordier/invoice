@@ -507,6 +507,67 @@ fn certificato_diverso_da_quello_firmato() {
     );
 }
 
+/// The signer's certificate under another name: same issuer, serial number and
+/// key.
+fn mario_rossi(p7m: &mut Envelope) -> Node {
+    let mut certificate = p7m.certificates()[0].clone();
+    certificate.at(&[0, 5, 0, 0, 1]).value = b"Mario Rossi".to_vec();
+    certificate
+}
+
+#[test]
+fn certificato_ambiguo() {
+    // The impostor before and after the genuine certificate.
+    for position in [0, 1] {
+        let mut p7m = Envelope::open("ordinaria.xml.p7m");
+        let impostor = mario_rossi(&mut p7m);
+        p7m.certificates().insert(position, impostor);
+        let r = report(&p7m.write());
+        assert_eq!(r.signatures.len(), 1);
+        let signature = &r.signatures[0];
+        let expected = "più certificati diversi corrispondono al firmatario";
+        assert_eq!(
+            signature.integrity,
+            Integrity::NotVerified(expected.to_owned())
+        );
+        assert_eq!(signature.subject, "non disponibile");
+        assert_eq!(signature.issuer, "non disponibile");
+        assert!(!format!("{r:?}").contains("Mario Rossi"));
+    }
+}
+
+#[test]
+fn certificato_ripetuto() {
+    let mut p7m = Envelope::open("ordinaria.xml.p7m");
+    let copy = p7m.certificates()[0].clone();
+    p7m.certificates().push(copy);
+    assert_valid(&only(&p7m.write()), "Test Firmatario");
+}
+
+#[test]
+fn certificato_ambiguo_risolto_dalla_firma() {
+    // This fixture has the signingCertificateV2 attribute.
+    for position in [0, 1] {
+        let mut p7m = Envelope::open("ordinaria_pss.xml.p7m");
+        let impostor = mario_rossi(&mut p7m);
+        p7m.certificates().insert(position, impostor);
+        let r = report(&p7m.write());
+        assert_eq!(r.signatures.len(), 1);
+        assert_valid(&r.signatures[0], "Test Firmatario");
+        assert!(!format!("{r:?}").contains("Mario Rossi"));
+    }
+
+    // It is of no help when it names neither.
+    let mut p7m = Envelope::open("ordinaria_pss.xml.p7m");
+    let impostor = mario_rossi(&mut p7m);
+    let mut other = impostor.clone();
+    other.at(&[0, 5, 0, 0, 1]).value = b"Luigi Verdi".to_vec();
+    *p7m.certificates() = vec![impostor, other];
+    let expected = "più certificati diversi corrispondono al firmatario";
+    assert_eq!(reason(&p7m.write()), expected);
+    assert_eq!(only(&p7m.write()).subject, "non disponibile");
+}
+
 #[test]
 fn firma_separata() {
     let mut p7m = Envelope::open("ordinaria.xml.p7m");

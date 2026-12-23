@@ -24,8 +24,17 @@
 //! with it, does not match the signature. Whenever neither can be stated for
 //! certain the result is [`Integrity::NotVerified`], with the reason.
 //!
+//! Two departures from the standards by the signing software are not told apart
+//! from tampering, and give `Invalid`: a PKCS#1 v1.5 `DigestInfo` without the
+//! `NULL` parameters, and signed attributes hashed in a form that is not DER for
+//! any reason but their order.
+//!
 //! XAdES signatures are listed but never verified. Countersignatures of CAdES
-//! signatures and timestamps inside XAdES ones are not listed.
+//! signatures and timestamps inside XAdES ones are not listed. When a XAdES
+//! signature includes several certificates the names come from the first, which
+//! may be that of a certification authority instead of the signer's.
+
+use std::cell::OnceCell;
 
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
@@ -121,6 +130,7 @@ const XADES: &str = "verifica XAdES non disponibile in questa versione";
 const DETACHED: &str = "il documento firmato non è incluso nel file";
 const UNREADABLE: &str = "la struttura della firma non è leggibile";
 const NO_CERTIFICATE: &str = "il certificato del firmatario non è incluso o non è leggibile";
+const AMBIGUOUS_CERTIFICATE: &str = "più certificati diversi corrispondono al firmatario";
 const OTHER_CERTIFICATE: &str = "il certificato incluso non è quello indicato nella firma";
 const UNREADABLE_KEY: &str = "la chiave pubblica del certificato non è utilizzabile";
 const INCONSISTENT: &str = "gli algoritmi dichiarati nella firma non sono coerenti tra loro";
@@ -176,6 +186,8 @@ pub struct TimestampInfo {
 pub struct SignatureReport {
     /// From the outermost envelope in; those embedded in the XML come last.
     pub signatures: Vec<SignatureInfo>,
+    /// In the order they are found. A token that cannot be read is left out, so
+    /// an empty list does not prove that the file has no timestamps.
     pub timestamps: Vec<TimestampInfo>,
 }
 
@@ -189,7 +201,8 @@ pub struct SignatureReport {
 ///
 /// Fails as [`unwrap_file`](crate::unwrap_file) does, except when a signature
 /// already accounts for the failure: it is invalid or does not include the
-/// document.
+/// document. If the XML inside an envelope with signatures or timestamps cannot
+/// be parsed, these are reported and the search for XAdES signatures is skipped.
 pub fn verify(file_name: &str, bytes: &[u8]) -> Result<SignatureReport, UnwrapError> {
     let mut report = SignatureReport::default();
     let mut detached = false;
@@ -259,8 +272,9 @@ fn read_signed_data(envelope: &Envelope, content: Option<&[u8]>, report: &mut Si
             report.signatures.push(unreadable_signature());
             continue;
         };
-        let certificate = certificates.iter().find(|c| c.is_named_by(signer.id));
-        let outcome = check(&signer, certificate, &mut document);
+        let certificate = signer_certificate(&signer, &certificates);
+        let outcome = check(&signer, certificate.as_ref().copied(), &mut document);
+        let certificate = certificate.ok();
         report.signatures.push(SignatureInfo {
             kind: SignatureKind::Cades,
             subject: certificate.map_or_else(unknown_name, |c| readable_name(c.subject)),
@@ -368,17 +382,43 @@ fn attribute_values(attributes: &[u8], kind: ObjectIdentifier) -> Vec<Element<'_
     attributes.filter_map(values).flatten().collect()
 }
 
+/// The certificate named by the signer. Several different ones may answer to that
+/// name, and picking any would let the others lend it theirs: unless the
+/// `signingCertificateV2` attribute settles it, none is the signer's.
+fn signer_certificate<'a, 'b>(
+    signer: &Signer,
+    certificates: &'b [Certificate<'a>],
+) -> Result<&'b Certificate<'a>, Integrity> {
+    let named = || certificates.iter().filter(|c| c.is_named_by(signer.id));
+    let first = named().next().ok_or_else(|| not_verified(NO_CERTIFICATE))?;
+    // Copies of the same certificate are harmless.
+    if named().all(|other| other.raw == first.raw) {
+        return Ok(first);
+    }
+
+    let ambiguous = || not_verified(AMBIGUOUS_CERTIFICATE);
+    let stated = single(&signer.signed_values(oid::SIGNING_CERTIFICATE_V2));
+    let stated = stated.ok_or_else(ambiguous)?;
+    let mut matching = named().filter(|c| check_signing_certificate(stated, c).is_ok());
+    let found = matching.next().ok_or_else(ambiguous)?;
+    if matching.all(|other| other.raw == found.raw) {
+        Ok(found)
+    } else {
+        Err(ambiguous())
+    }
+}
+
 /// `Ok` only if the signature is intact: every other outcome is an error, so
 /// that nothing can pass for valid by omission.
 fn check(
     signer: &Signer,
-    certificate: Option<&Certificate>,
+    certificate: Result<&Certificate, &Integrity>,
     document: &mut Document,
 ) -> Result<(), Integrity> {
     if document.content.is_none() {
         return Err(not_verified(DETACHED));
     }
-    let certificate = certificate.ok_or_else(|| not_verified(NO_CERTIFICATE))?;
+    let certificate = certificate.map_err(Integrity::clone)?;
     let hash = Hash::read(signer.digest_algorithm)?;
     let scheme = Scheme::read(signer.signature_algorithm, hash)?;
     let key = PublicKey::read(certificate.public_key)?;
@@ -453,7 +493,7 @@ fn check_signing_certificate(value: Element, certificate: &Certificate) -> Resul
         [digest, ..] => (Hash::Sha256, digest),
         [] => return Err(not_verified(UNREADABLE)),
     };
-    if digest.tag != tag::OCTET_STRING || digest.content != hash.digest(certificate.raw) {
+    if digest.tag != tag::OCTET_STRING || digest.content != certificate.digest(hash) {
         return Err(not_verified(OTHER_CERTIFICATE));
     }
     Ok(())
@@ -659,6 +699,9 @@ struct Certificate<'a> {
     /// The whole `SubjectPublicKeyInfo`.
     public_key: Element<'a>,
     subject_key_id: Option<&'a [u8]>,
+    /// One for each [`Hash`], computed when first needed: a hostile file may
+    /// have many signers, each asking for the digest of many certificates.
+    digests: [OnceCell<Vec<u8>>; 3],
 }
 
 impl<'a> Certificate<'a> {
@@ -683,7 +726,12 @@ impl<'a> Certificate<'a> {
             subject,
             public_key,
             subject_key_id: extensions.and_then(subject_key_id),
+            digests: Default::default(),
         })
+    }
+
+    fn digest(&self, hash: Hash) -> &[u8] {
+        self.digests[hash as usize].get_or_init(|| hash.digest(self.raw))
     }
 
     /// Whether this is the certificate meant by a `SignerIdentifier ::= CHOICE
