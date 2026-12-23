@@ -1,0 +1,68 @@
+use std::io;
+
+use invoice_core::{IndexError, StoreError};
+use serde::Serialize;
+
+/// Why a command failed.
+#[derive(Debug, Clone, Serialize)]
+pub struct AppError {
+    /// For the interface, to tell the cases apart.
+    pub code: &'static str,
+    /// For the user, in Italian. It never quotes an invoice.
+    pub message: String,
+}
+
+impl AppError {
+    pub fn new(code: &'static str, message: impl Into<String>) -> AppError {
+        AppError {
+            code,
+            message: message.into(),
+        }
+    }
+}
+
+/// The messages of the engine begin in lower case, to follow a prefix.
+fn sentence(error: &impl ToString) -> String {
+    let text = error.to_string();
+    let mut chars = text.chars();
+    let first = chars.next().map(|c| c.to_uppercase().to_string());
+    format!("{}{}.", first.unwrap_or_default(), chars.as_str())
+}
+
+impl From<IndexError> for AppError {
+    fn from(error: IndexError) -> AppError {
+        let code = match error {
+            IndexError::Database(_) | IndexError::NotAnIndex | IndexError::InUse => "indice",
+            IndexError::Folder(_) => "cartella",
+            IndexError::DataFolder(_) => "cartella_dati",
+            IndexError::OtherFolder { .. } => "altra_cartella",
+        };
+        AppError::new(code, sentence(&error))
+    }
+}
+
+impl From<StoreError> for AppError {
+    fn from(error: StoreError) -> AppError {
+        let code = match error {
+            StoreError::Database(_) | StoreError::NotAStore => "impostazioni",
+            StoreError::DataFolder(_) => "cartella_dati",
+            StoreError::TooLarge | StoreError::Invalid(_) => "foglio",
+        };
+        AppError::new(code, sentence(&error))
+    }
+}
+
+impl From<io::Error> for AppError {
+    /// The text of the error is not shown: it is in the language of the system
+    /// and can hold anything.
+    fn from(error: io::Error) -> AppError {
+        let message = match error.kind() {
+            io::ErrorKind::NotFound => "Il file o la cartella non esiste.",
+            io::ErrorKind::PermissionDenied => "Accesso al file o alla cartella negato.",
+            io::ErrorKind::AlreadyExists => "Esiste già un file con questo nome.",
+            io::ErrorKind::StorageFull => "Lo spazio su disco è esaurito.",
+            _ => "Errore di lettura o scrittura di un file.",
+        };
+        AppError::new("file", message)
+    }
+}

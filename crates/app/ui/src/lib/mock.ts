@@ -1,0 +1,400 @@
+// A backend in memory, for the tests and for working on the interface in a
+// browser (`VITE_MOCK=1`). Its invoices are invented, and the same at each run.
+
+import type {
+  Api,
+  AppError,
+  Attachment,
+  AttachmentData,
+  Filter,
+  InvoiceId,
+  Party,
+  Row,
+  ScanProgress,
+  ScanReport,
+  Signatures,
+  Stylesheet,
+  ViewRef,
+} from './types';
+
+const INVOICES = 2000;
+/** Files that a fake scan finds, and how it goes through them. */
+const SCANNED = 2400;
+const SCAN_STEPS = 20;
+const STEP_MS = 100;
+
+const DOC_TYPES: [code: string, title?: string][] = [
+  ['TD01', 'Fattura'],
+  ['TD01', 'Fattura'],
+  ['TD01', 'Fattura'],
+  ['TD01', 'Fattura'],
+  ['TD24', 'Fattura differita'],
+  ['TD04', 'Nota di credito'],
+  ['TD06', 'Parcella'],
+  ['TD17', "Integrazione/autofattura per acquisto servizi dall'estero"],
+  ['TD99'],
+];
+const TRADES = ['Officine', 'Cartoleria', 'Trasporti', 'Studio', 'Forniture', 'Panificio', 'Edilizia', 'Tipografia'];
+const NAMES = ['Esempio', 'Fittizia', 'Di Prova', 'Immaginaria', 'Inventata', 'Campione'];
+const FORMS = ['S.r.l.', 'S.p.A.', 'S.n.c.', 'di Nessuno Mario'];
+const CAUSALI = [
+  'Fornitura di materiale di consumo',
+  'Canone di manutenzione',
+  'Consulenza del mese precedente',
+  'Vendita di merce, consegna inclusa: il testo di questa causale è lungo per provare come viene tagliato',
+];
+
+/** A small PNG image. */
+const PNG =
+  'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==';
+
+/** mulberry32: a deterministic source of numbers in [0, 1). */
+function random(seed: number): () => number {
+  return () => {
+    seed = (seed + 0x6d2b79f5) | 0;
+    let t = Math.imul(seed ^ (seed >>> 15), 1 | seed);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+function parties(): Party[] {
+  const all: Party[] = TRADES.flatMap((trade, i) =>
+    NAMES.map((name, j) => {
+      const form = FORMS[(i + j) % FORMS.length];
+      // No office has the code 999: these numbers are of nobody.
+      const digits = String(i * NAMES.length + j).padStart(7, '0') + '9990';
+      return { name: `${trade} ${name} ${form}`, vatId: `IT${digits}` };
+    }),
+  );
+  // What makes a layout break.
+  all.push(
+    { name: `Consorzio ${'Esempio dal Nome Interminabile '.repeat(7)}`.slice(0, 200), vatId: 'IT00001009990' },
+    { name: 'Bottega "Prova" & Figli <b>\\ L\'Esempio', vatId: 'IT00001019990' },
+    { name: 'Esempio Maria', taxCode: 'XXXXXX00X00X000X' },
+    { name: 'Sample Foreign Company' },
+  );
+  return all;
+}
+
+/** Identifies a party in the filters, as the engine does. */
+function partyId(party: Party): string {
+  return party.vatId ?? party.taxCode ?? party.name.toLowerCase();
+}
+
+type File = { copies: number; signatures: number };
+type Library = { rows: Row[]; files: Map<string, File>; flagged: Set<string> };
+
+function generate(): Library {
+  const next = random(1);
+  const below = (limit: number) => Math.floor(next() * limit);
+  const pick = <T>(list: readonly T[]) => list[below(list.length)]!;
+  const known = parties();
+  // The owner of the folder is on one side of every invoice.
+  const owner: Party = { name: 'Ditta Titolare Fittizia S.r.l.', vatId: 'IT00002009990' };
+
+  const rows: Row[] = [];
+  const files = new Map<string, File>();
+  const flagged = new Set<string>();
+  while (rows.length < INVOICES) {
+    const index = files.size;
+    const hash = Array.from({ length: 8 }, () => below(2 ** 32).toString(16).padStart(8, '0')).join('');
+    const bodyCount = Math.min(below(50) === 0 ? 2 + below(4) : 1, INVOICES - rows.length);
+    const year = 2022 + below(5);
+    const month = String(1 + below(12)).padStart(2, '0');
+    const [docType, docTypeTitle] = pick(DOC_TYPES);
+    const other = pick(known);
+    const received = below(4) > 0;
+    const signed = below(3) === 0;
+    const timestamped = signed && below(5) === 0;
+    const fromPec = below(4) === 0;
+    const extension = timestamped ? 'tsd' : signed ? 'xml.p7m' : 'xml';
+    const fileName = `IT99999999999_${index.toString(36).toUpperCase().padStart(5, '0')}.${extension}`;
+    files.set(hash, { copies: below(20) === 0 ? 2 : 1, signatures: signed ? 1 + below(2) : 0 });
+    if (below(12) === 0) flagged.add(hash);
+
+    for (let body = 0; body < bodyCount; body++) {
+      const number = `${1 + below(900)}/${year}`;
+      rows.push({
+        id: { hash, body },
+        path: `${fromPec ? 'PEC' : year}/${fileName}`,
+        fileName,
+        number,
+        date: below(100) === 0 ? undefined : `${year}-${month}-${String(1 + below(28)).padStart(2, '0')}`,
+        docType,
+        docTypeTitle,
+        supplier: received ? other : owner,
+        customer: received ? owner : other,
+        causale: below(3) === 0 ? undefined : pick(CAUSALI),
+        attachments: below(4) === 0 ? 1 + below(3) : 0,
+        bodyCount,
+        signed,
+        timestamped,
+        fromPec,
+        flagged: false,
+      });
+    }
+  }
+  // As the engine does: newest first, without a date last.
+  const descending = (a = '', b = '') => b.localeCompare(a, 'it', { numeric: true });
+  rows.sort((a, b) => descending(a.date, b.date) || descending(a.number, b.number));
+  return { rows, files, flagged };
+}
+
+function words(text = ''): string[] {
+  return text.toLowerCase().split(/\s+/).filter(Boolean);
+}
+
+function escape(text: string): string {
+  return text.replace(/[&<>"]/g, (c) => `&#${c.charCodeAt(0)};`);
+}
+
+function pdf(text: string): string {
+  const content = `BT /F1 24 Tf 72 720 Td (${text}) Tj ET`;
+  const objects = [
+    '<< /Type /Catalog /Pages 2 0 R >>',
+    '<< /Type /Pages /Kids [3 0 R] /Count 1 >>',
+    '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Contents 4 0 R /Resources << /Font << /F1 5 0 R >> >> >>',
+    `<< /Length ${content.length} >>\nstream\n${content}\nendstream`,
+    '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>',
+  ];
+  let file = '%PDF-1.4\n';
+  const offsets = objects.map((object, i) => {
+    const offset = file.length;
+    file += `${i + 1} 0 obj\n${object}\nendobj\n`;
+    return `${String(offset).padStart(10, '0')} 00000 n \n`;
+  });
+  const start = file.length;
+  file += `xref\n0 6\n0000000000 65535 f \n${offsets.join('')}`;
+  return `${file}trailer\n<< /Size 6 /Root 1 0 R >>\nstartxref\n${start}\n%%EOF\n`;
+}
+
+const ATTACHMENTS: { info: Omit<Attachment, 'index' | 'size'>; mime: string; base64: string }[] = [
+  {
+    info: { name: 'documento.pdf', format: 'PDF', preview: 'pdf' },
+    mime: 'application/pdf',
+    base64: btoa(pdf('Allegato di prova')),
+  },
+  { info: { name: 'immagine.png', format: 'PNG', preview: 'image' }, mime: 'image/png', base64: PNG },
+  {
+    info: { name: 'righe.csv', preview: 'none' },
+    mime: 'application/octet-stream',
+    base64: btoa('codice;quantita\nA1;3\n'),
+  },
+];
+
+function notFound(): AppError {
+  return { code: 'non_trovata', message: 'La fattura non è più nella cartella.' };
+}
+
+/** A backend with a state of its own. */
+export function createMock(): Api {
+  const { rows: generated, files, flagged } = generate();
+  let rows = generated;
+  let settings: Record<string, string> = { folder: '/home/prova/Fatture' };
+  let stylesheets: Stylesheet[] = [{ id: 1, name: 'Foglio di prova' }];
+  let lastStylesheet = 1;
+  let scan: ReturnType<typeof setInterval> | undefined;
+  let scanned = 0;
+
+  const onProgress = new Set<(progress: ScanProgress) => void>();
+  const onFinished = new Set<(report: ScanReport) => void>();
+  const onChanged = new Set<() => void>();
+
+  function subscribe<T>(handlers: Set<T>, handler: T): Promise<() => void> {
+    handlers.add(handler);
+    return Promise.resolve(() => void handlers.delete(handler));
+  }
+
+  function select(filter: Filter): Row[] {
+    const wanted = words(filter.text);
+    return rows.filter((row) => {
+      const { supplier, customer, date } = row;
+      if (filter.year !== undefined && date?.slice(0, 4) !== String(filter.year)) return false;
+      if (filter.month !== undefined && Number(date?.slice(5, 7)) !== filter.month) return false;
+      if (filter.supplierId !== undefined && partyId(supplier) !== filter.supplierId) return false;
+      if (filter.customerId !== undefined && partyId(customer) !== filter.customerId) return false;
+      if (filter.flagged !== undefined && flagged.has(row.id.hash) !== filter.flagged) return false;
+      if (wanted.length === 0) return true;
+      const parties = [supplier, customer].flatMap((p) => [p.name, p.vatId, p.taxCode]);
+      const text = [row.number, row.causale, ...parties].join('\n').toLowerCase();
+      return wanted.every((word) => text.includes(word));
+    });
+  }
+
+  function find(id: InvoiceId): Row {
+    const row = rows.find((row) => row.id.hash === id.hash && row.id.body === id.body);
+    if (!row) throw notFound();
+    return row;
+  }
+
+  function attachmentsOf(id: InvoiceId): Attachment[] {
+    return ATTACHMENTS.slice(0, find(id).attachments).map(({ info, base64 }, index) => ({
+      ...info,
+      index,
+      size: atob(base64).length,
+    }));
+  }
+
+  function startScan() {
+    if (scan !== undefined) return;
+    scanned = 0;
+    scan = setInterval(() => {
+      scanned += SCANNED / SCAN_STEPS;
+      for (const handler of onProgress) handler({ done: scanned, total: SCANNED });
+      if (scanned >= SCANNED) endScan(false);
+    }, STEP_MS);
+  }
+
+  function endScan(interrupted: boolean) {
+    if (scan === undefined) return;
+    clearInterval(scan);
+    scan = undefined;
+    const report = { added: 0, updated: 0, removed: 0, unchanged: scanned, notInvoices: 0, errors: 2, interrupted };
+    for (const handler of onFinished) handler(report);
+    for (const handler of onChanged) handler();
+  }
+
+  // Async, so that what they throw is a rejection.
+  return {
+    libraryState: async () => ({ folder: settings.folder, scanning: scan !== undefined }),
+    openFolder: async (path) => {
+      settings.folder = path;
+      endScan(true);
+      startScan();
+    },
+    startScan: async () => startScan(),
+    cancelScan: async () => endScan(true),
+    scanErrors: async () => [
+      { path: '2024/rovinata.xml', message: 'il file XML non è valido' },
+      { path: 'PEC/vuota.xml.p7m', message: 'la busta della firma non è leggibile' },
+    ],
+    listInvoices: async (filter, offset, limit) => {
+      const selected = select(filter);
+      const page = selected.slice(offset, offset + limit);
+      return {
+        total: selected.length,
+        rows: page.map((row) => ({ ...row, flagged: flagged.has(row.id.hash) })),
+      };
+    },
+    years: async () => {
+      const years = new Set(rows.flatMap(({ date }) => (date ? [Number(date.slice(0, 4))] : [])));
+      return [...years].sort((a, b) => b - a);
+    },
+    months: async (year) => {
+      const dates = select({ year }).flatMap(({ date }) => (date ? [Number(date.slice(5, 7))] : []));
+      return [...new Set(dates)].sort((a, b) => a - b);
+    },
+    facets: async (kind, filter, search) => {
+      // The choice already made does not narrow its own list.
+      const others = { ...filter, [`${kind}Id`]: undefined };
+      const facets = new Map<string, { id: string; label: string; count: number }>();
+      for (const row of select(others)) {
+        const id = partyId(row[kind]);
+        const facet = facets.get(id) ?? { id, label: row[kind].name, count: 0 };
+        facet.count++;
+        facets.set(id, facet);
+      }
+      const wanted = words(search);
+      return [...facets.values()]
+        .filter(({ id, label }) => wanted.every((word) => `${label}\n${id}`.toLowerCase().includes(word)))
+        .sort((a, b) => a.label.localeCompare(b.label, 'it'));
+    },
+    setFlag: async (hash, flag) => {
+      if (flag) flagged.add(hash);
+      else flagged.delete(hash);
+    },
+    renderInvoice: async (id, view) => html(find(id), view),
+    signatures: async (hash) => {
+      const file = files.get(hash);
+      if (!file) throw notFound();
+      const { timestamped } = find({ hash, body: 0 });
+      return signaturesOf(file, timestamped);
+    },
+    attachments: async (id) => attachmentsOf(id),
+    attachmentData: async (id, index): Promise<AttachmentData> => {
+      const attachment = attachmentsOf(id)[index];
+      const data = ATTACHMENTS[index];
+      if (!attachment || !data) throw { code: 'allegato', message: "L'allegato non esiste." } satisfies AppError;
+      return { name: attachment.name, mime: data.mime, base64: data.base64 };
+    },
+    exportAttachments: async (id, indexes, folder) =>
+      attachmentsOf(id)
+        .filter(({ index }) => indexes?.includes(index) ?? true)
+        .map(({ name }) => `${folder}/${name}`),
+    exportHtml: async (id) => void find(id),
+    reveal: async (hash) => void find({ hash, body: 0 }),
+    countFiles: async (hashes) => hashes.reduce((sum, hash) => sum + (files.get(hash)?.copies ?? 0), 0),
+    deleteInvoices: async (hashes) => {
+      let trashed = 0;
+      for (const hash of new Set(hashes)) {
+        trashed += files.get(hash)?.copies ?? 0;
+        files.delete(hash);
+      }
+      rows = rows.filter((row) => files.has(row.id.hash));
+      for (const handler of onChanged) handler();
+      return { trashed, failed: 0 };
+    },
+    printInvoices: async (ids) => ids.forEach(find),
+    stylesheets: async () => [...stylesheets],
+    importStylesheet: async (path) => {
+      const name = path.replace(/^.*[/\\]/, '').replace(/\.xslt?$/i, '');
+      const stylesheet = { id: ++lastStylesheet, name };
+      stylesheets.push(stylesheet);
+      return stylesheet;
+    },
+    removeStylesheet: async (id) => {
+      stylesheets = stylesheets.filter((stylesheet) => stylesheet.id !== id);
+    },
+    getSettings: async () => ({ ...settings }),
+    setSetting: async (key, value) => {
+      settings[key] = value;
+    },
+    resetSettings: async () => {
+      settings = {};
+    },
+    appInfo: async () => ({
+      version: '0.0.0-prova',
+      logPath: '/home/prova/.local/share/invoice/invoice.log',
+      dataPath: '/home/prova/.local/share/invoice',
+    }),
+
+    onScanProgress: (handler) => subscribe(onProgress, handler),
+    onScanFinished: (handler) => subscribe(onFinished, handler),
+    onLibraryChanged: (handler) => subscribe(onChanged, handler),
+  };
+}
+
+function html(row: Row, view: ViewRef): string {
+  const lines = [
+    ['Vista', view.kind],
+    ['Documento', `${row.docTypeTitle ?? row.docType} n. ${row.number} del ${row.date ?? '-'}`],
+    ['Cedente', `${row.supplier.name} ${partyId(row.supplier)}`],
+    ['Cessionario', `${row.customer.name} ${partyId(row.customer)}`],
+    ['Causale', row.causale ?? '-'],
+  ];
+  const cells = lines.map(([name, value]) => `<tr><th>${name}</th><td>${escape(value!)}</td></tr>`);
+  return `<!DOCTYPE html><html lang="it"><head><meta charset="utf-8"><title>Fattura</title>
+<style>body{font-family:sans-serif;margin:2rem}th{text-align:left;padding-right:1rem}</style></head>
+<body><h1>Fattura di prova</h1><table>${cells.join('')}</table></body></html>`;
+}
+
+function signaturesOf(file: File, timestamped: boolean): Signatures {
+  const all: Signatures['signatures'] = [
+    {
+      kind: 'CAdES',
+      subject: 'Esempio Maria',
+      issuer: 'Autorità di Certificazione di Prova',
+      signingTime: '2026-03-02T10:15:00Z',
+      result: 'valida',
+    },
+    { kind: 'CAdES', subject: 'Prova Luigi', result: 'non valida', reason: 'il documento è stato modificato' },
+  ];
+  return {
+    signatures: all.slice(0, file.signatures),
+    timestamps: timestamped ? [{ time: '2026-03-02T10:16:00Z', policy: '1.2.3.4' }] : [],
+    notes: file.signatures > 0 ? ['La catena di certificati non viene verificata.'] : [],
+  };
+}
+
+export const mock: Api = createMock();

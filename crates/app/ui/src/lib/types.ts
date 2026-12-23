@@ -1,0 +1,134 @@
+// The types exchanged with the backend: the mirror of `src/backend/dto.rs`.
+
+export type InvoiceId = { hash: string; body: number };
+
+export type ViewRef = { kind: 'semplificata' } | { kind: 'completa' } | { kind: 'custom'; id: number };
+
+export type Filter = {
+  year?: number;
+  month?: number;
+  supplierId?: string;
+  customerId?: string;
+  flagged?: boolean;
+  text?: string;
+};
+
+export type Party = { name: string; vatId?: string; taxCode?: string };
+
+export type Row = {
+  id: InvoiceId;
+  path: string;
+  fileName: string;
+  number: string;
+  /** YYYY-MM-DD */
+  date?: string;
+  docType: string;
+  docTypeTitle?: string;
+  supplier: Party;
+  customer: Party;
+  causale?: string;
+  attachments: number;
+  bodyCount: number;
+  signed: boolean;
+  timestamped: boolean;
+  fromPec: boolean;
+  flagged: boolean;
+};
+
+export type FacetKind = 'supplier' | 'customer';
+
+export type Facet = { id: string; label: string; count: number };
+
+export type ScanProgress = { done: number; total: number };
+
+export type ScanReport = {
+  added: number;
+  updated: number;
+  removed: number;
+  unchanged: number;
+  notInvoices: number;
+  errors: number;
+  interrupted: boolean;
+};
+
+export type Signature = {
+  kind: string;
+  subject?: string;
+  issuer?: string;
+  signingTime?: string;
+  result: 'valida' | 'non valida' | 'non verificata';
+  reason?: string;
+};
+
+export type Signatures = {
+  signatures: Signature[];
+  timestamps: { time?: string; policy?: string }[];
+  notes: string[];
+};
+
+export type Attachment = {
+  index: number;
+  name: string;
+  format?: string;
+  size: number;
+  preview: 'image' | 'pdf' | 'none';
+};
+
+export type AttachmentData = { name: string; mime: string; base64: string };
+
+export type Stylesheet = { id: number; name: string };
+
+/** The message is in Italian and can be shown as it is. */
+export type AppError = { code: string; message: string };
+
+export type LibraryState = { folder?: string; folderProblem?: string; scanning: boolean };
+
+export type ScanError = { path: string; message: string };
+
+export type InvoicePage = { total: number; rows: Row[] };
+
+export type DeleteReport = { trashed: number; failed: number };
+
+export type AppInfo = { version: string; logPath: string; dataPath: string };
+
+/** Stops listening to an event. */
+export type Unlisten = () => void;
+
+/** The commands and the events of the backend. A command that fails rejects with an `AppError`. */
+export interface Api {
+  libraryState(): Promise<LibraryState>;
+  /** Opens the index of the folder and starts a scan. */
+  openFolder(path: string): Promise<void>;
+  startScan(): Promise<void>;
+  cancelScan(): Promise<void>;
+  scanErrors(): Promise<ScanError[]>;
+  listInvoices(filter: Filter, offset: number, limit: number): Promise<InvoicePage>;
+  years(): Promise<number[]>;
+  months(year: number): Promise<number[]>;
+  facets(kind: FacetKind, filter: Filter, search?: string): Promise<Facet[]>;
+  setFlag(hash: string, flagged: boolean): Promise<void>;
+  /** The HTML is only to be shown in an `<iframe sandbox="" srcdoc>`. */
+  renderInvoice(id: InvoiceId, view: ViewRef): Promise<string>;
+  signatures(hash: string): Promise<Signatures>;
+  attachments(id: InvoiceId): Promise<Attachment[]>;
+  attachmentData(id: InvoiceId, index: number): Promise<AttachmentData>;
+  /** All the attachments if `indexes` is undefined. Returns the paths written. */
+  exportAttachments(id: InvoiceId, indexes: number[] | undefined, folder: string): Promise<string[]>;
+  exportHtml(id: InvoiceId, view: ViewRef, path: string): Promise<void>;
+  reveal(hash: string): Promise<void>;
+  /** The files, copies included, that hold these invoices. */
+  countFiles(hashes: string[]): Promise<number>;
+  deleteInvoices(hashes: string[]): Promise<DeleteReport>;
+  printInvoices(ids: InvoiceId[], view: ViewRef): Promise<void>;
+  stylesheets(): Promise<Stylesheet[]>;
+  importStylesheet(path: string): Promise<Stylesheet>;
+  removeStylesheet(id: number): Promise<void>;
+  getSettings(): Promise<Record<string, string>>;
+  setSetting(key: string, value: string): Promise<void>;
+  resetSettings(): Promise<void>;
+  appInfo(): Promise<AppInfo>;
+
+  onScanProgress(handler: (progress: ScanProgress) => void): Promise<Unlisten>;
+  onScanFinished(handler: (report: ScanReport) => void): Promise<Unlisten>;
+  onLibraryChanged(handler: () => void): Promise<Unlisten>;
+}

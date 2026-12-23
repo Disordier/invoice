@@ -1,4 +1,4 @@
-invoice: motore e riga di comando per visualizzare fatture elettroniche FatturaPA.\
+invoice: motore, riga di comando e app desktop per visualizzare fatture elettroniche FatturaPA.\
 Stato: in sviluppo.\
 Licenza: MIT (`LICENSE-MIT`) oppure Apache-2.0 (`LICENSE-APACHE`), a scelta.
 
@@ -55,3 +55,23 @@ Nota: il nome del firmatario è quello dichiarato nel certificato e non è stato
 | 2 | comando o argomenti errati |
 | 3 | `verify --strict`: almeno una firma non è `valida` (un file senza firme dà 0) |
 | 70 | errore interno imprevisto |
+
+## App desktop
+
+L'app (`crates/app`, Tauri 2 con interfaccia Svelte) è allo stato iniziale. Servono Node 26 e, su Linux, le librerie di sistema:
+
+```
+sudo apt install -y pkg-config libwebkit2gtk-4.1-dev libgtk-3-dev libsoup-3.0-dev librsvg2-dev libayatana-appindicator3-dev libxdo-dev libssl-dev
+```
+
+Tutto il resto si esegue da `crates/app/ui`, dopo un primo `npm ci`:
+
+| Comando | Cosa fa |
+|---------|---------|
+| `npm run tauri -- dev` | avvia l'app, che si aggiorna a ogni modifica |
+| `npm run tauri -- build` | compila `target/release/invoice-app`, che contiene l'interfaccia |
+| `npm run check`, `npm test` | controlla e prova l'interfaccia |
+| `VITE_MOCK=1 npm run dev` | mostra l'interfaccia nel browser, con fatture inventate e senza motore |
+
+`cargo build`, `clippy` e `test` con `-p invoice-app` o `--workspace` richiedono che l'interfaccia sia già compilata (`npm run build`); senza queste opzioni riguardano solo motore e riga di comando.
+`VITE_MOCK=1 npm run build` lascia in `ui/dist` l'interfaccia finta: prima di compilare l'app va rifatto `npm run build`.

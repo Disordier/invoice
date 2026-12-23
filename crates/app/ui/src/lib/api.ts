@@ -1,0 +1,64 @@
+// The only module that talks to the backend.
+
+import { invoke } from '@tauri-apps/api/core';
+import { listen } from '@tauri-apps/api/event';
+
+import type { Api, AppError, ScanProgress, ScanReport } from './types';
+
+/** The commands that the backend has: a new one is to be added here. */
+const SERVED: ReadonlySet<string> = new Set(['app_info']);
+
+function isAppError(error: unknown): error is AppError {
+  return typeof error === 'object' && error !== null && 'code' in error && 'message' in error;
+}
+
+async function call<T>(command: string, args?: Record<string, unknown>): Promise<T> {
+  if (!SERVED.has(command)) {
+    throw { code: 'non_disponibile', message: 'Funzione non ancora disponibile.' } satisfies AppError;
+  }
+  try {
+    return await invoke<T>(command, args);
+  } catch (error) {
+    // Tauri itself fails with a text, in English.
+    if (isAppError(error)) throw error;
+    throw { code: 'interno', message: 'Errore interno imprevisto.' } satisfies AppError;
+  }
+}
+
+const tauri: Api = {
+  libraryState: () => call('library_state'),
+  openFolder: (path) => call('open_folder', { path }),
+  startScan: () => call('start_scan'),
+  cancelScan: () => call('cancel_scan'),
+  scanErrors: () => call('scan_errors'),
+  listInvoices: (filter, offset, limit) => call('list_invoices', { filter, offset, limit }),
+  years: () => call('years'),
+  months: (year) => call('months', { year }),
+  facets: (kind, filter, search) => call('facets', { kind, filter, search }),
+  setFlag: (hash, flagged) => call('set_flag', { hash, flagged }),
+  renderInvoice: (id, view) => call('render_invoice', { id, view }),
+  signatures: (hash) => call('signatures', { hash }),
+  attachments: (id) => call('attachments', { id }),
+  attachmentData: (id, index) => call('attachment_data', { id, index }),
+  exportAttachments: (id, indexes, folder) => call('export_attachments', { id, indexes, folder }),
+  exportHtml: (id, view, path) => call('export_html', { id, view, path }),
+  reveal: (hash) => call('reveal', { hash }),
+  countFiles: (hashes) => call('count_files', { hashes }),
+  deleteInvoices: (hashes) => call('delete_invoices', { hashes }),
+  printInvoices: (ids, view) => call('print_invoices', { ids, view }),
+  stylesheets: () => call('stylesheets'),
+  importStylesheet: (path) => call('import_stylesheet', { path }),
+  removeStylesheet: (id) => call('remove_stylesheet', { id }),
+  getSettings: () => call('get_settings'),
+  setSetting: (key, value) => call('set_setting', { key, value }),
+  resetSettings: () => call('reset_settings'),
+  appInfo: () => call('app_info'),
+
+  onScanProgress: (handler) => listen<ScanProgress>('scan-progress', (event) => handler(event.payload)),
+  onScanFinished: (handler) => listen<ScanReport>('scan-finished', (event) => handler(event.payload)),
+  onLibraryChanged: (handler) => listen('library-changed', () => handler()),
+};
+
+// The condition is resolved by the build, so the application does not contain the mock.
+export const api: Api =
+  import.meta.env.VITE_MOCK === '1' ? (await import('./mock')).mock : tauri;

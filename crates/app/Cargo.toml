@@ -1,0 +1,25 @@
+[package]
+name = "invoice-app"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[features]
+# Makes the executable contain the interface instead of asking the development
+# server for it. `tauri dev` turns it off by itself.
+default = ["custom-protocol"]
+custom-protocol = ["tauri/custom-protocol"]
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+chrono = { version = "0.4.46", default-features = false, features = ["std"] }
+invoice-core = { version = "0.1.0", path = "../core" }
+serde = { version = "1", features = ["derive"] }
+tauri = { version = "2", features = [] }
+tauri-plugin-dialog = "2"
+
+[dev-dependencies]
+serde_json = "1.0.157"
+tempfile = "3.27.0"

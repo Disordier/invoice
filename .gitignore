@@ -3,6 +3,8 @@
 /.claude/
 /.superpowers/
 node_modules/
+/crates/app/ui/dist/
+/crates/app/gen/
 *.sqlite
 *.sqlite-*
 /.fatture/
