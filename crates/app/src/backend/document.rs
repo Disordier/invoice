@@ -4,11 +4,12 @@ use std::path::Path;
 
 use chrono::{DateTime, SecondsFormat, Utc};
 use invoice_core::{
-    Integrity, SIGNATURE_NOTES, SignatureInfo, SignatureKind, TimestampInfo, View,
-    inspect_attachments, is_control_or_bidi, list_attachments, read_attachment,
-    read_attachment_within, render, safe_file_name, unwrap_file, verify, write_new_file,
+    InspectedAttachment, Integrity, SIGNATURE_NOTES, SignatureInfo, SignatureKind, TimestampInfo,
+    Unavailable, View, each_attachment, inspect_attachments, is_control_or_bidi,
+    read_attachment_within, render, unwrap_file, verify, write_new_file,
 };
 
+use super::content::{Content, Kind, Refusal, examine};
 use super::dto::{
     Attachment, AttachmentData, AttachmentExport, AttachmentPreview, FailedAttachment, InvoiceId,
     Signature, Signatures, Timestamp, ViewRef,
@@ -38,9 +39,6 @@ const PROLOGUE: &str = "<meta http-equiv=\"Content-Security-Policy\" content=\"d
 
 /// The largest attachment that the interface is given to show.
 const MAX_SHOWN: u64 = 50 * 1024 * 1024;
-
-/// How much of an attachment tells what it is.
-const HEAD: usize = 18;
 
 impl Backend {
     /// The page of an invoice, only to be shown in a frame without scripts. No
@@ -75,33 +73,27 @@ impl Backend {
     /// The files embedded in an invoice. Their names and contents come from
     /// the sender.
     pub fn attachments(&self, id: &InvoiceId) -> Result<Vec<Attachment>, AppError> {
-        let found = inspect_attachments(&self.xml(&id.hash)?, id.body, HEAD)?;
-        Ok(found
-            .into_iter()
-            .map(|attachment| {
-                let format = attachment.format.map(|format| clean(&format));
-                Attachment {
-                    index: attachment.index,
-                    name: attachment.file_name,
-                    format,
-                    size: attachment.size,
-                    preview: match recognised(&attachment.head) {
-                        Some("application/pdf") => AttachmentPreview::Pdf,
-                        Some(_) => AttachmentPreview::Image,
-                        None => AttachmentPreview::None,
-                    },
-                }
-            })
-            .collect())
+        let found = inspect_attachments(&self.xml(&id.hash)?, id.body, examine)?;
+        Ok(found.into_iter().map(Attachment::from).collect())
     }
 
     /// The content of one attachment, to be shown.
     pub fn attachment_data(&self, id: &InvoiceId, index: u32) -> Result<AttachmentData, AppError> {
         let xml = self.xml(&id.hash)?;
         let attachment = read_attachment_within(&xml, id.body, index, MAX_SHOWN)?;
+        let content = examine(&mut attachment.bytes.as_slice());
+        // Whatever the interface asks.
+        if let Some(refusal) = content.refusal {
+            let code = match refusal {
+                Refusal::TooLarge => "troppo_grande",
+                Refusal::Unmeasured => "immagine",
+            };
+            return Err(AppError::new(code, refusal.message()));
+        }
+        let mime = content.kind.and_then(Kind::mime);
         Ok(AttachmentData {
             name: attachment.file_name,
-            mime: recognised(&attachment.bytes).unwrap_or("application/octet-stream"),
+            mime: mime.unwrap_or("application/octet-stream"),
             bytes: attachment.bytes,
         })
     }
@@ -119,7 +111,6 @@ impl Backend {
             return Err(AppError::new("cartella", "La cartella scelta non c'è più."));
         }
         let xml = self.xml(&id.hash)?;
-        let listed = list_attachments(&xml, id.body)?;
 
         let mut report = AttachmentExport {
             written: Vec::new(),
@@ -127,23 +118,26 @@ impl Backend {
         };
         let wanted = |index: u32| indexes.is_none_or(|wanted| wanted.contains(&index));
         // One at a time: a ZIP can expand to much more than the invoice.
-        for info in listed.iter().filter(|info| wanted(info.index)) {
-            let written = match read_attachment(&xml, id.body, info.index) {
+        let count = each_attachment(&xml, id.body, wanted, |index, extracted| {
+            let written = match extracted {
                 Ok(attachment) => write_new_file(folder, &attachment.file_name, &attachment.bytes)
-                    .map_err(|_| "Impossibile scrivere il file."),
-                Err(_) => Err("Il contenuto dell'allegato non è leggibile o è troppo grande."),
+                    .map_err(|_| (attachment.file_name, "Impossibile scrivere il file.")),
+                Err((name, _)) => Err((
+                    name,
+                    "Il contenuto dell'allegato non è leggibile o è troppo grande.",
+                )),
             };
             match written {
                 Ok(path) => report.written.push(path.to_string_lossy().into_owned()),
-                Err(message) => report.failed.push(FailedAttachment {
-                    index: info.index,
-                    name: safe_file_name(&info.name, info.format.as_deref(), info.index),
+                Err((name, message)) => report.failed.push(FailedAttachment {
+                    index,
+                    name,
                     message: message.into(),
                 }),
             }
-        }
+        })?;
         let missing = indexes.unwrap_or_default().iter();
-        for &index in missing.filter(|&&index| index as usize >= listed.len()) {
+        for &index in missing.filter(|&&index| index >= count) {
             report.failed.push(FailedAttachment {
                 index,
                 name: String::new(),
@@ -171,23 +165,6 @@ impl Backend {
     }
 }
 
-/// The type of what can be shown, told by its first bytes: the name and the
-/// declared format are the sender's claim.
-fn recognised(bytes: &[u8]) -> Option<&'static str> {
-    if bytes.starts_with(b"%PDF") {
-        Some("application/pdf")
-    } else if bytes.starts_with(b"\x89PNG\r\n\x1a\n") {
-        Some("image/png")
-    } else if bytes.starts_with(b"\xff\xd8\xff") {
-        Some("image/jpeg")
-    // Two letters would be little: the reserved bytes of its header are zero.
-    } else if bytes.starts_with(b"BM") && bytes.len() >= HEAD && bytes[6..10] == [0; 4] {
-        Some("image/bmp")
-    } else {
-        None
-    }
-}
-
 /// Puts [`PROLOGUE`] where it is in force from the first element, but after the
 /// document type, without which the page would be laid out in another way.
 fn with_prologue(page: &str) -> String {
@@ -203,6 +180,31 @@ fn with_prologue(page: &str) -> String {
     };
     let (doctype, rest) = start.split_at(end);
     format!("{doctype}{PROLOGUE}{rest}")
+}
+
+impl From<InspectedAttachment<Content>> for Attachment {
+    fn from(found: InspectedAttachment<Content>) -> Attachment {
+        let kind = found.seen.and_then(|content| content.kind);
+        let refusal = found.seen.and_then(|content| content.refusal);
+        let preview = match kind.filter(|_| refusal.is_none()) {
+            Some(Kind::Pdf) => AttachmentPreview::Pdf,
+            Some(kind) if kind.mime().is_some() => AttachmentPreview::Image,
+            _ => AttachmentPreview::None,
+        };
+        let unreadable = found.size.err().map(|why| match why {
+            Unavailable::Broken => "Il contenuto non è leggibile.",
+            Unavailable::TooLarge => "Il contenuto è troppo grande.",
+        });
+        Attachment {
+            index: found.index,
+            name: found.file_name,
+            format: found.format.map(|format| clean(&format)),
+            size: found.size.ok(),
+            preview,
+            kind: kind.map(Kind::label),
+            problem: unreadable.or(refusal.map(Refusal::message)),
+        }
+    }
 }
 
 impl From<&SignatureInfo> for Signature {

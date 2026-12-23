@@ -1,10 +1,10 @@
-use std::io::{Cursor, Write};
+use std::io::{Cursor, Read, Write};
 
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
 use invoice_core::{
-    AttachmentError, AttachmentInfo, ParseError, inspect_attachments, list_attachments,
-    read_attachment, read_attachment_within, safe_file_name,
+    AttachmentError, AttachmentInfo, ParseError, Unavailable, each_attachment, inspect_attachments,
+    is_control_or_bidi, list_attachments, read_attachment, read_attachment_within, safe_file_name,
 };
 use zip::write::SimpleFileOptions;
 use zip::{CompressionMethod, ZipWriter};
@@ -295,7 +295,8 @@ fn safe_names_are_capped_keeping_the_extension() {
     // Truncation must not leave a trailing dot or uncover a device name.
     let dotted = format!("{}.{}", "c".repeat(149), "d ".repeat(20));
     assert_eq!(safe_file_name(&dotted, None, 0), "c".repeat(149));
-    let device = format!("CON{}x", " ".repeat(200));
+    // Spaces alone would become one.
+    let device = format!("CON{} x", " .".repeat(100));
     assert_eq!(safe_file_name(&device, None, 0), "_CON");
     // File systems also limit the length in bytes.
     let wide = safe_file_name(&format!("{}.pdf", "€".repeat(300)), None, 0);
@@ -420,6 +421,16 @@ fn the_less_known_device_names_of_windows_are_escaped() {
     }
 }
 
+/// The first `len` bytes of what is looked at.
+fn first(len: u64) -> impl FnMut(&mut dyn Read) -> Vec<u8> {
+    move |content| {
+        let mut head = Vec::new();
+        // What cannot be read is told by who asked to look.
+        let _ = content.take(len).read_to_end(&mut head);
+        head
+    }
+}
+
 #[test]
 fn inspecting_tells_what_reading_would_give() {
     let zip = zip_of(&[("x", b"%PDF-1.4 rest")]);
@@ -431,15 +442,19 @@ fn inspecting_tells_what_reading_would_give() {
         ("quattro.pdf", Some("ZIP"), &two),
         ("corto", None, b"ab"),
     ]);
-    let found = inspect_attachments(&xml, 0, 5).unwrap();
-    for (index, seen) in (0..).zip(&found) {
-        let read = read_attachment(&xml, 0, index).unwrap();
-        assert_eq!(seen.index, index);
-        assert_eq!(seen.file_name, read.file_name, "{index}");
-        assert_eq!(seen.size, read.bytes.len() as u64, "{index}");
-        assert_eq!(seen.head, read.bytes[..read.bytes.len().min(5)], "{index}");
+    // Read in part or all: the size is that of the whole content.
+    for len in [5, u64::MAX] {
+        let found = inspect_attachments(&xml, 0, first(len)).unwrap();
+        assert_eq!(found.len(), 5);
+        for (index, seen) in (0..).zip(&found) {
+            let read = read_attachment(&xml, 0, index).unwrap();
+            let start = read.bytes.len().min(len.try_into().unwrap_or(usize::MAX));
+            assert_eq!(seen.index, index);
+            assert_eq!(seen.file_name, read.file_name, "{index}");
+            assert_eq!(seen.size, Ok(read.bytes.len() as u64), "{index}");
+            assert_eq!(seen.seen.as_deref(), Some(&read.bytes[..start]), "{index}");
+        }
     }
-    assert_eq!(found.len(), 5);
 }
 
 #[test]
@@ -453,7 +468,10 @@ fn the_format_told_is_that_of_what_reading_would_give() {
              <Attachment>{}</Attachment>",
             STANDARD.encode(data)
         ));
-        inspect_attachments(&xml, 0, 0).unwrap().remove(0).format
+        inspect_attachments(&xml, 0, first(0))
+            .unwrap()
+            .remove(0)
+            .format
     };
     assert_eq!(with_format("ZIP", "PDF", &zip).as_deref(), Some("PDF"));
     // The format of the envelope is not that of its content.
@@ -463,11 +481,72 @@ fn the_format_told_is_that_of_what_reading_would_give() {
 }
 
 #[test]
-fn inspecting_what_cannot_be_read_gives_nothing_of_it() {
-    let xml = invoice_of(&[("rotto.pdf", Some("ZIP"), b"not a zip")]);
-    let found = inspect_attachments(&xml, 0, 5).unwrap().remove(0);
-    assert_eq!((found.file_name.as_str(), found.size), ("rotto.pdf", 0));
-    assert!(found.head.is_empty());
+fn inspecting_what_cannot_be_read_says_so() {
+    // The last byte of the data is changed: it is found only at its end.
+    let mut damaged = zip_of(&[("x", &[b'a'; 5000])]);
+    let crc = damaged.windows(4).position(|w| w == b"PK\x01\x02").unwrap() + 16;
+    damaged[crc] ^= 1;
+    damaged[14] ^= 1;
+    let xml = invoice_of(&[
+        ("rotto.pdf", Some("ZIP"), b"not a zip"),
+        ("guasto", Some("ZIP"), &damaged),
+    ]);
+    for found in inspect_attachments(&xml, 0, first(u64::MAX - 1))
+        .into_iter()
+        .flatten()
+    {
+        assert_eq!(found.size, Err(Unavailable::Broken), "{}", found.file_name);
+        assert_eq!(found.seen, None);
+    }
+    let base64 = invoice("<NomeAttachment>x</NomeAttachment><Attachment>%</Attachment>");
+    let found = inspect_attachments(&base64, 0, first(1)).unwrap().remove(0);
+    assert_eq!(
+        (found.file_name.as_str(), found.size),
+        ("x", Err(Unavailable::Broken))
+    );
+}
+
+#[test]
+fn each_attachment_is_extracted_as_by_itself() {
+    let zip = zip_of(&[("x", b"%PDF-1.4")]);
+    let xml = invoice_of(&[
+        ("uno", None, b"1"),
+        ("salta", None, b"2"),
+        ("rotto.pdf", Some("ZIP"), b"not a zip"),
+        ("foto.zip", Some("ZIP"), &zip),
+    ]);
+    let mut seen = Vec::new();
+    let count = each_attachment(
+        &xml,
+        0,
+        |index| index != 1,
+        |index, result| {
+            seen.push((index, result.map_err(|(name, _)| name)));
+        },
+    )
+    .unwrap();
+    assert_eq!(count, 4);
+    let read = |index| Ok(read_attachment(&xml, 0, index).unwrap());
+    assert_eq!(
+        seen,
+        [
+            (0, read(0)),
+            (2, Err("rotto.pdf".to_string())),
+            (3, read(3))
+        ]
+    );
+}
+
+#[test]
+fn zero_width_characters_and_runs_of_spaces_leave_a_name() {
+    let name = "fat\u{200b}tura\u{2028}.pdf \u{a0}  \u{3000} \u{2060}\u{feff}\u{200d}.exe";
+    assert_eq!(safe_file_name(name, None, 0), "fattura.pdf .exe");
+    for c in [
+        '\u{200b}', '\u{200c}', '\u{2029}', '\u{202f}', '\u{2061}', '\u{2069}', '\u{feff}',
+    ] {
+        assert!(is_control_or_bidi(c), "{c:?}");
+    }
+    assert!(!is_control_or_bidi(' '));
 }
 
 #[test]

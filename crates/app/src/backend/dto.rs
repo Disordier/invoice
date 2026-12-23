@@ -295,8 +295,15 @@ pub struct Attachment {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub format: Option<String>,
     /// Bytes of the content, expanded if it was compressed; 0 if it cannot be read.
-    pub size: u64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub size: Option<u64>,
     pub preview: AttachmentPreview,
+    /// What the content is, if it is one of the kinds that are recognised.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub kind: Option<&'static str>,
+    /// Why it cannot be shown, in Italian.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub problem: Option<&'static str>,
 }
 
 /// The content of an attachment, to be shown: expanded if it was compressed.

@@ -25,8 +25,9 @@ mod unwrap;
 mod verify;
 
 pub use attachments::{
-    Attachment, AttachmentError, AttachmentInfo, InspectedAttachment, inspect_attachments,
-    is_control_or_bidi, list_attachments, read_attachment, read_attachment_within, safe_file_name,
+    Attachment, AttachmentError, AttachmentInfo, InspectedAttachment, Unavailable, each_attachment,
+    inspect_attachments, is_control_or_bidi, list_attachments, read_attachment,
+    read_attachment_within, safe_file_name,
 };
 pub use doctype::{doc_type_codes, doc_type_label, doc_type_title};
 pub use index::{Facet, Filter, Index, IndexError, Row};

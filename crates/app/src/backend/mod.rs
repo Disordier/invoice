@@ -1,6 +1,7 @@
 //! What the application does, without any type of Tauri: the commands only
 //! forward to [`Backend`].
 
+mod content;
 mod document;
 mod dto;
 mod error;
