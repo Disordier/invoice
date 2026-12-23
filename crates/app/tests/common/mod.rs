@@ -4,11 +4,12 @@
 use std::fs;
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Receiver, Sender, channel};
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use invoice_app::backend::{AppError, Backend, Event, Filter, InvoicePage, Row, ScanReport};
+use invoice_app::backend::{AppError, Backend, Bin, Event, Filter, InvoicePage, Row, ScanReport};
 use invoice_core::{Index, IndexError, Store};
 use tempfile::{TempDir, tempdir};
 
@@ -24,6 +25,33 @@ pub const FIXTURES: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../core/tests/f
 /// in `dati`.
 pub struct Lab {
     pub temp: TempDir,
+    /// The trash that the backends of this folder are given: never that of the system.
+    pub bin: FakeBin,
+}
+
+type Hook = Box<dyn FnMut(&Path) + Send>;
+
+/// Removes what it is given and remembers it.
+#[derive(Clone, Default)]
+pub struct FakeBin {
+    pub taken: Arc<Mutex<Vec<PathBuf>>>,
+    /// While set, nothing can be moved to it.
+    pub broken: Arc<AtomicBool>,
+    /// Called for each file, before it is taken.
+    pub before: Arc<Mutex<Option<Hook>>>,
+}
+
+impl Bin for FakeBin {
+    fn trash(&self, path: &Path) -> std::io::Result<()> {
+        if self.broken.load(Ordering::Relaxed) {
+            return Err(std::io::ErrorKind::Unsupported.into());
+        }
+        if let Some(before) = self.before.lock().unwrap().as_mut() {
+            before(path);
+        }
+        self.taken.lock().unwrap().push(path.to_owned());
+        fs::remove_file(path)
+    }
 }
 
 /// A backend with what it says. Fields are dropped in this order: the gate must
@@ -39,6 +67,7 @@ impl Lab {
     pub fn empty() -> Lab {
         let lab = Lab {
             temp: tempdir().unwrap(),
+            bin: FakeBin::default(),
         };
         fs::create_dir(lab.root()).unwrap();
         fs::create_dir(lab.temp.path().join("dati")).unwrap();
@@ -80,8 +109,11 @@ impl Lab {
     pub fn gated(&self) -> App {
         let data = self.temp.path().join("dati");
         let store = Store::open(&data.join("app.sqlite")).unwrap();
-        let backend =
-            Backend::with_indexes(store, Box::new(move |folder| index_path(&data, folder)));
+        let backend = Backend::with_indexes(
+            store,
+            Box::new(move |folder| index_path(&data, folder)),
+            Box::new(self.bin.clone()),
+        );
         let (gate, gate_receiver) = channel();
         let gate_receiver = Mutex::new(gate_receiver);
         let (sender, events) = channel();

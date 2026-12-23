@@ -5,20 +5,23 @@ mod content;
 mod document;
 mod dto;
 mod error;
+mod files;
 mod library;
 mod settings;
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use invoice_core::{Store, default_index_path};
 
 pub use dto::{
-    AppInfo, Attachment, AttachmentData, AttachmentExport, AttachmentPreview, Event, Facet,
-    FacetKind, FailedAttachment, Filter, InvoiceId, InvoicePage, LibraryState, Party, Row,
-    ScanError, ScanProgress, ScanReport, Signature, Signatures, Stylesheet, Timestamp, ViewRef,
+    AppInfo, Attachment, AttachmentData, AttachmentExport, AttachmentPreview, DeleteReport, Event,
+    Facet, FacetKind, FailedAttachment, FileCount, Filter, InvoiceId, InvoicePage, LibraryState,
+    Party, Row, ScanError, ScanProgress, ScanReport, Signature, Signatures, Stylesheet, Timestamp,
+    ViewRef,
 };
 pub use error::AppError;
+pub use files::{Bin, SystemBin, html_name};
 pub use library::{LocateIndex, Session, Source};
 
 use crate::logging::log_path;
@@ -27,18 +30,21 @@ use library::Library;
 pub struct Backend {
     store: Mutex<Store>,
     library: Library,
+    bin: Box<dyn Bin>,
 }
 
 impl Backend {
     pub fn new(store: Store) -> Backend {
-        Backend::with_indexes(store, Box::new(default_index_path))
+        Backend::with_indexes(store, Box::new(default_index_path), Box::new(SystemBin))
     }
 
-    /// With the indexes of the working folders where `locate` says.
-    pub fn with_indexes(store: Store, locate: LocateIndex) -> Backend {
+    /// With the indexes of the working folders where `locate` says, and deleted
+    /// files going to `bin`.
+    pub fn with_indexes(store: Store, locate: LocateIndex, bin: Box<dyn Bin>) -> Backend {
         Backend {
             store: Mutex::new(store),
             library: Library::new(locate),
+            bin,
         }
     }
 
@@ -46,13 +52,17 @@ impl Backend {
         lock(&self.store)
     }
 
-    pub fn app_info(&self) -> AppInfo {
+    /// The application's data is where its store is.
+    fn data_folder(&self) -> PathBuf {
         let store = self.store();
-        // The application's data is where its store is.
-        let data = store.path().parent().unwrap_or(Path::new(""));
+        store.path().parent().unwrap_or(Path::new("")).to_owned()
+    }
+
+    pub fn app_info(&self) -> AppInfo {
+        let data = self.data_folder();
         AppInfo {
             version: env!("CARGO_PKG_VERSION").into(),
-            log_path: log_path(data).display().to_string(),
+            log_path: log_path(&data).display().to_string(),
             data_path: data.display().to_string(),
         }
     }

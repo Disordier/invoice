@@ -391,8 +391,13 @@ impl Backend {
 
     pub fn set_flag(&self, hash: &str, flagged: bool) -> Result<(), AppError> {
         self.session()?.index().set_flag(hash, flagged)?;
-        self.library.events.emit(Event::LibraryChanged);
+        self.changed();
         Ok(())
+    }
+
+    /// Tells the interface to ask again for what it shows.
+    pub(super) fn changed(&self) {
+        self.library.events.emit(Event::LibraryChanged);
     }
 }
 
@@ -405,6 +410,11 @@ impl Session {
             state: AtomicU8::new(IDLE),
             failure: Mutex::default(),
         })
+    }
+
+    /// The working folder.
+    pub(super) fn folder(&self) -> &Path {
+        &self.folder
     }
 
     /// To be held only for as long as a query takes.

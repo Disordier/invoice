@@ -14,6 +14,7 @@ use super::dto::{
     Attachment, AttachmentData, AttachmentExport, AttachmentPreview, FailedAttachment, InvoiceId,
     Signature, Signatures, Timestamp, ViewRef,
 };
+use super::files::replace_file;
 use super::{AppError, Backend};
 
 /// Goes at the start of each page. Each layer does its own part, and none does
@@ -48,6 +49,18 @@ impl Backend {
         let xml = self.xml(&id.hash)?;
         let page = render(&xml, Some(id.body), &view)?;
         Ok(with_prologue(&page))
+    }
+
+    /// Writes the page of an invoice where the user said in the save dialog.
+    /// The file is the engine's page, without what is only for the preview.
+    pub fn export_html(&self, id: &InvoiceId, view: &ViewRef, path: &str) -> Result<(), AppError> {
+        let target = Path::new(path);
+        if !target.is_absolute() || !target.parent().is_some_and(Path::is_dir) {
+            return Err(AppError::new("cartella", "La cartella scelta non c'è più."));
+        }
+        let view = self.view(view)?;
+        let page = render(&self.xml(&id.hash)?, Some(id.body), &view)?;
+        Ok(replace_file(target, page.as_bytes())?)
     }
 
     /// The XML of an invoice file, read and checked against its hash. No lock

@@ -344,3 +344,26 @@ pub struct FailedAttachment {
     /// In Italian.
     pub message: String,
 }
+
+/// What deleting these invoices would take away.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FileCount {
+    /// Copies included.
+    pub files: u64,
+    /// All those of the files, chosen or not.
+    pub invoices: u64,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DeleteReport {
+    /// Files moved to the trash.
+    pub trashed: u64,
+    /// The hashes whose invoices are not in the list any more.
+    pub removed: Vec<String>,
+    /// Files that stay where they are.
+    pub failed: u64,
+    /// Why, in Italian, each reason once. No names.
+    pub reasons: Vec<String>,
+}

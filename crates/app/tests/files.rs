@@ -1,0 +1,326 @@
+//! What is done with the files of the invoices: exported, shown in their folder,
+//! counted and moved to the trash. The trash is always a fake one.
+
+mod common;
+
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::Ordering;
+
+use invoice_app::backend::{DeleteReport, Event, FileCount, Filter, InvoiceId, ViewRef, html_name};
+use invoice_core::{View, render};
+
+use common::{App, FIXTURES, Lab, code, copy_fixture};
+
+const CHANGED: &str = "Il file è cambiato: non è stato spostato nel cestino.";
+const OUTSIDE: &str = "Il file è fuori dalla cartella di lavoro: non è stato spostato nel cestino.";
+const NO_BIN: &str =
+    "Il cestino di sistema non è disponibile per questo file, che è rimasto dov'era.";
+
+/// A scanned folder with these fixtures at these paths.
+fn open(files: &[(&str, &str)]) -> (Lab, App) {
+    let lab = Lab::empty();
+    for (fixture, path) in files {
+        copy_fixture(fixture, &lab.root().join(path));
+    }
+    let app = lab.app();
+    app.open(&lab.root());
+    app.wait_finished();
+    (lab, app)
+}
+
+/// The same invoice in two folders, and three in one file.
+fn two_copies_and_a_lot() -> (Lab, App) {
+    open(&[
+        ("ordinaria.xml", "a/fattura.xml"),
+        ("ordinaria.xml", "b/fattura.xml"),
+        ("lotto.xml", "lotto.xml"),
+    ])
+}
+
+fn real(lab: &Lab, relative: &str) -> PathBuf {
+    fs::canonicalize(lab.root()).unwrap().join(relative)
+}
+
+fn taken(lab: &Lab) -> Vec<PathBuf> {
+    lab.bin.taken.lock().unwrap().clone()
+}
+
+fn total(app: &App) -> u64 {
+    app.list(Filter::default()).total
+}
+
+fn delete(app: &App, hashes: &[&str]) -> DeleteReport {
+    let hashes: Vec<String> = hashes.iter().map(|hash| hash.to_string()).collect();
+    app.backend.delete_invoices(&hashes).unwrap()
+}
+
+#[test]
+fn si_contano_tutte_le_copie_e_tutte_le_fatture_dei_file() {
+    let (lab, app) = two_copies_and_a_lot();
+    let single = app.row("fattura.xml").id.hash;
+    let lot = app.row("lotto.xml").id.hash;
+    let count = |hashes: &[&String]| {
+        let hashes: Vec<String> = hashes.iter().map(|hash| hash.to_string()).collect();
+        app.backend.count_files(&hashes).unwrap()
+    };
+    let of = |files, invoices| FileCount { files, invoices };
+    assert_eq!(count(&[&single]), of(2, 1));
+    // Once each, however many of their invoices are chosen.
+    assert_eq!(count(&[&single, &lot, &lot]), of(3, 4));
+    // A file that holds something else is not one of them.
+    copy_fixture("semplificata.xml", &lab.root().join("b/fattura.xml"));
+    assert_eq!(count(&[&single]), of(1, 1));
+    assert!(taken(&lab).is_empty());
+}
+
+#[test]
+fn si_cestinano_tutte_le_copie_e_la_riga_sparisce() {
+    let (lab, app) = two_copies_and_a_lot();
+    let hash = app.row("fattura.xml").id.hash;
+    let report = delete(&app, &[&hash]);
+    let expected = DeleteReport {
+        trashed: 2,
+        removed: vec![hash.clone()],
+        failed: 0,
+        reasons: Vec::new(),
+    };
+    assert_eq!(report, expected);
+    assert_eq!(
+        taken(&lab),
+        [real(&lab, "a/fattura.xml"), real(&lab, "b/fattura.xml")]
+    );
+    assert_eq!(total(&app), 3);
+    assert_eq!(app.next(), Event::LibraryChanged);
+    assert!(lab.index(&lab.root()).paths(&hash).unwrap().is_empty());
+}
+
+#[test]
+fn un_lotto_si_cestina_con_tutte_le_sue_fatture() {
+    let (lab, app) = two_copies_and_a_lot();
+    let hash = app.row("lotto.xml").id.hash;
+    let report = delete(&app, &[&hash, &hash, &hash]);
+    assert_eq!((report.trashed, report.removed.len()), (1, 1));
+    assert_eq!(taken(&lab), [real(&lab, "lotto.xml")]);
+    assert_eq!(total(&app), 1);
+}
+
+#[test]
+fn un_file_cambiato_resta_dove_e_con_la_sua_riga() {
+    let (lab, app) = two_copies_and_a_lot();
+    let hash = app.row("fattura.xml").id.hash;
+    copy_fixture("semplificata.xml", &lab.root().join("b/fattura.xml"));
+    let report = delete(&app, &[&hash]);
+    assert_eq!((report.trashed, report.failed), (1, 1));
+    assert!(report.removed.is_empty());
+    assert_eq!(report.reasons, [CHANGED]);
+    assert_eq!(taken(&lab), [real(&lab, "a/fattura.xml")]);
+    assert!(lab.root().join("b/fattura.xml").exists());
+    assert_eq!(total(&app), 4);
+}
+
+/// Each copy is read again just before it is taken, not all of them at the start.
+#[test]
+fn una_copia_cambiata_mentre_si_cestina_non_si_tocca() {
+    let (lab, app) = two_copies_and_a_lot();
+    let hash = app.row("fattura.xml").id.hash;
+    let second = lab.root().join("b/fattura.xml");
+    let other = second.clone();
+    *lab.bin.before.lock().unwrap() = Some(Box::new(move |_| {
+        copy_fixture("semplificata.xml", &other);
+    }));
+    let report = delete(&app, &[&hash]);
+    assert_eq!((report.trashed, report.failed), (1, 1));
+    assert!(second.exists());
+}
+
+#[test]
+fn un_file_gia_sparito_conta_come_eliminato() {
+    let (lab, app) = two_copies_and_a_lot();
+    let hash = app.row("lotto.xml").id.hash;
+    fs::remove_file(lab.root().join("lotto.xml")).unwrap();
+    let report = delete(&app, &[&hash]);
+    assert_eq!((report.trashed, report.failed), (0, 0));
+    assert_eq!(report.removed, [hash]);
+    assert_eq!(total(&app), 1);
+    assert!(taken(&lab).is_empty());
+}
+
+#[cfg(unix)]
+#[test]
+fn un_percorso_che_esce_dalla_cartella_si_rifiuta() {
+    let (lab, app) = open(&[("ordinaria.xml", "sub/fattura.xml")]);
+    let hash = app.row("fattura.xml").id.hash;
+    let outside = lab.temp.path().join("fuori");
+    fs::rename(lab.root().join("sub"), &outside).unwrap();
+    std::os::unix::fs::symlink(&outside, lab.root().join("sub")).unwrap();
+    let report = delete(&app, &[&hash]);
+    assert_eq!((report.trashed, report.failed), (0, 1));
+    assert_eq!(report.reasons, [OUTSIDE]);
+    assert!(outside.join("fattura.xml").exists());
+    assert!(taken(&lab).is_empty());
+    assert_eq!(total(&app), 1);
+}
+
+/// The scan does not follow links: one in place of a file was put there later.
+#[cfg(unix)]
+#[test]
+fn un_collegamento_al_posto_del_file_non_si_segue() {
+    let (lab, app) = open(&[("ordinaria.xml", "fattura.xml")]);
+    let hash = app.row("fattura.xml").id.hash;
+    let elsewhere = lab.root().join("altrove.bin");
+    fs::rename(lab.root().join("fattura.xml"), &elsewhere).unwrap();
+    std::os::unix::fs::symlink(&elsewhere, lab.root().join("fattura.xml")).unwrap();
+    let report = delete(&app, &[&hash]);
+    assert_eq!((report.trashed, report.failed), (0, 1));
+    assert!(elsewhere.exists());
+    assert!(taken(&lab).is_empty());
+}
+
+#[test]
+fn senza_cestino_il_file_resta_e_resta_in_elenco() {
+    let (lab, app) = two_copies_and_a_lot();
+    let hash = app.row("fattura.xml").id.hash;
+    lab.bin.broken.store(true, Ordering::Relaxed);
+    let report = delete(&app, &[&hash]);
+    assert_eq!((report.trashed, report.failed), (0, 2));
+    assert!(report.removed.is_empty());
+    // Once, although it is of two files.
+    assert_eq!(report.reasons, [NO_BIN]);
+    assert!(lab.root().join("a/fattura.xml").exists());
+    assert!(lab.root().join("b/fattura.xml").exists());
+    assert_eq!(total(&app), 4);
+}
+
+/// An unplugged drive looks like files that are gone.
+#[test]
+fn senza_la_cartella_non_si_toglie_nulla() {
+    let (lab, app) = two_copies_and_a_lot();
+    let hash = app.row("fattura.xml").id.hash;
+    let away = lab.temp.path().join("via");
+    fs::rename(lab.root(), &away).unwrap();
+    assert_eq!(
+        code(app.backend.delete_invoices(&[hash])),
+        "nessuna_cartella"
+    );
+    fs::rename(&away, lab.root()).unwrap();
+    assert_eq!(total(&app), 4);
+}
+
+#[test]
+fn il_registro_conta_senza_nomi() {
+    let (lab, app) = two_copies_and_a_lot();
+    let hash = app.row("fattura.xml").id.hash;
+    delete(&app, &[&hash]);
+    let log = app.backend.app_info().log_path;
+    let log = fs::read_to_string(log).unwrap();
+    assert!(log.contains("delete: 2 trashed, 0 failed"), "{log}");
+    assert!(!log.contains("fattura") && !log.contains(&hash), "{log}");
+    drop(lab);
+}
+
+fn expected_page(fixture: &str, body: u32, view: &View) -> String {
+    let xml = fs::read(Path::new(FIXTURES).join(fixture)).unwrap();
+    render(&xml, Some(body), view).unwrap()
+}
+
+fn export(app: &App, id: &InvoiceId, view: ViewRef, path: &Path) {
+    let path = path.to_str().unwrap();
+    app.backend.export_html(id, &view, path).unwrap();
+}
+
+#[test]
+fn si_esporta_la_pagina_del_motore_nella_vista_scelta() {
+    let (lab, app) = open(&[("lotto.xml", "lotto.xml")]);
+    let hash = app.row("lotto.xml").id.hash;
+    let id = InvoiceId { hash, body: 1 };
+    let target = lab.temp.path().join("esportata.html");
+    for (view, engine) in [
+        (ViewRef::Semplificata, View::Semplificata),
+        (ViewRef::Completa, View::Completa),
+    ] {
+        // The second time over the first, as the save dialog has confirmed.
+        export(&app, &id, view, &target);
+        let page = fs::read_to_string(&target).unwrap();
+        assert_eq!(page, expected_page("lotto.xml", 1, &engine));
+        // The preview's additions are not of the file.
+        assert!(!page.contains("<base"));
+    }
+}
+
+#[test]
+fn un_foglio_importato_si_esporta_con_la_sua_politica() {
+    let (lab, app) = open(&[("ordinaria.xml", "a.xml")]);
+    let xsl = fs::read(Path::new(FIXTURES).join("foglio_sintetico.xsl")).unwrap();
+    let id = lab.store().add_stylesheet("Prova", &xsl).unwrap().id;
+    let target = lab.temp.path().join("a.html");
+    export(&app, &app.row("a.xml").id, ViewRef::Custom { id }, &target);
+    let page = fs::read_to_string(&target).unwrap();
+    assert!(page.contains("Content-Security-Policy"));
+    assert!(!page.contains("<base"));
+}
+
+/// The new file takes the place of the old one in one step.
+#[test]
+fn il_file_di_prima_non_si_riscrive_ma_si_sostituisce() {
+    let (lab, app) = open(&[("ordinaria.xml", "a.xml")]);
+    let folder = lab.temp.path().join("scelta");
+    fs::create_dir(&folder).unwrap();
+    let target = folder.join("a.html");
+    fs::write(&target, "di prima").unwrap();
+    let link = lab.temp.path().join("stesso-file");
+    fs::hard_link(&target, &link).unwrap();
+    export(&app, &app.row("a.xml").id, ViewRef::Semplificata, &target);
+    assert_eq!(fs::read_to_string(&link).unwrap(), "di prima");
+    assert_ne!(fs::read_to_string(&target).unwrap(), "di prima");
+    assert_eq!(fs::read_dir(&folder).unwrap().count(), 1);
+}
+
+#[test]
+fn un_esportazione_fallita_non_lascia_nulla() {
+    let (lab, app) = open(&[("ordinaria.xml", "a.xml")]);
+    let id = app.row("a.xml").id;
+    let folder = lab.temp.path().join("scelta");
+    fs::create_dir_all(folder.join("occupata.html")).unwrap();
+    let export = |path: &str| app.backend.export_html(&id, &ViewRef::Semplificata, path);
+    let taken = folder.join("occupata.html");
+    assert_eq!(code(export(taken.to_str().unwrap())), "file");
+    assert_eq!(fs::read_dir(&folder).unwrap().count(), 1);
+    assert_eq!(code(export("relativo.html")), "cartella");
+    let missing = folder.join("non/c'è.html");
+    assert_eq!(code(export(missing.to_str().unwrap())), "cartella");
+
+    let old = folder.join("vecchio.html");
+    fs::write(&old, "di prima").unwrap();
+    fs::remove_file(lab.root().join("a.xml")).unwrap();
+    assert_eq!(code(export(old.to_str().unwrap())), "file_assente");
+    assert_eq!(fs::read_to_string(&old).unwrap(), "di prima");
+}
+
+#[test]
+fn il_nome_proposto_e_quello_del_file_reso_sicuro() {
+    assert_eq!(html_name("IT01_A.xml.p7m"), "IT01_A.xml.p7m.html");
+    assert_eq!(html_name("a\"b\\c:d\u{202e}e.xml"), "abcde.xml.html");
+    // It can be missing for a moment during a scan.
+    assert_eq!(html_name(""), "fattura.html");
+    let long = html_name(&format!("{}.xml", "n".repeat(400)));
+    assert!(long.ends_with(".html") && long.len() <= 255, "{long}");
+}
+
+#[test]
+fn si_mostra_il_file_vero_della_fattura_e_nessun_altro() {
+    let (lab, app) = two_copies_and_a_lot();
+    let hash = app.row("fattura.xml").id.hash;
+    let mut shown = Vec::new();
+    let mut show = |hash: &str, works: bool| {
+        app.backend.reveal(hash, |path| {
+            shown.push(path.to_owned());
+            works.then_some(()).ok_or(())
+        })
+    };
+    show(&hash, true).unwrap();
+    assert_eq!(code(show(&hash, false)), "mostra");
+    assert_eq!(code(show("sconosciuta", true)), "file_assente");
+    let first = real(&lab, "a/fattura.xml");
+    assert_eq!(shown, [first.clone(), first]);
+}

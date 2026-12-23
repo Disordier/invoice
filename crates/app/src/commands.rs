@@ -10,8 +10,9 @@ use tauri::ipc::Response;
 use tauri::{AppHandle, Manager, State};
 
 use crate::backend::{
-    AppError, AppInfo, Attachment, AttachmentExport, Backend, Facet, FacetKind, Filter, InvoiceId,
-    InvoicePage, LibraryState, ScanError, Signatures, Stylesheet, ViewRef,
+    self, AppError, AppInfo, Attachment, AttachmentExport, Backend, DeleteReport, Facet, FacetKind,
+    FileCount, Filter, InvoiceId, InvoicePage, LibraryState, ScanError, Signatures, Stylesheet,
+    ViewRef,
 };
 
 type Result<T> = std::result::Result<T, AppError>;
@@ -114,6 +115,35 @@ pub async fn export_attachments(
         backend.export_attachments(&id, indexes.as_deref(), &folder)
     })
     .await
+}
+
+#[tauri::command]
+pub fn html_name(file_name: &str) -> String {
+    backend::html_name(file_name)
+}
+
+#[tauri::command]
+pub async fn export_html(app: AppHandle, id: InvoiceId, view: ViewRef, path: String) -> Result<()> {
+    apart(app, move |backend| backend.export_html(&id, &view, &path)).await
+}
+
+/// The plugin selects the file in the file manager: it does not open it.
+#[tauri::command]
+pub async fn reveal(app: AppHandle, hash: String) -> Result<()> {
+    apart(app, move |backend| {
+        backend.reveal(&hash, |path| tauri_plugin_opener::reveal_item_in_dir(path))
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn count_files(app: AppHandle, hashes: Vec<String>) -> Result<FileCount> {
+    apart(app, move |backend| backend.count_files(&hashes)).await
+}
+
+#[tauri::command]
+pub async fn delete_invoices(app: AppHandle, hashes: Vec<String>) -> Result<DeleteReport> {
+    apart(app, move |backend| backend.delete_invoices(&hashes)).await
 }
 
 #[tauri::command(async)]
