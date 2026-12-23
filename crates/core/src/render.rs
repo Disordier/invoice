@@ -236,3 +236,53 @@ fn parse_options(content: &[u8]) -> ParseOptions {
         ..defaults
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// What there is to read in a page of the engine, a word at a time.
+    fn words(page: &str) -> Vec<String> {
+        let mut page = page.to_owned();
+        for name in ["script", "title", "style"] {
+            while let Some(start) = page.find(&format!("<{name}")) {
+                let end = format!("</{name}>");
+                let length = page[start..].find(&end).unwrap() + end.len();
+                page.replace_range(start..start + length, "");
+            }
+        }
+        let mut text = String::new();
+        for part in page.split('<') {
+            // The text is escaped: a `>` is only the end of a tag.
+            text.push_str(part.split_once('>').map_or(part, |(_, after)| after));
+        }
+        text.split_whitespace().map(str::to_owned).collect()
+    }
+
+    #[test]
+    fn cleaning_leaves_all_the_text() {
+        let synthetic = include_str!("../tests/fixtures/foglio_sintetico.xsl");
+        // The own ones too, as if they were of the user: they write much more.
+        let [simple, complete] = own_stylesheets();
+        let odd = synthetic.replace(
+            "<table",
+            "<title>no</title><script>no()</script><foo-bar><s>A</s><del>B</del></foo-bar>\
+             <form><button>C</button></form><big>D</big><table",
+        );
+        assert_ne!(odd, synthetic);
+        let invoices: [&[u8]; 5] = [
+            include_bytes!("../tests/fixtures/ordinaria.xml"),
+            include_bytes!("../tests/fixtures/completa_tutti_i_campi.xml"),
+            include_bytes!("../tests/fixtures/semplificata.xml"),
+            include_bytes!("../tests/fixtures/lotto.xml"),
+            include_bytes!("../tests/fixtures/ostile.xml"),
+        ];
+        for invoice in invoices {
+            for sheet in [synthetic, &odd, simple, complete] {
+                let raw = transform(&to_utf8(invoice).unwrap(), sheet.as_bytes()).unwrap();
+                let clean = render(invoice, None, &View::Custom(sheet.into())).unwrap();
+                assert_eq!(words(&clean), words(&raw));
+            }
+        }
+    }
+}

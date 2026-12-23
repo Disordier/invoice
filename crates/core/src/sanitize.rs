@@ -2,27 +2,38 @@
 //!
 //! Neither a sandboxed frame nor a content security policy stops all that a page
 //! can ask of the network: a browser follows `<link rel="prerender">` and its
-//! like whatever they say, with the text of the invoice in the address. So what
-//! is known to be harmless is kept and the rest is not, as read by an HTML
-//! parser: the engine sees text where a browser sees elements.
+//! like whatever they say, with the text of the invoice in the address. So only
+//! the elements and the attributes known to be harmless are kept, as read by an
+//! HTML parser: the engine sees text where a browser sees elements. The text of
+//! the others stays: an invoice never shows less than what the stylesheet wrote.
 
 use std::borrow::Cow;
 use std::cell::{Cell, Ref, RefCell};
-use std::collections::HashSet;
+use std::collections::HashMap;
 
 use ammonia::Builder;
 use html5ever::tendril::{StrTendril, TendrilSink};
 use html5ever::tree_builder::{ElementFlags, NodeOrText, QuirksMode, TreeSink};
 use html5ever::{Attribute, LocalName, QualName, local_name, ns, parse_fragment};
 
-/// `time` too, for its text: stylesheets write the dates in it.
 #[rustfmt::skip]
-const ELEMENTS: [&str; 54] = [
-    "a", "article", "aside", "b", "blockquote", "br", "caption", "center", "code", "col",
-    "colgroup", "dd", "div", "dl", "dt", "em", "fieldset", "font", "footer", "h1", "h2", "h3",
-    "h4", "h5", "h6", "header", "hr", "i", "img", "label", "legend", "li", "main", "nav", "ol",
-    "p", "pre", "section", "small", "span", "strong", "style", "sub", "sup", "table", "tbody",
-    "td", "tfoot", "th", "thead", "time", "tr", "u", "ul",
+const ELEMENTS: [&str; 77] = [
+    "a", "abbr", "acronym", "address", "article", "aside", "b", "bdi", "bdo", "big",
+    "blockquote", "br", "caption", "center", "cite", "code", "col", "colgroup", "dd", "del",
+    "details", "dfn", "div", "dl", "dt", "em", "fieldset", "figcaption", "figure", "font",
+    "footer", "h1", "h2", "h3", "h4", "h5", "h6", "header", "hr", "i", "img", "ins", "kbd",
+    "label", "legend", "li", "main", "mark", "nav", "ol", "p", "pre", "q", "s", "samp",
+    "section", "small", "span", "strike", "strong", "style", "sub", "summary", "sup", "table",
+    "tbody", "td", "tfoot", "th", "thead", "time", "tr", "tt", "u", "ul", "var", "wbr",
+];
+
+/// Removed with what they hold, which is not text of the page. Of any other
+/// element that is not kept, only the tag goes.
+#[rustfmt::skip]
+const REMOVED: [&str; 21] = [
+    "applet", "audio", "canvas", "embed", "frame", "frameset", "iframe", "input", "math",
+    "noscript", "object", "option", "script", "select", "source", "svg", "template", "textarea",
+    "title", "track", "video",
 ];
 
 /// On any element.
@@ -41,20 +52,19 @@ const START: &str = "<!DOCTYPE html><meta charset=\"utf-8\">\
 
 /// A page that can neither run nor ask anything; `None` if no text is left.
 pub(crate) fn sanitize(html: &str) -> Option<String> {
-    let found = inspect(html);
-    // The sanitizer would keep what is inside of the elements it does not know.
-    let removed = found
-        .elements
-        .iter()
-        .map(|name| &*name.local)
-        .filter(|name| !ELEMENTS.contains(name))
-        .collect();
     let clean = Builder::empty()
         .tags(ELEMENTS.into())
-        .clean_content_tags(removed)
+        .clean_content_tags(REMOVED.into())
         .generic_attributes(ATTRIBUTES.into())
-        .add_tag_attributes("a", ["href"])
-        .add_tag_attributes("img", ["src"])
+        // All of them: the sanitizer has its own for some elements.
+        .tag_attributes(HashMap::from([
+            ("a", ["href"].into()),
+            ("details", ["open"].into()),
+            ("img", ["src"].into()),
+            ("li", ["value"].into()),
+            ("ol", ["start"].into()),
+            ("style", ["media"].into()),
+        ]))
         .url_schemes(["data"].into())
         .link_rel(None)
         .attribute_filter(|element, attribute, value| {
@@ -67,7 +77,7 @@ pub(crate) fn sanitize(html: &str) -> Option<String> {
         })
         .clean(html)
         .to_string();
-    inspect(&clean).text.then(|| format!("{START}{clean}"))
+    has_text(&clean).then(|| format!("{START}{clean}"))
 }
 
 /// SVG is not among them: it is a document.
@@ -80,15 +90,8 @@ fn is_image(address: &str) -> bool {
     })
 }
 
-/// What a browser would find in a page.
-struct Contents {
-    elements: HashSet<QualName>,
-    /// Whether there is something to read.
-    text: bool,
-}
-
-/// Parses as the sanitizer does.
-fn inspect(html: &str) -> Contents {
+/// Whether there is something to read. Parses as the sanitizer does.
+fn has_text(html: &str) -> bool {
     let context = QualName::new(None, ns!(html), local_name!("div"));
     let options = Default::default();
     parse_fragment(Inspector::default(), options, context, Vec::new(), false).one(html)
@@ -135,15 +138,11 @@ impl Inspector {
 
 impl TreeSink for Inspector {
     type Handle = usize;
-    type Output = Contents;
+    type Output = bool;
     type ElemName<'a> = Ref<'a, QualName>;
 
-    fn finish(self) -> Contents {
-        let names = self.names.into_inner().into_iter();
-        Contents {
-            elements: names.filter(|name| !name.local.is_empty()).collect(),
-            text: self.text.get(),
-        }
+    fn finish(self) -> bool {
+        self.text.get()
     }
 
     fn get_document(&self) -> usize {

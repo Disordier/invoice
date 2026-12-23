@@ -132,13 +132,15 @@ Riquadro isolato e CSP non bastano: `<link rel="prerender">` e `<link rel="preco
 e l'indirizzo può contenere dati della fattura. Per `View::Custom` il risultato passa quindi per `crates/core/src/sanitize.rs`:
 
 - il crate `ammonia` (MIT o Apache-2.0) lo legge con un vero parser HTML e tiene solo elementi e attributi di un elenco ammesso;
-- gli elementi fuori elenco spariscono **con il loro contenuto**. `ammonia` da solo terrebbe il testo di quelli che non
-  conosce, perciò i loro nomi si raccolgono prima, con lo stesso parser (`html5ever`);
+- spariscono **con il loro contenuto** solo gli elementi di un secondo elenco (script, riquadri, oggetti, SVG, campi di
+  modulo…). Di ogni altro elemento, anche sconosciuto, va via solo il tag: una fattura non deve mai mostrare meno testo di
+  quello scritto dal foglio di stile;
 - `href` resta solo se è un'ancora della pagina, `src` solo per immagini `data:` PNG, JPEG, GIF o BMP;
 - la pagina comincia con una CSP che nega gli indirizzi richiesti dal CSS, che non viene modificato;
-- se non resta testo, `render` dà errore.
+- se non resta testo, `render` dà errore; lo stabilisce lo stesso parser di `ammonia` (`html5ever`).
 
-`<html>`, `<head>` e `<body>` si perdono con i loro attributi, e così `media` su `<style>`. `ammonia` porta con sé
+`<html>`, `<head>` e `<body>` si perdono con i loro attributi, e così gli SVG; le ancore restano ma nell'anteprima
+non funzionano. `ammonia` porta con sé
 `cssparser` e `dtoa-short`, con licenza MPL-2.0 (copyleft limitato ai loro file, usati senza modifiche).
 
 Le viste Semplificata e Completa non passano di qui: sono scritte da noi e non mettono dati in quei punti.

@@ -87,11 +87,10 @@ fn a_page_in_the_page_is_removed() {
 }
 
 #[test]
-fn other_elements_are_removed_with_what_they_hold() {
+fn some_elements_are_removed_with_what_they_hold() {
     for name in [
         "script", "title", "template", "noscript", "iframe", "object", "applet", "audio", "video",
-        "canvas", "form", "button", "select", "textarea", "option", "noembed", "xmp", "marquee",
-        "portal", "x-altro", "dialog",
+        "canvas", "select", "textarea", "option",
     ] {
         assert_removed(&format!("<{name}>testo<b>altro</b></{name}>"));
     }
@@ -115,6 +114,86 @@ fn other_elements_are_removed_with_what_they_hold() {
     assert_removed(
         r#"<svg><style><a title="&lt;/style>&lt;img src=http://evil.test/>">x</a></style></svg>"#,
     );
+}
+
+/// An invoice never shows less than what the stylesheet has written.
+#[test]
+fn the_text_of_any_other_element_stays() {
+    for name in [
+        "s",
+        "strike",
+        "del",
+        "ins",
+        "big",
+        "tt",
+        "abbr",
+        "acronym",
+        "address",
+        "q",
+        "cite",
+        "dfn",
+        "kbd",
+        "samp",
+        "var",
+        "mark",
+        "time",
+        "bdi",
+        "bdo",
+        "figure",
+        "figcaption",
+        "details",
+        "summary",
+    ] {
+        let kept = format!("<{name}>testo <b>altro</b></{name}>");
+        assert_eq!(page(&kept), kept);
+    }
+    for name in [
+        "foo-bar",
+        "form",
+        "button",
+        "marquee",
+        "blink",
+        "nobr",
+        "dialog",
+        "portal",
+        "ruby",
+        "output",
+        "meter",
+        "map",
+        "slot",
+        "inventato",
+    ] {
+        let html = page(&format!(
+            r#"<{name} onclick="x()" action="http://evil.test/">testo <b>altro</b></{name}>"#
+        ));
+        assert_eq!(html, "testo <b>altro</b>", "{name}");
+    }
+    let nested = r#"<foo-bar><form action="http://evil.test/"><s>12,00</s><button formaction="http://evil.test/">10,00<input value="x"/><link rel="prerender" href="http://evil.test/"/></button></form></foo-bar>"#;
+    assert_eq!(page(nested), "<s>12,00</s>10,00");
+    // Without the attribute the direction would change, the text be closed, or
+    // the numbers be others.
+    for kept in [
+        r#"<bdo dir="rtl">x</bdo>"#,
+        r#"<details open=""><summary>a</summary>b</details>"#,
+        r#"<ol start="3"><li value="5">a</li></ol>"#,
+        "a<wbr>b",
+    ] {
+        let body = kept.replace("<wbr>", "<wbr/>");
+        assert_eq!(page(&body), kept);
+    }
+    // What a browser reads as text only does not become elements.
+    assert_eq!(
+        page(r#"<xmp><link rel="preconnect"/>12,00</xmp>"#),
+        r#"&lt;link rel="preconnect"&gt;12,00"#
+    );
+}
+
+#[test]
+fn a_style_for_print_stays_so() {
+    let body =
+        r#"<style media="print" onload="x()">p { display: none }</style><p media="print">x</p>"#;
+    let expected = r#"<style media="print">p { display: none }</style><p>x</p>"#;
+    assert_eq!(page(body), expected);
 }
 
 #[test]
@@ -221,7 +300,7 @@ fn nothing_left_to_read_is_an_error() {
         "<p> \u{a0}\n</p>",
         "<script>alert(1)</script>",
         "<style>p { color: red }</style><div/>",
-        "<x-altro>tutto qui</x-altro>",
+        "<select><option>tutto qui</option></select>",
     ] {
         let error = try_page(body).unwrap_err();
         assert!(matches!(error, RenderError::Transform(_)), "{body}");

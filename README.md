@@ -38,7 +38,7 @@ Al loro posto si può usare un qualunque foglio di stile XSLT 1.0, per esempio q
 invoice render fattura.xml --xsl <foglio>.xsl -o fattura.html
 ```
 
-La pagina prodotta da un foglio proprio viene ripulita prima di essere mostrata o salvata, perché un foglio scritto da altri potrebbe eseguire script o spedire in rete i dati della fattura appena la si apre. Restano testo, titoli, tabelle, elenchi, stili CSS e immagini incorporate (`data:` PNG, JPEG, GIF, BMP). Vengono tolti, con quello che contengono, script, riquadri, moduli, SVG, elementi multimediali e ogni elemento non previsto; inoltre `<link>`, `<meta>`, `<base>`, gli eventi come `onclick`, i collegamenti ad altri indirizzi e le immagini esterne. Se dopo la pulizia non resta testo, il comando dà errore.
+La pagina prodotta da un foglio proprio viene ripulita prima di essere mostrata o salvata, perché un foglio scritto da altri potrebbe eseguire script o spedire in rete i dati della fattura appena la si apre. Restano testo, titoli, tabelle, elenchi, stili CSS e immagini incorporate (`data:` PNG, JPEG, GIF, BMP). Vengono tolti con quello che contengono solo script, `<title>`, `<template>`, `<noscript>`, riquadri, oggetti incorporati, elementi multimediali, SVG, formule MathML e campi di modulo (`<input>`, `<select>`, `<textarea>`). Di ogni altro elemento non previsto, moduli e pulsanti compresi, va via il tag ma resta il testo. Si perdono anche `<link>`, `<meta>`, `<base>`, gli eventi come `onclick`, gli attributi di `<body>` (colori, classi, stile), i collegamenti ad altri indirizzi e le immagini esterne; i collegamenti a un punto della stessa pagina restano, ma nell'anteprima dell'applicazione non funzionano. Se dopo la pulizia non resta testo, il comando dà errore.
 
 ### Firme
 
