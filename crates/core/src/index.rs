@@ -921,7 +921,9 @@ mod tests {
 
     #[test]
     fn the_size_of_the_stored_text_is_exact() {
-        let index = Index::open(Path::new(":memory:")).unwrap();
+        // A real file: the name of an in-memory database is not a valid path on Windows.
+        let dir = tempfile::tempdir().unwrap();
+        let index = Index::open(&dir.path().join("index.sqlite")).unwrap();
         let party = |name: &str, vat_id: Option<&str>, tax_code: Option<&str>| {
             Arc::new(Party {
                 name: name.to_owned(),
