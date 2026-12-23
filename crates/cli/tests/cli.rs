@@ -361,22 +361,62 @@ fn a_database_in_use_by_another_program_is_refused() {
 }
 
 #[test]
-fn an_index_is_refused_for_another_folder() {
+fn an_index_follows_a_moved_folder_only_when_told_to() {
     let folder = Folder::new(&["ordinaria.xml"]);
     assert_eq!(code(&folder.run("scan", &[])), 0);
     let db = folder.temp.path().join("index.sqlite");
-    let other = folder.temp.path().join("altre");
+    let db = db.to_str().unwrap();
+    let list =
+        |folder: &Path, extra: &[&str]| on_file("list", folder, &[&["--db", db], extra].concat());
+    let hash = json(&list(&folder.path(), &["--json"]))[0]["content_hash"].clone();
+    {
+        let index = invoice_core::Index::open(Path::new(db)).unwrap();
+        index.set_flag(hash.as_str().unwrap(), true).unwrap();
+    }
+
+    let old = fs::canonicalize(folder.path()).unwrap();
+    let new = folder.temp.path().join("spostate");
+    fs::rename(folder.path(), &new).unwrap();
+    for output in [on_file("scan", &new, &["--db", db]), list(&new, &[])] {
+        assert_eq!(code(&output), 1);
+        assert!(out(&output).is_empty());
+        assert_eq!(
+            err(&output),
+            format!(
+                "L'indice «{db}» appartiene a un'altra cartella di lavoro: «{}». \
+                 Se quella cartella è stata spostata o rinominata, i contrassegni sono \
+                 ancora in questo indice: per associarlo alla nuova posizione ripetere \
+                 'invoice scan' con --rebind. Altrimenti indicare un altro indice con --db.\n",
+                old.display().to_string().trim_start_matches(r"\\?\")
+            )
+        );
+    }
+
+    let output = on_file("scan", &new, &["--db", db, "--rebind"]);
+    assert_eq!(code(&output), 0, "{}", err(&output));
+    assert!(out(&output).contains("1 invariato"), "{}", out(&output));
+    let output = list(&new, &["--flagged"]);
+    assert_eq!(code(&output), 0, "{}", err(&output));
+    assert_eq!(out(&output).lines().count(), 1);
+    // Only `scan` can do it.
+    assert_eq!(code(&list(&new, &["--rebind"])), 2);
+}
+
+#[cfg(unix)]
+#[test]
+fn the_name_of_the_other_folder_has_no_control_characters() {
+    let temp = tempfile::tempdir().unwrap();
+    let hostile = temp.path().join("a\u{1b}[31m\nb");
+    let other = temp.path().join("altra");
+    fs::create_dir(&hostile).unwrap();
     fs::create_dir(&other).unwrap();
-    let output = on_file("scan", &other, &["--db", db.to_str().unwrap()]);
-    assert_eq!(code(&output), 1);
-    assert_eq!(
-        err(&output),
-        format!(
-            "L'indice «{}» appartiene a un'altra cartella di lavoro: \
-             indicarne un altro con --db.\n",
-            db.display()
-        )
-    );
+    let db = temp.path().join("index.sqlite");
+    let db = db.to_str().unwrap();
+    assert_eq!(code(&on_file("scan", &hostile, &["--db", db])), 0);
+    let message = err(&on_file("scan", &other, &["--db", db]));
+    assert_eq!(message.lines().count(), 1, "{message:?}");
+    assert!(message.contains("a??b»"), "{message:?}");
+    assert!(!message.contains('\u{1b}'));
 }
 
 #[test]

@@ -13,13 +13,13 @@ use invoice_core::{
 use serde_json::{Value, json};
 
 use crate::Failure;
-use crate::args::{ListArgs, ScanArgs};
+use crate::args::{IndexArgs, ListArgs, ScanArgs};
 use crate::terminal::{self, clean, clean_path, warn};
 
 const GONE: &str = "(file non più presente)";
 
 pub fn scan_command(args: &ScanArgs, out: &mut dyn Write) -> Result<u8, Failure> {
-    let (index, report) = scanned_index(args)?;
+    let (index, report) = scanned_index(&args.index, args.rebind)?;
     writeln!(out, "{}", summary(&report))?;
     for (path, message) in &report.errors {
         warn_error(path, message);
@@ -29,7 +29,7 @@ pub fn scan_command(args: &ScanArgs, out: &mut dyn Write) -> Result<u8, Failure>
 }
 
 pub fn list_command(args: &ListArgs, out: &mut dyn Write) -> Result<u8, Failure> {
-    let (index, report) = scanned_index(&args.scan)?;
+    let (index, report) = scanned_index(&args.index, false)?;
     warn(&summary(&report));
     let errors = indexed_errors(&index)?;
     warn(&total_in_error(errors.len(), !args.errors));
@@ -81,8 +81,9 @@ pub fn list_command(args: &ListArgs, out: &mut dyn Write) -> Result<u8, Failure>
     Ok(0)
 }
 
-/// Opens the index of the folder and brings it up to date.
-fn scanned_index(args: &ScanArgs) -> Result<(Index, ScanReport), Failure> {
+/// Opens the index of the folder and brings it up to date. `rebind` takes it from
+/// the folder it was of, if that is another.
+fn scanned_index(args: &IndexArgs, rebind: bool) -> Result<(Index, ScanReport), Failure> {
     let unreadable = || {
         Failure::runtime(format!(
             "La cartella «{}» non è leggibile.",
@@ -116,12 +117,19 @@ fn scanned_index(args: &ScanArgs) -> Result<(Index, ScanReport), Failure> {
         )),
         _ => failed(),
     })?;
+    if rebind {
+        index
+            .rebind(&args.folder)
+            .map_err(|e| Failure::runtime(e.to_string()))?;
+    }
     let report =
         scan(&args.folder, &index, &mut |_| ControlFlow::Continue(())).map_err(|error| {
             Failure::runtime(match error {
-                IndexError::OtherFolder => format!(
-                    "L'indice «{}» appartiene a un'altra cartella di lavoro: \
-                     indicarne un altro con --db.",
+                IndexError::OtherFolder { folder } => format!(
+                    "L'indice «{}» appartiene a un'altra cartella di lavoro: «{folder}». \
+                     Se quella cartella è stata spostata o rinominata, i contrassegni sono \
+                     ancora in questo indice: per associarlo alla nuova posizione ripetere \
+                     'invoice scan' con --rebind. Altrimenti indicare un altro indice con --db.",
                     db.display()
                 ),
                 _ => error.to_string(),

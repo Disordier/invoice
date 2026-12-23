@@ -7,7 +7,7 @@ Licenza: MIT (`LICENSE-MIT`) oppure Apache-2.0 (`LICENSE-APACHE`), a scelta.
 Per compilare: `cargo build --release`; il programma è `target/release/invoice`.
 
 ```
-invoice scan <cartella> [--db <file>]
+invoice scan <cartella> [--db <file>] [--rebind]
 invoice list <cartella> [--db <file>] [--year N] [--month N] [--supplier ID] [--customer ID]
                         [--flagged|--unflagged] [--text "…"] [--limit N] [--offset N] [--json] [--errors]
 invoice render <file> [--view semplificata|completa|ministeriale] [--xsl <file>] [--body N] [-o <out.html>] [--force]
@@ -18,6 +18,7 @@ invoice attachments <file> [--body N] [--extract <cartella>] [--json]
 `invoice <comando> --help` descrive le opzioni. I file possono essere `.xml`, `.p7m` o `.tsd`.
 
 - `scan` aggiorna l'indice della cartella (sottocartelle comprese).
+  Se la cartella è stata spostata o rinominata, `--rebind` associa alla nuova posizione l'indice indicato con `--db`, conservando i contrassegni.
 - `list` fa la stessa scansione, scrive il riepilogo su stderr e le fatture su stdout, dalla più recente, al massimo 100 (`--limit`).
   Ogni riga riporta data, tipo, numero, cedente, cessionario, segni e file; i segni sono `[F]` firmata, `[M]` marcata, `[P]` da PEC, `[L n/m]` lotto, `[*]` contrassegnata.
   Su stderr c'è anche il totale dei file saltati per errori; con `--errors` sono elencati tutti, con percorso e motivo, anche se letti da una scansione precedente. Restano nell'elenco finché non vengono corretti o tolti dalla cartella. Le cartelle e i nomi di file non accessibili in quella scansione sono elencati a parte.

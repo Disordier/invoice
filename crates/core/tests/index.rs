@@ -281,7 +281,10 @@ fn un_indice_vale_per_una_sola_cartella() {
     update(&one, &index).unwrap();
 
     let error = update(&two, &index).unwrap_err();
-    assert!(matches!(error, IndexError::OtherFolder));
+    let IndexError::OtherFolder { folder } = &error else {
+        panic!("{error:?}");
+    };
+    assert!(folder.ends_with("uno"), "{folder}");
     assert_eq!(
         error.to_string(),
         "l'indice appartiene a un'altra cartella di lavoro"
@@ -292,8 +295,42 @@ fn un_indice_vale_per_una_sola_cartella() {
     // Also after a rebuild, and however the path is written.
     env.database("PRAGMA user_version = 1;");
     let index = Index::open(&env.db).unwrap();
-    assert!(matches!(update(&two, &index), Err(IndexError::OtherFolder)));
+    assert!(matches!(
+        update(&two, &index),
+        Err(IndexError::OtherFolder { .. })
+    ));
     assert_eq!(update(&two.join("../uno"), &index).unwrap().added, 1);
+}
+
+#[test]
+fn cartella_spostata_e_riassociata() {
+    let env = Env::new();
+    let old = env.folder("vecchia", "ordinaria.xml");
+    let index = Index::open(&env.db).unwrap();
+    update(&old, &index).unwrap();
+    let hash = index.query(&Filter::default(), 1, 0).unwrap()[0]
+        .content_hash
+        .clone();
+    index.set_flag(&hash, true).unwrap();
+    let new = env.temp.path().join("nuova");
+    fs::rename(&old, &new).unwrap();
+
+    assert!(matches!(
+        update(&new, &index),
+        Err(IndexError::OtherFolder { .. })
+    ));
+    // A mistyped folder changes nothing.
+    assert!(matches!(index.rebind(&old), Err(IndexError::Folder(_))));
+    index.rebind(&new).unwrap();
+    assert_eq!(update(&new, &index).unwrap().unchanged, 1);
+    assert!(index.query(&Filter::default(), 1, 0).unwrap()[0].flagged);
+
+    // From now on it belongs to the new one only.
+    fs::create_dir(&old).unwrap();
+    assert!(matches!(
+        update(&old, &index),
+        Err(IndexError::OtherFolder { .. })
+    ));
 }
 
 const DATABASE: &str = "INVOICE_TEST_DATABASE";

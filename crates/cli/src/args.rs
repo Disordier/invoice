@@ -61,6 +61,19 @@ pub enum Command {
 
 #[derive(Args)]
 pub struct ScanArgs {
+    #[command(flatten)]
+    pub index: IndexArgs,
+    #[arg(
+        long,
+        help = "Associa l'indice a questa cartella, se era di un'altra: serve quando la \
+                cartella è stata spostata o rinominata, e conserva i contrassegni"
+    )]
+    pub rebind: bool,
+}
+
+/// The working folder and its index.
+#[derive(Args)]
+pub struct IndexArgs {
     #[arg(value_name = "CARTELLA", help = "Cartella che contiene le fatture")]
     pub folder: PathBuf,
     #[arg(
@@ -74,7 +87,7 @@ pub struct ScanArgs {
 #[derive(Args)]
 pub struct ListArgs {
     #[command(flatten)]
-    pub scan: ScanArgs,
+    pub index: IndexArgs,
     #[arg(long, value_name = "ANNO", help = "Solo le fatture di quest'anno")]
     pub year: Option<i32>,
     #[arg(

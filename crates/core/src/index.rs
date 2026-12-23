@@ -145,9 +145,14 @@ pub enum IndexError {
     /// it finished writing. It has only been looked at, not opened as a database.
     #[error("il file indicato sembra in uso o lasciato incompleto da un altro programma")]
     InUse,
-    /// The index was made for another working folder.
+    /// The index was made for another working folder, or for this one before it
+    /// was moved: in this case [`Index::rebind`] makes it usable again.
     #[error("l'indice appartiene a un'altra cartella di lavoro")]
-    OtherFolder,
+    OtherFolder {
+        /// Its path, only to be shown. It can hold characters that are not
+        /// safe to display: see [`is_control_or_bidi`](crate::is_control_or_bidi).
+        folder: String,
+    },
 }
 
 /// Which invoices to consider; the default selects all of them.
@@ -429,6 +434,7 @@ impl Index {
     /// afterwards fails for any other, whose files would replace the present ones.
     pub(crate) fn claim(&self, root: &Path) -> Result<(), IndexError> {
         let root = root.as_os_str().as_encoded_bytes();
+        // Another process may write it first: what counts is what is stored.
         let stored = || {
             self.connection
                 .query_row("SELECT value FROM meta WHERE key = 'root'", [], |row| {
@@ -437,17 +443,35 @@ impl Index {
                 .optional()
         };
         if stored()?.is_none() {
-            // Another process may get there first: what counts is what is stored.
             self.connection.execute(
                 "INSERT OR IGNORE INTO meta (key, value) VALUES ('root', ?1)",
                 [root],
             )?;
         }
-        if stored()?.as_deref() == Some(root) {
-            Ok(())
-        } else {
-            Err(IndexError::OtherFolder)
+        match stored()? {
+            Some(stored) if stored != root => {
+                let folder = String::from_utf8_lossy(&stored);
+                // Windows writes canonical paths in a form nobody types.
+                let folder = match folder.strip_prefix(r"\\?\UNC\") {
+                    Some(share) => format!(r"\\{share}"),
+                    None => folder.strip_prefix(r"\\?\").unwrap_or(&folder).to_owned(),
+                };
+                Err(IndexError::OtherFolder { folder })
+            }
+            _ => Ok(()),
         }
+    }
+
+    /// Makes the index belong to `folder`, whatever folder it was of: to be used
+    /// when that was moved or renamed. The next scan brings the invoices up to
+    /// date; the flags are tied to their content and stay.
+    pub fn rebind(&self, folder: &Path) -> Result<(), IndexError> {
+        let root = fs::canonicalize(folder).map_err(IndexError::Folder)?;
+        self.connection.execute(
+            "INSERT OR REPLACE INTO meta (key, value) VALUES ('root', ?1)",
+            [root.as_os_str().as_encoded_bytes()],
+        )?;
+        Ok(())
     }
 
     /// Starts a transaction covering the writes made until it is committed.
