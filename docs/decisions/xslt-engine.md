@@ -1,7 +1,7 @@
 # Motore XSLT e foglio di stile ministeriale
 
 Deciso il 2026-12-23. Riguarda `crates/core/src/render.rs`. Il tetto alla memoria, del 2026-12-24, è in
-`crates/core/src/renderer.rs`.
+`crates/core/src/renderer.rs` e `crates/core/src/region.rs`.
 
 ## Decisione
 
@@ -167,8 +167,9 @@ Un foglio che raddoppia un testo a ogni passo arriva a oltre 6 GB in 5 secondi, 
 14.000 `xsl:attribute-set` che ne usano un altro di 300 attributi arriva a 2,4 GB già alla compilazione, prima che un modello
 venga eseguito. Per `View::Custom` e all'importazione valgono quindi:
 
-- **256 MiB di memoria** per tutto ciò che si fa con il foglio, compilazione compresa, e **64 MiB di pagina**. Oltre:
-  «Il foglio di stile produce un documento troppo grande.» La pulizia ha poi i suoi limiti, più bassi;
+- **256 MiB di memoria, più una quota per la fattura** (sotto), per tutto ciò che si fa: richiesta, fattura, compilazione,
+  trasformazione, pagina; e **64 MiB di pagina**. Oltre: «Il foglio di stile produce un documento troppo grande.» La pulizia
+  ha poi i suoi limiti, più bassi;
 - **20 secondi**, compilazione compresa. Oltre: «Il foglio di stile impiega troppo tempo.»
 
 **Scelta: il foglio si applica in un processo figlio, che è lo stesso eseguibile riavviato.** Alternative, nell'ordine in cui
@@ -187,44 +188,73 @@ Come funziona:
   sullo standard output e finisce, senza aprire finestre, registro o archivio. Non c'è un secondo programma da distribuire o
   da trovare, e nessun dato passa dagli argomenti o dal disco.
 - L'importazione usa lo stesso processo con una richiesta di sola verifica: il foglio non viene mai compilato nell'app.
-- Il limite non usa `setrlimit` né i Job Object di Windows, diversi su ogni sistema: lo tiene `CappedAllocator`, l'allocatore
-  globale dei due eseguibili. Conta solo nel processo figlio, da quando ha letto le dimensioni della richiesta; negli altri
-  legge un indicatore e passa la richiesta al sistema. La richiesta di troppo non viene servita: il thread resta fermo e un
-  altro thread chiude il processo entro 5 ms. Un figlio senza `CappedAllocator` si rifiuta di lavorare.
-- **Anche la fattura conta**, ma ha una quota sua, che si aggiunge ai 256 MiB: 8 volte la sua dimensione, al più 400 MiB. Il
-  massimo è quindi 656 MiB più lo stack (256 MiB, non contato), sotto 1 GB. Con una fattura normale la quota è di pochi kB.
-  Il foglio può usare la parte che la fattura non occupa.
+- Il limite non usa `setrlimit` né i Job Object di Windows, diversi su ogni sistema. Il figlio, letta la dimensione della
+  richiesta, prende dal sistema **un solo blocco di memoria di dimensione fissa**, e da lì in poi `CappedAllocator`,
+  l'allocatore globale dei due eseguibili, soddisfa ogni richiesta dentro il blocco. Quella che non ci sta non viene servita:
+  il thread resta fermo e un altro thread chiude il processo entro 5 ms. Un figlio senza `CappedAllocator` si rifiuta di
+  lavorare. Negli altri processi l'allocatore legge un numero che resta zero e passa la richiesta al sistema.
 - Il figlio finisce da sé 1 secondo dopo la scadenza, anche se il motore è fermo in un'operazione che non la controlla, e
   quando si chiude il suo standard input, cioè appena finisce chi lo ha avviato.
 - Chi lo ha avviato non si fida: legge al più 64 MiB, dopo altri 2 secondi lo chiude, e lo chiude comunque a risposta ricevuta.
   Se il figlio cade, `render` dà «errore interno del motore XSLT» e il programma prosegue.
-- Lavorano al più 2 figli alla volta per processo. Gli altri aspettano il turno, e la scadenza parte quando comincia il loro.
+- Lavorano al più 2 figli alla volta per processo. Gli altri aspettano il turno, al più 20 secondi: poi «Il foglio di stile
+  impiega troppo tempo.» La scadenza del lavoro parte quando comincia il turno.
+- `render_unless` rinuncia quando chi ha chiesto la pagina non la vuole più, sia in attesa sia al lavoro. L'app lo usa per
+  l'anteprima: una richiesta nuova fa rinunciare alla precedente. Le richieste le numera l'interfaccia, perché i comandi non
+  arrivano ai thread nell'ordine in cui sono stati chiamati. Stampa ed esportazione non rinunciano.
 - Un programma che non chiama `start_renderer_if_asked` non può usare fogli importati: `render` e l'importazione danno
   errore. Solo con la feature `testing` di `invoice-core`, che nessun programma distribuito ha, il lavoro si fa nel processo
   del chiamante, con il tempo e la dimensione della pagina limitati ma non la memoria: serve alle prove, che non hanno un
   `main` proprio.
 - Le viste proprie restano nel processo del chiamante, senza limite di memoria.
 
-Misure su Linux, eseguibili ottimizzati, memoria residente massima del figlio (il chiamante resta sotto 10 MB, salvo la fattura):
+### Quanto può occupare il figlio
+
+| Parte | Al più |
+|---|---|
+| blocco: 256 MiB, più 8 volte la fattura fino a 400 MiB | 656 MiB |
+| stack del motore, per i fogli importati | 64 MiB |
+| **totale** | **720 MiB (755 MB)** |
+| avvio del processo: codice, librerie, stack dei thread che aspettano (misurato, non limitato) | 8 MB `invoice`, 42 MB `invoice-app` |
+
+I 720 MiB valgono **per costruzione**: intestazioni, arrotondamenti e spazi vuoti tra i blocchi stanno dentro il blocco, quindi
+un foglio che spreca memoria finisce prima, non occupa di più. Contare i byte richiesti, come nella prima versione, non
+bastava: un testo di 8 byte ne occupa 32, e lo stack non era contato. Un foglio di 29 kB con una fattura di 56 MB arrivava a
+1.185 MB. Contare i byte occupati non basta ancora, perché ogni allocatore di sistema tiene a modo suo la memoria libera tra
+due blocchi in uso.
+
+La quota della fattura non è riservata: il foglio può usare la parte che la fattura non occupa. Con una fattura normale è di
+pochi kB, e il limite è quello di 256 MiB; il totale resta comunque quello della tabella.
+
+Dentro il blocco lavora **`dlmalloc` 0.2.14** (MIT o Apache-2.0), l'allocatore che la libreria standard di Rust usa su
+WebAssembly. Le sue dipendenze erano già nel progetto. Le sue parti per i singoli sistemi non si usano: la memoria gliela dà
+il blocco. Scriverne uno nostro avrebbe voluto dire molto più codice `unsafe`.
+
+Misure su Linux, eseguibili ottimizzati, memoria residente massima del figlio:
 
 | Caso | Memoria | Esito |
 |---|---|---|
-| tre modi di raddoppiare un testo | 222–287 MB | troppo grande |
-| 14.000 `xsl:attribute-set`, 800 kB: uso e importazione | 213 MB | troppo grande, 1,8 s |
-| entità che diventa 800.000 elementi, 13 kB: uso e importazione | 227 MB | troppo grande, 0,4 s |
-| raddoppio con una fattura di 95 MB | 562 MB | troppo grande |
-| fattura di 50 MB di sole righe, foglio semplice | 382 MB | pagina |
-| fattura con un allegato di 95 MB | 191 MB | pagina |
+| tre modi di raddoppiare un testo | 236–268 MB | troppo grande |
+| 10.000 `xsl:attribute-set` con 200 kB di testo, 760 kB: uso e importazione | 266 MB | troppo grande |
+| entità che diventa 800.000 elementi, 13 kB: uso e importazione | 224 MB | troppo grande |
+| stack, testi brevi e testi lunghi insieme, fattura di 56 MB | 720 MB | troppo grande |
+| allegato di 99 MB su una riga, copiato dal foglio | 296 MB | pagina |
+| allegato di 95 MB in righe di 76 caratteri | 381 MB | pagina |
+| fattura di 55 MB di sole righe | 447 MB | pagina |
 
-Un processo in più costa circa 2 ms per `invoice` e 25 ms per `invoice-app` (che carica le librerie di WebKit), per ogni
+Le fatture più grandi accettate restano quindi quelle ammesse alla lettura: 100 MB e 4.000.000 di elementi. Lo stack più
+piccolo non toglie nulla ai fogli onesti: una ricorsione si ferma prima per il limite di profondità del motore (3.000), con
+13 MB occupati in tutto.
+
+Un processo in più costa circa 2 ms per `invoice` e 22 ms per `invoice-app` (che carica le librerie di WebKit), per ogni
 fattura mostrata o stampata con un foglio importato.
 
 Limiti che restano:
 
-- un file di milioni di elementi vuoti (provato: 3,8 milioni in 15 MB) supera la quota della fattura e dà «troppo grande»
-  anche con un foglio onesto. Nessuna fattura vera è fatta così;
-- una richiesta non più necessaria, per esempio l'anteprima di una fattura che non è più scelta, non si annulla: tiene il suo
-  turno fino alla fine, al più 23 secondi. Con un foglio lentissimo le successive aspettano;
+- un file di milioni di elementi vuoti in pochi MB può superare il blocco anche con un foglio onesto. Nessuna fattura vera è
+  fatta così;
+- due figli insieme possono occupare il doppio: il limite è di ciascun processo;
+- su Windows il blocco si prenota per intero nella memoria virtuale, anche se ne viene occupata solo la parte usata;
 - su Windows e macOS il riavvio dell'eseguibile non è stato provato.
 
 Le prove sono in `crates/core/tests/renderer.rs`, che ha un `main` proprio: così è un eseguibile che ospita il motore come gli

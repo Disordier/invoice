@@ -224,7 +224,7 @@ export interface Api {
   months(filter: Filter): Promise<MonthCount[]>;
   facets(kind: FacetKind, filter: Filter, search?: string): Promise<Facet[]>;
   setFlag(hash: string, flagged: boolean): Promise<void>;
-  /** The HTML is only to be shown in an `<iframe sandbox="" srcdoc>`. */
+  /** The HTML is only to be shown in an `<iframe sandbox="" srcdoc>`. Another question ends this one. */
   renderInvoice(id: InvoiceId, view: ViewRef): Promise<string>;
   signatures(hash: string): Promise<Signatures>;
   attachments(id: InvoiceId): Promise<Attachment[]>;

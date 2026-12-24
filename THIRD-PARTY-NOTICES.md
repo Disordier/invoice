@@ -1,6 +1,6 @@
 # Licenze di terze parti
 <!-- Generato da tools/third-party-notices.py: non modificare a mano. -->
-<!-- inputs: d38194754413f4ebc31dc0d9e33cb9e4be4437fb01cfc66479c49466d6c1aed8 -->
+<!-- inputs: 6a0745d916a58a30d067119daa9c92568884ef72e414e8842349ebf68ea76e4a -->
 
 Componenti di altri autori contenuti nell'applicazione e nel programma a riga di comando, con le loro licenze.
 
@@ -10,7 +10,7 @@ Copyright (c) 2026 invoice contributors. A scelta, sotto licenza MIT oppure Apac
 
 ## Componenti Rust
 
-424 crate, collegati nei programmi su almeno uno dei sistemi. Per ciascuno: nome, versione, licenza dichiarata e avvisi di copyright (dove il pacchetto non ne riporta, gli autori dichiarati). I sorgenti di ogni crate sono su `https://crates.io/crates/<nome>/<versione>`.
+425 crate, collegati nei programmi su almeno uno dei sistemi. Per ciascuno: nome, versione, licenza dichiarata e avvisi di copyright (dove il pacchetto non ne riporta, gli autori dichiarati). I sorgenti di ogni crate sono su `https://crates.io/crates/<nome>/<versione>`.
 
 - **adler2 2.0.1** (0BSD OR MIT OR Apache-2.0). Copyright (C) Jonas Schievink <jonasschievink@gmail.com>
 - **aes 0.9.4** (MIT OR Apache-2.0). Copyright (c) 2018-2024 The RustCrypto Project Developers; Copyright (c) 2018 Artyom Pavlov
@@ -108,6 +108,7 @@ Copyright (c) 2026 invoice contributors. A scelta, sotto licenza MIT oppure Apac
 - **dirs-sys 0.5.0** (MIT OR Apache-2.0). Copyright (c) 2018-2019 dirs-rs contributors
 - **dispatch2 0.3.1** (Zlib OR Apache-2.0 OR MIT). autori: Mads Marquart <mads@marquart.dk>, Mary <mary@mary.zone>
 - **displaydoc 0.2.7** (MIT OR Apache-2.0). autori: Jane Lusby <jlusby@yaah.dev>
+- **dlmalloc 0.2.14** (MIT/Apache-2.0). Copyright (c) 2014 Alex Crichton
 - **dlopen2 0.8.2** (MIT). autori: Szymon Wieloch <szymon.wieloch@gmail.com>, Ahmed Masud <ahmed.masud@saf.ai>, OpenByte <development.openbyte@gmail.com>
 - **dlopen2_derive 0.4.3** (MIT). autori: Szymon Wieloch <szymon.wieloch@gmail.com>, OpenByte <development.openbyte@gmail.com>
 - **dom_query 0.30.1** (MIT). Copyright (c) 2023 Mykola Humanov

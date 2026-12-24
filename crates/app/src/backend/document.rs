@@ -1,12 +1,13 @@
 //! What is shown of one invoice: its page, its signatures and its attachments.
 
 use std::path::Path;
+use std::sync::atomic::Ordering;
 
 use chrono::{DateTime, SecondsFormat, Utc};
 use invoice_core::{
-    InspectedAttachment, Integrity, SIGNATURE_NOTES, SignatureInfo, SignatureKind, TimestampInfo,
-    Unavailable, View, each_attachment, inspect_attachments, is_control_or_bidi,
-    read_attachment_within, render, unwrap_file, verify, write_new_file,
+    InspectedAttachment, Integrity, RenderError, SIGNATURE_NOTES, SignatureInfo, SignatureKind,
+    TimestampInfo, Unavailable, View, each_attachment, inspect_attachments, is_control_or_bidi,
+    read_attachment_within, render, render_unless, unwrap_file, verify, write_new_file,
 };
 
 use super::content::{Content, Kind, Refusal, examine};
@@ -45,9 +46,30 @@ impl Backend {
     /// The page of an invoice, only to be shown in a frame without scripts. No
     /// lock is held during the transformation, which can take seconds.
     pub fn render_invoice(&self, id: &InvoiceId, view: &ViewRef) -> Result<String, AppError> {
+        self.page_unless(id, view, &|| false)
+    }
+
+    /// The same page, for the interface, which shows only the last one that it
+    /// asked for: this gives up as soon as there is a request with a higher
+    /// number. The interface numbers them because the commands do not arrive here
+    /// in the order in which they were called.
+    pub fn preview(&self, asked: u64, id: &InvoiceId, view: &ViewRef) -> Result<String, AppError> {
+        self.previews.fetch_max(asked, Ordering::Relaxed);
+        self.page_unless(id, view, &|| self.previews.load(Ordering::Relaxed) > asked)
+    }
+
+    fn page_unless(
+        &self,
+        id: &InvoiceId,
+        view: &ViewRef,
+        cancelled: &(dyn Fn() -> bool + Sync),
+    ) -> Result<String, AppError> {
+        if cancelled() {
+            return Err(RenderError::Cancelled.into());
+        }
         let view = self.view(view)?;
         let xml = self.xml(&id.hash)?;
-        let page = render(&xml, Some(id.body), &view)?;
+        let page = render_unless(&xml, Some(id.body), &view, cancelled)?;
         Ok(with_prologue(&page))
     }
 

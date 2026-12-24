@@ -87,6 +87,10 @@ function attachmentFrom(answer: ArrayBuffer): AttachmentData {
   return { name, mime, bytes: message.slice(end + 1) };
 }
 
+// The number of the last preview asked: the backend gives up the ones before. From
+// the clock, so that it still grows if the interface is loaded again.
+let previews = Date.now();
+
 const tauri: Api = {
   pickFolder: async (title = 'Scegli la cartella delle fatture') => {
     return (await checked('dialog', open({ directory: true, title }))) ?? undefined;
@@ -112,7 +116,7 @@ const tauri: Api = {
   months: (filter) => call('months', { filter }),
   facets: (kind, filter, search) => call('facets', { kind, filter, search }),
   setFlag: (hash, flagged) => call('set_flag', { hash, flagged }),
-  renderInvoice: (id, view) => call('render_invoice', { id, view }),
+  renderInvoice: (id, view) => call('render_invoice', { id, view, asked: ++previews }),
   signatures: (hash) => call('signatures', { hash }),
   attachments: (id) => call('attachments', { id }),
   attachmentData: async (id, index) => attachmentFrom(await call('attachment_data', { id, index })),

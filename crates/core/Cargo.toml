@@ -16,6 +16,8 @@ chrono = { version = "0.4.46", default-features = false, features = ["std"] }
 cms = "0.2.3"
 der = { version = "0.7.10", features = ["oid"] }
 encoding_rs = "0.8.44"
+# The memory of a stylesheet of the user, see docs/decisions/xslt-engine.md.
+dlmalloc = { version = "0.2.14", default-features = false }
 etcetera = "0.11.0"
 html5ever = "0.40.1"
 # The keychain of the system, see docs/decisions/email-e-pec.md.

@@ -27,8 +27,8 @@ const UNESCAPED_OUTPUT: &str = "disable-output-escaping";
 /// Recursive templates run on a thread of their own, so that their depth does
 /// not depend on the caller's stack.
 const STACK: usize = 256 << 20;
-/// Past this the engine stops with an error instead of overflowing.
-const STACK_LIMIT: usize = STACK / 8 * 7;
+/// For a stylesheet of the user: it counts in the memory of a renderer.
+pub(crate) const USER_STACK: usize = 64 << 20;
 /// Far above any real invoice; stops a custom stylesheet that never ends. The
 /// cleaning of its page has what is left of it.
 pub(crate) const TIMEOUT: Duration = Duration::from_secs(20);
@@ -77,6 +77,9 @@ pub enum RenderError {
     /// [`start_renderer_if_asked`](crate::start_renderer_if_asked).
     #[error("Questo programma non può usare fogli di stile importati.")]
     Unavailable,
+    /// See [`render_unless`].
+    #[error("La pagina richiesta non serve più.")]
+    Cancelled,
     #[error(transparent)]
     Parse(#[from] ParseError),
 }
@@ -95,20 +98,34 @@ pub enum RenderError {
 /// the executable must have called
 /// [`start_renderer_if_asked`](crate::start_renderer_if_asked).
 pub fn render(xml: &[u8], body_index: Option<u32>, view: &View) -> Result<String, RenderError> {
+    render_unless(xml, body_index, view, &|| false)
+}
+
+/// As [`render`], but gives up when `cancelled` says so, which with a
+/// [`View::Custom`] is asked several times a second: while it waits because
+/// others are at work, and while the stylesheet runs.
+pub fn render_unless(
+    xml: &[u8],
+    body_index: Option<u32>,
+    view: &View,
+    cancelled: &(dyn Fn() -> bool + Sync),
+) -> Result<String, RenderError> {
     let xml = match body_index {
         Some(index) => extract_body(xml, index)?,
         None => to_utf8(xml)?,
     };
     let own = |stylesheet: &str| {
         let deadline = Instant::now() + TIMEOUT;
-        on_engine_thread(|| transform(&xml, stylesheet.as_bytes(), deadline))
+        on_thread(STACK, || {
+            transform(&xml, stylesheet.as_bytes(), deadline, STACK)
+        })
     };
     match view {
         View::Semplificata => own(SEMPLIFICATA),
         View::Completa => own(COMPLETA),
         View::Custom(text) => {
-            let (page, deadline) = renderer::apply(&xml, text.as_bytes())?;
-            on_engine_thread(|| sanitize(&page, deadline).map_err(unfit))
+            let (page, deadline) = renderer::apply(&xml, text.as_bytes(), cancelled)?;
+            on_thread(STACK, || sanitize(&page, deadline).map_err(unfit))
         }
     }
 }
@@ -169,13 +186,14 @@ pub(crate) fn check(xsl: &[u8]) -> Result<(), RenderError> {
     compile(xsl, &mut NamePool::new(), &ResourceLoader::none()).map(|_| ())
 }
 
-pub(crate) fn on_engine_thread<T: Send>(
+pub(crate) fn on_thread<T: Send>(
+    stack: usize,
     work: impl FnOnce() -> Result<T, RenderError> + Send,
 ) -> Result<T, RenderError> {
     std::thread::scope(|scope| {
         std::thread::Builder::new()
             .name("xslt".into())
-            .stack_size(STACK)
+            .stack_size(stack)
             .spawn_scoped(scope, work)
             .map_err(|_| engine_error())?
             .join()
@@ -188,7 +206,13 @@ pub(crate) fn engine_error() -> RenderError {
     RenderError::Transform("errore interno del motore XSLT".into())
 }
 
-pub(crate) fn transform(xml: &[u8], xsl: &[u8], deadline: Instant) -> Result<String, RenderError> {
+/// The page, made on a thread with `stack` bytes of stack.
+pub(crate) fn transform(
+    xml: &[u8],
+    xsl: &[u8],
+    deadline: Instant,
+    stack: usize,
+) -> Result<String, RenderError> {
     // The engine's own messages are in English and may quote the invoice.
     let failed =
         || RenderError::Transform("il foglio di stile non è applicabile a questa fattura".into());
@@ -200,7 +224,8 @@ pub(crate) fn transform(xml: &[u8], xsl: &[u8], deadline: Instant) -> Result<Str
     let source = parse(xml, names, &options).map_err(|_| failed())?;
     let limits = Limits {
         timeout: Some(deadline.saturating_duration_since(Instant::now())),
-        stack: Some(STACK_LIMIT),
+        // Past this the engine stops with an error instead of overflowing.
+        stack: Some(stack / 8 * 7),
         ..Limits::default()
     };
     let result = Transform::run(
@@ -332,6 +357,7 @@ mod tests {
                     &to_utf8(invoice).unwrap(),
                     sheet.as_bytes(),
                     Instant::now() + TIMEOUT,
+                    STACK,
                 )
                 .unwrap();
                 let clean = render(invoice, None, &View::Custom(sheet.into())).unwrap();

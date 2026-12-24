@@ -104,7 +104,8 @@ impl From<RenderError> for AppError {
             RenderError::Transform(_)
             | RenderError::TooLarge
             | RenderError::TooSlow
-            | RenderError::Unavailable => "trasformazione",
+            | RenderError::Unavailable
+            | RenderError::Cancelled => "trasformazione",
             RenderError::Parse(_) => "fattura",
         };
         AppError::new(code, sentence(&error))

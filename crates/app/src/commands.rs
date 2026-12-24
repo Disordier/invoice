@@ -85,8 +85,13 @@ pub fn set_flag(backend: State<'_, Backend>, hash: &str, flagged: bool) -> Resul
 }
 
 #[tauri::command]
-pub async fn render_invoice(app: AppHandle, id: InvoiceId, view: ViewRef) -> Result<String> {
-    apart(app, move |backend| backend.render_invoice(&id, &view)).await
+pub async fn render_invoice(
+    app: AppHandle,
+    id: InvoiceId,
+    view: ViewRef,
+    asked: u64,
+) -> Result<String> {
+    apart(app, move |backend| backend.preview(asked, &id, &view)).await
 }
 
 #[tauri::command]

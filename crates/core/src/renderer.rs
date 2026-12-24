@@ -7,28 +7,33 @@
 //! again, so that there is nothing more to distribute or to find: see
 //! [`start_renderer_if_asked`] and `docs/decisions/xslt-engine.md`.
 
-use std::alloc::{GlobalAlloc, Layout, System};
 use std::ffi::OsStr;
 use std::io::{self, Read, Write};
 use std::path::PathBuf;
 use std::process::{Child, ChildStdin, Command, Stdio, exit};
-use std::sync::atomic::{AtomicBool, AtomicIsize, Ordering};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Condvar, Mutex, PoisonError, mpsc};
 use std::thread::{Builder, sleep};
 use std::time::{Duration, Instant};
 
-use crate::render::{RenderError, TIMEOUT, check, engine_error, on_engine_thread, transform};
+use crate::region;
+use crate::render::{RenderError, TIMEOUT, USER_STACK, check, engine_error, on_thread, transform};
 
 /// The only argument of the executable when it is started as a renderer.
 const ARGUMENT: &str = "--invoice-renderer";
 
-/// What a renderer may allocate from its start: also to compile the stylesheet,
-/// which can grow as much as when it runs.
+/// The memory of a renderer, for all that it does: request, invoice, stylesheet,
+/// transformation and page. See [`region`].
 const MEMORY: usize = 256 << 20;
-/// What it may allocate beyond that to hold the invoice: so many times its size,
-/// up to a maximum. With this, [`MEMORY`] and the stack it stays under 1 GB.
+/// What is added to it for the invoice: so many times its size, up to a maximum.
+/// It is not kept apart: a stylesheet can use what the invoice leaves of it.
 const MEMORY_FOR_INVOICE: usize = 8;
 const MAX_FOR_INVOICE: usize = 400 << 20;
+
+/// The most that a renderer can occupy, but for the few MB of any process: its
+/// code, and the stacks of the threads that only wait.
+const MOST: usize = MEMORY + MAX_FOR_INVOICE + USER_STACK;
+const _: () = assert!(MOST <= 720 << 20);
 
 /// The largest page taken from the stylesheet of others, before it is cleaned.
 const MAX_PAGE: usize = 64 << 20;
@@ -46,6 +51,12 @@ const MAX_RENDERERS: usize = 2;
 /// itself, without limits on memory. Only the tests may: most have a `main` that
 /// is not theirs. No program is built with this feature.
 const IN_PROCESS: bool = cfg!(feature = "testing");
+// The tests cannot see what a build without the feature does: it does not
+// compile if it would work in process.
+const _: () = assert!(cfg!(feature = "testing") || !IN_PROCESS);
+
+/// How often a wait looks whether it is still wanted.
+const LOOK: Duration = Duration::from_millis(50);
 
 /// Exit codes of a renderer that ends without answering.
 const FAILED: i32 = 1;
@@ -63,81 +74,6 @@ const TRANSFORM_ERROR: u8 = b'T';
 
 /// Whether this executable can be started as a renderer.
 static AVAILABLE: AtomicBool = AtomicBool::new(false);
-/// Only ever set in a renderer.
-static CAPPED: AtomicBool = AtomicBool::new(false);
-static LEFT: AtomicIsize = AtomicIsize::new(0);
-static EXCEEDED: AtomicBool = AtomicBool::new(false);
-
-/// The allocator of the system, which in a renderer also counts. Elsewhere it
-/// only reads a flag.
-///
-/// An executable that calls [`start_renderer_if_asked`] must have it as its
-/// `#[global_allocator]`: a renderer without it refuses to work.
-pub struct CappedAllocator;
-
-impl CappedAllocator {
-    #[inline]
-    fn take(size: usize) {
-        if CAPPED.load(Ordering::Relaxed) {
-            count(size);
-        }
-    }
-
-    #[inline]
-    fn give(size: usize) {
-        if CAPPED.load(Ordering::Relaxed) {
-            LEFT.fetch_add(size as isize, Ordering::Relaxed);
-        }
-    }
-}
-
-/// Takes `size` bytes from what is left. The thread that asks for too much gets
-/// no answer: it stays here until [`watch`] ends the process.
-#[cold]
-fn count(size: usize) {
-    // A `Layout` never exceeds `isize::MAX`.
-    let size = size as isize;
-    let left = LEFT.fetch_sub(size, Ordering::Relaxed);
-    // The others go on, or the process could not end in order.
-    if left < size && !EXCEEDED.swap(true, Ordering::Relaxed) {
-        loop {
-            sleep(Duration::from_secs(1));
-        }
-    }
-}
-
-// SAFETY: every call goes to `System` with the arguments received, and gives
-// back its result. What is added neither allocates nor unwinds.
-unsafe impl GlobalAlloc for CappedAllocator {
-    unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
-        Self::take(layout.size());
-        // SAFETY: the caller keeps the contract of `alloc`.
-        unsafe { System.alloc(layout) }
-    }
-
-    unsafe fn alloc_zeroed(&self, layout: Layout) -> *mut u8 {
-        Self::take(layout.size());
-        // SAFETY: the caller keeps the contract of `alloc_zeroed`.
-        unsafe { System.alloc_zeroed(layout) }
-    }
-
-    unsafe fn dealloc(&self, block: *mut u8, layout: Layout) {
-        // SAFETY: `block` came from `System`, with this layout.
-        unsafe { System.dealloc(block, layout) }
-        Self::give(layout.size());
-    }
-
-    unsafe fn realloc(&self, block: *mut u8, layout: Layout, size: usize) -> *mut u8 {
-        // Both blocks may exist for a while.
-        Self::take(size);
-        // SAFETY: `block` came from `System`, with this layout; the caller keeps
-        // the rest of the contract of `realloc`.
-        let moved = unsafe { System.realloc(block, layout, size) };
-        Self::give(layout.size());
-        moved
-    }
-}
-
 /// To be called first in the `main` of an executable that renders with
 /// [`View::Custom`](crate::View::Custom) or imports stylesheets, before anything
 /// reads the arguments.
@@ -146,7 +82,7 @@ unsafe impl GlobalAlloc for CappedAllocator {
 /// process this function does the work and does not return. In the others it
 /// returns at once, and from then on such processes are used. Without this call
 /// those operations fail with [`RenderError::Unavailable`]. See also
-/// [`CappedAllocator`].
+/// [`CappedAllocator`](crate::CappedAllocator).
 pub fn start_renderer_if_asked() {
     let mut arguments = std::env::args_os().skip(1);
     if arguments.next().as_deref() == Some(OsStr::new(ARGUMENT)) && arguments.next().is_none() {
@@ -157,42 +93,59 @@ pub fn start_renderer_if_asked() {
     AVAILABLE.store(true, Ordering::Relaxed);
 }
 
+/// Whether the result is not wanted any more.
+pub(crate) type Cancelled<'a> = &'a (dyn Fn() -> bool + Sync);
+
 /// The page of the invoice `xml` made with `xsl`, not cleaned, and the time by
 /// which the whole work is to be done.
-pub(crate) fn apply(xml: &[u8], xsl: &[u8]) -> Result<(String, Instant), RenderError> {
-    perform(Request {
-        xml: Some(xml),
-        xsl,
-        time: TIMEOUT,
-    })
+pub(crate) fn apply(
+    xml: &[u8],
+    xsl: &[u8],
+    cancelled: Cancelled,
+) -> Result<(String, Instant), RenderError> {
+    let xml = Some(xml);
+    let time = TIMEOUT;
+    let available = AVAILABLE.load(Ordering::Relaxed);
+    perform(Request { xml, xsl, time }, available, IN_PROCESS, cancelled)
 }
 
 /// Checks that `xsl` can be used, without running it.
 pub(crate) fn validate(xsl: &[u8]) -> Result<(), RenderError> {
-    perform(Request {
+    let request = Request {
         xml: None,
         xsl,
         time: TIMEOUT,
-    })
-    .map(|_| ())
+    };
+    let available = AVAILABLE.load(Ordering::Relaxed);
+    perform(request, available, IN_PROCESS, &|| false).map(|_| ())
 }
 
-fn perform(request: Request) -> Result<(String, Instant), RenderError> {
-    if !AVAILABLE.load(Ordering::Relaxed) {
-        let deadline = Instant::now() + request.time;
-        return in_process(IN_PROCESS, &request, deadline).map(|page| (page, deadline));
+fn perform(
+    request: Request,
+    available: bool,
+    in_process: bool,
+    cancelled: Cancelled,
+) -> Result<(String, Instant), RenderError> {
+    if available {
+        let program = executable().map_err(|_| engine_error())?;
+        return in_turn(Command::new(program), request, cancelled);
     }
-    let _turn = Turn::wait();
-    let deadline = Instant::now() + request.time;
-    let command = Command::new(executable().map_err(|_| engine_error())?);
-    ask(command, request).map(|page| (page, deadline))
-}
-
-fn in_process(allowed: bool, request: &Request, deadline: Instant) -> Result<String, RenderError> {
-    if !allowed {
+    if !in_process {
         return Err(RenderError::Unavailable);
     }
-    request.work(deadline)
+    let deadline = Instant::now() + request.time;
+    request.work(deadline).map(|page| (page, deadline))
+}
+
+/// Has the program of `command` do the work, as soon as it may.
+fn in_turn(
+    command: Command,
+    request: Request,
+    cancelled: Cancelled,
+) -> Result<(String, Instant), RenderError> {
+    let _turn = Turn::wait(request.time, cancelled)?;
+    let deadline = Instant::now() + request.time;
+    ask(command, request, cancelled).map(|page| (page, deadline))
 }
 
 /// What a renderer is asked. It is sent as a byte, three numbers of 64 bits (the
@@ -225,8 +178,8 @@ impl Request<'_> {
 
     /// The page, or nothing if there is no invoice.
     fn work(&self, deadline: Instant) -> Result<String, RenderError> {
-        let result = on_engine_thread(|| match self.xml {
-            Some(xml) => transform(xml, self.xsl, deadline),
+        let result = on_thread(USER_STACK, || match self.xml {
+            Some(xml) => transform(xml, self.xsl, deadline, USER_STACK),
             None => check(self.xsl).map(|()| String::new()),
         });
         // The engine does not say why it stopped.
@@ -249,13 +202,27 @@ static AT_WORK: Mutex<usize> = Mutex::new(0);
 static ENDED: Condvar = Condvar::new();
 
 impl Turn {
-    fn wait() -> Turn {
-        let at_work = AT_WORK.lock().unwrap_or_else(PoisonError::into_inner);
-        let mut at_work = ENDED
-            .wait_while(at_work, |at_work| *at_work >= MAX_RENDERERS)
-            .unwrap_or_else(PoisonError::into_inner);
-        *at_work += 1;
-        Turn
+    /// Not longer than `most`, which each of those at work has too: the queue
+    /// cannot grow without end.
+    fn wait(most: Duration, cancelled: Cancelled) -> Result<Turn, RenderError> {
+        let last = Instant::now() + most;
+        let mut at_work = AT_WORK.lock().unwrap_or_else(PoisonError::into_inner);
+        loop {
+            if cancelled() {
+                return Err(RenderError::Cancelled);
+            }
+            if *at_work < MAX_RENDERERS {
+                *at_work += 1;
+                return Ok(Turn);
+            }
+            if Instant::now() > last {
+                return Err(RenderError::TooSlow);
+            }
+            at_work = ENDED
+                .wait_timeout(at_work, LOOK)
+                .unwrap_or_else(PoisonError::into_inner)
+                .0;
+        }
     }
 }
 
@@ -299,7 +266,11 @@ impl Renderer {
 
 /// Has the program of `command`, started as a renderer, do the work. That it
 /// keeps to its limits is not taken for granted.
-fn ask(mut command: Command, request: Request) -> Result<String, RenderError> {
+fn ask(
+    mut command: Command,
+    request: Request,
+    cancelled: Cancelled,
+) -> Result<String, RenderError> {
     command
         .arg(ARGUMENT)
         .stdin(Stdio::piped())
@@ -338,11 +309,17 @@ fn ask(mut command: Command, request: Request) -> Result<String, RenderError> {
         Builder::new()
             .spawn_scoped(scope, move || sender.send(read_answer(output)))
             .map_err(|_| engine_error())?;
-        match answer.recv_timeout(last.saturating_duration_since(Instant::now())) {
-            Ok(Ok(result)) => result,
-            Ok(Err(_)) => Err(renderer.failure(last)),
-            Err(mpsc::RecvTimeoutError::Timeout) => Err(RenderError::TooSlow),
-            Err(mpsc::RecvTimeoutError::Disconnected) => Err(engine_error()),
+        loop {
+            return match answer.recv_timeout(LOOK) {
+                Ok(Ok(result)) => result,
+                Ok(Err(_)) => Err(renderer.failure(last)),
+                Err(mpsc::RecvTimeoutError::Disconnected) => Err(engine_error()),
+                Err(mpsc::RecvTimeoutError::Timeout) if cancelled() => Err(RenderError::Cancelled),
+                Err(mpsc::RecvTimeoutError::Timeout) if Instant::now() > last => {
+                    Err(RenderError::TooSlow)
+                }
+                Err(mpsc::RecvTimeoutError::Timeout) => continue,
+            };
         }
     })
 }
@@ -396,11 +373,11 @@ fn serve() -> io::Result<()> {
     let mut size = || usize::try_from(read_number(&mut numbers)?).map_err(io::Error::other);
     let (xsl_size, xml_size) = (size()?, size()?);
 
-    // From here on everything counts.
-    cap(MEMORY
-        + xml_size
-            .saturating_mul(MEMORY_FOR_INVOICE)
-            .min(MAX_FOR_INVOICE));
+    let for_invoice = xml_size.saturating_mul(MEMORY_FOR_INVOICE);
+    if !region::enclose(MEMORY + for_invoice.min(MAX_FOR_INVOICE)) {
+        // The executable may lack the allocator: better no page than no limit.
+        exit(FAILED);
+    }
     Builder::new().spawn(move || watch(deadline + HARD_STOP))?;
     let mut xsl = vec![0; xsl_size];
     input.read_exact(&mut xsl)?;
@@ -420,8 +397,10 @@ fn serve() -> io::Result<()> {
         Err(RenderError::Transform(why)) => (TRANSFORM_ERROR, why),
         Err(RenderError::TooLarge) => exit(TOO_LARGE),
         Err(RenderError::TooSlow) => exit(TOO_SLOW),
-        // Neither can come from here.
-        Err(RenderError::Parse(_) | RenderError::Unavailable) => exit(FAILED),
+        // None of these can come from here.
+        Err(RenderError::Parse(_) | RenderError::Unavailable | RenderError::Cancelled) => {
+            exit(FAILED)
+        }
     };
     let mut output = io::stdout().lock();
     output.write_all(&[kind])?;
@@ -433,7 +412,7 @@ fn serve() -> io::Result<()> {
 /// Ends the process when it exceeds its memory, or at `last`.
 fn watch(last: Instant) {
     loop {
-        if EXCEEDED.load(Ordering::Relaxed) {
+        if region::exceeded() {
             exit(TOO_LARGE);
         }
         if Instant::now() > last {
@@ -450,19 +429,6 @@ fn end_with_the_host() {
     exit(FAILED);
 }
 
-/// From here on the memory counts, up to `limit` bytes.
-fn cap(limit: usize) {
-    LEFT.store(limit as isize, Ordering::Relaxed);
-    CAPPED.store(true, Ordering::Relaxed);
-    let probe = std::hint::black_box(vec![0u8; 64]);
-    let counted = LEFT.load(Ordering::Relaxed) != limit as isize;
-    drop(probe);
-    if !counted {
-        // The executable lacks the allocator: better no page than no limit.
-        exit(FAILED);
-    }
-}
-
 /// The side of the host, for the tests of this and of the other crates: with any
 /// program as the renderer, and any time.
 #[cfg(feature = "testing")]
@@ -470,15 +436,17 @@ fn cap(limit: usize) {
 pub mod testing {
     use super::*;
 
-    /// The page made by the program of `command`, not cleaned.
+    /// The page made by the program of `command`, not cleaned. It takes its turn
+    /// with those of [`render`](crate::render()).
     pub fn render_by(
         command: Command,
         time: Duration,
         xml: &[u8],
         xsl: &[u8],
+        cancelled: &(dyn Fn() -> bool + Sync),
     ) -> Result<String, RenderError> {
         let xml = Some(xml);
-        ask(command, Request { xml, xsl, time })
+        in_turn(command, Request { xml, xsl, time }, cancelled).map(|(page, _)| page)
     }
 }
 
@@ -494,8 +462,7 @@ mod tests {
             xsl: b"<x/>",
             time: TIMEOUT,
         };
-        let deadline = Instant::now() + TIMEOUT;
-        let error = in_process(false, &request, deadline).unwrap_err();
+        let error = perform(request, false, false, &|| false).unwrap_err();
         assert!(matches!(error, RenderError::Unavailable));
     }
 }

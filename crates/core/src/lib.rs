@@ -19,6 +19,7 @@ mod model;
 mod msg;
 mod parse;
 pub mod pec;
+mod region;
 mod render;
 mod renderer;
 mod sanitize;
@@ -47,13 +48,16 @@ pub use model::{Container, DocFormat, InvoiceSummary, Party};
 pub use msg::msg_files_within;
 pub use msg::{email_files, msg_files};
 pub use parse::{ParseError, extract_body, parse_summaries};
+pub use region::CappedAllocator;
 #[doc(hidden)]
 pub use render::own_stylesheets;
-pub use render::{RenderError, View, page_content, render, stylesheet_text, validate_stylesheet};
+pub use render::{
+    RenderError, View, page_content, render, render_unless, stylesheet_text, validate_stylesheet,
+};
+pub use renderer::start_renderer_if_asked;
 #[cfg(feature = "testing")]
 #[doc(hidden)]
 pub use renderer::testing as renderer_testing;
-pub use renderer::{CappedAllocator, start_renderer_if_asked};
 pub use save::write_new_file;
 pub use scan::{ScanProgress, ScanReport, content_hash, is_invoice, scan, scan_until};
 pub use store::{CheckedStylesheet, MAX_STYLESHEET, Store, StoreError, StoredStylesheet};

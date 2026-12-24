@@ -269,6 +269,20 @@ fn dati_di_firma() {
     assert_eq!(signatures("ordinaria.xml"), none);
 }
 
+/// The interface shows only the last page asked for, in whatever order the
+/// requests arrive.
+#[test]
+fn un_anteprima_superata_non_si_fa() {
+    let lab = Lab::with_fixtures();
+    let app = open(&lab);
+    let id = id(&app, "ordinaria.xml");
+    let view = ViewRef::Semplificata;
+    assert!(app.backend.preview(2, &id, &view).is_ok());
+    let error = app.backend.preview(1, &id, &view).unwrap_err();
+    assert_eq!(error.message, "La pagina richiesta non serve più.");
+    assert!(app.backend.preview(3, &id, &view).is_ok());
+}
+
 /// A page that takes long must not stop the rest of the application.
 #[test]
 fn durante_una_trasformazione_lenta_il_resto_risponde() {

@@ -12,6 +12,7 @@ pub mod print;
 mod settings;
 
 use std::path::{Path, PathBuf};
+use std::sync::atomic::AtomicU64;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Instant;
 
@@ -42,6 +43,8 @@ pub struct Backend {
     pec: Arc<Pec>,
     bin: Box<dyn Bin>,
     printing: Mutex<Option<print::Pending>>,
+    /// The number of the last preview asked.
+    previews: AtomicU64,
 }
 
 /// What the backend uses of the computer, so that the tests can put other
@@ -104,6 +107,7 @@ impl Backend {
             pec,
             bin: world.bin,
             printing: Mutex::default(),
+            previews: AtomicU64::new(0),
         }
     }
 

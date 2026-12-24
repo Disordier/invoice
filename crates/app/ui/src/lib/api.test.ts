@@ -102,12 +102,21 @@ test('a command that the backend has is called', async () => {
     api.setSetting('zoom', '120'),
   ]);
   expect(invoke.mock.calls.slice(1)).toEqual([
-    ['render_invoice', { id, view }],
+    ['render_invoice', { id, view, asked: expect.any(Number) }],
     ['signatures', { hash: 'h' }],
     ['stylesheets', undefined],
     ['get_settings', undefined],
     ['set_setting', { key: 'zoom', value: '120' }],
   ]);
+});
+
+test('each preview has a higher number than the one before', async () => {
+  const id = { hash: 'h', body: 1 };
+  invoke.mockResolvedValue('');
+  for (let i = 0; i < 3; i++) await api.renderInvoice(id, { kind: 'completa' });
+  const numbers = invoke.mock.calls.map(([, args]) => (args as { asked: number }).asked);
+  expect(new Set(numbers).size).toBe(3);
+  expect(numbers).toEqual([...numbers].sort((a, b) => a - b));
 });
 
 test('the content of an attachment comes as bytes after a line of JSON', async () => {

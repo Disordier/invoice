@@ -16,7 +16,7 @@ fn by_the_application(template: &str) -> Result<String, RenderError> {
         r#"<xsl:stylesheet version="1.0" xmlns:xsl="http://www.w3.org/1999/XSL/Transform">{template}</xsl:stylesheet>"#
     );
     let time = Duration::from_secs(20);
-    render_by(command, time, b"<a>testo</a>", sheet.as_bytes())
+    render_by(command, time, b"<a>testo</a>", sheet.as_bytes(), &|| false)
 }
 
 #[test]

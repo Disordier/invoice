@@ -18,6 +18,7 @@ static ALLOCATOR: CappedAllocator = CappedAllocator;
 const INVOICE: &str = include_str!("fixtures/ordinaria.xml");
 const TOO_LARGE: &str = "Il foglio di stile produce un documento troppo grande.";
 
+const CANCELLED: &str = "La pagina richiesta non serve più.";
 const TOO_SLOW: &str = "Il foglio di stile impiega troppo tempo.";
 /// What this executable is to do instead of the tests, when they start it.
 const ROLE: &str = "RENDERER_TEST_ROLE";
@@ -45,9 +46,12 @@ fn main() {
         ),
         ("risposte_sbagliate", misbehaving::risposte_sbagliate),
         ("scadenze", misbehaving::scadenze),
+        ("attese_e_rinunce", misbehaving::attese_e_rinunce),
         // Last: they take memory in this process, whose peak is measured above.
         ("gli_altri_thread_non_contano", gli_altri_thread_non_contano),
         ("allegato_grande", allegato_grande),
+        ("fatture_grandi", fatture_grandi),
+        ("tutta_la_memoria_insieme", tutta_la_memoria_insieme),
     ] {
         test();
         println!("test {name} ... ok");
@@ -151,6 +155,92 @@ fn allegato_grande() {
     )
     .unwrap();
     assert!(html.contains(&format!("<p>{size}</p>")));
+}
+
+/// Of about 60 MB in lines of 76 characters, and of 40 MB of invoice lines.
+fn fatture_grandi() {
+    let lines = format!("{}\r\n", "A".repeat(76)).repeat(770_000);
+    let broken = INVOICE.replace("Y2lhbw==", &lines);
+    let (start, end) = ("<DettaglioLinee>", "</DettaglioLinee>");
+    let (before, rest) = INVOICE.split_once(start).unwrap();
+    let (line, after) = rest.split_once(end).unwrap();
+    let line = format!("{start}{line}{end}");
+    let many = format!("{before}{}{after}", line.repeat(40_000_000 / line.len()));
+    drop((lines, line));
+    for (name, xml) in [("attachment in lines", broken), ("many lines", many)] {
+        let peak = memory::watch_children();
+        let page = custom(&xml, r#"<p><xsl:value-of select="count(//*) > 10"/></p>"#);
+        let child = peak.finish();
+        println!("{name}, {} MB: {child} kB", xml.len() / 1_000_000);
+        assert!(page.unwrap().contains("<p>true</p>"), "{name}");
+        memory::assert_child_within_its_memory(child);
+    }
+}
+
+/// How deep the templates of the next test call each other: to just under what
+/// the engine is given of stack.
+const DEPTH: usize = if cfg!(debug_assertions) { 100 } else { 340 };
+
+/// A large invoice, and a stylesheet that takes at the same time all it can of
+/// the stack, of small blocks, which occupy more than they hold, and of large
+/// ones.
+fn tutta_la_memoria_insieme() {
+    let (start, end) = ("<Allegati>", "</Allegati>");
+    let (before, rest) = INVOICE.split_once(start).unwrap();
+    let (block, after) = rest.split_once(end).unwrap();
+    let attachment = |size| {
+        let block = block.replace("Y2lhbw==", &"QUJD".repeat(size));
+        format!("{start}{block}{end}")
+    };
+    let xml = format!(
+        "{before}{}{}{after}",
+        attachment(7_000_000),
+        attachment(6_990_000)
+    );
+    let strings: String = (0..400)
+        .map(|i| {
+            format!(r#"<xsl:variable name="s{i}" select="concat($s, substring($s, 2), '')"/>"#)
+        })
+        .collect();
+    let (open, close) = ("<b>".repeat(248), "</b>".repeat(248));
+    // How many rounds of short names, each with a node.
+    for rounds in [0, 6] {
+        let sheet = format!(
+            r#"<xsl:stylesheet version="1.0" xmlns:xsl="http://www.w3.org/1999/XSL/Transform"
+            xmlns:str="http://exslt.org/strings" exclude-result-prefixes="str">
+            <xsl:template match="/"><p>
+              <xsl:for-each select="(//*)[position() &lt;= {rounds}]"><xsl:variable name="a" select="position()"/>
+                <xsl:for-each select="//*"><xsl:variable name="b" select="position()"/><xsl:for-each select="//*">
+                  <xsl:call-template name="q"><xsl:with-param name="k"
+                    select="$a * 1000000 + $b * 10000 + position() * 100"/></xsl:call-template>
+                </xsl:for-each></xsl:for-each></xsl:for-each>
+              <xsl:apply-templates select="/*" mode="deep"><xsl:with-param name="n" select="0"/></xsl:apply-templates>x</p>
+            </xsl:template>
+            <xsl:template name="q"><xsl:param name="k"/><xsl:variable name="v"><xsl:for-each select="//*">
+              <xsl:element name="a{{$k + position()}}"/></xsl:for-each></xsl:variable></xsl:template>
+            <xsl:template match="/*" mode="deep"><xsl:param name="n"/>
+              <xsl:variable name="v">{open}
+              <xsl:apply-templates select="/*[$n &lt; {depth}]" mode="deep"><xsl:with-param name="n" select="$n + 1"/></xsl:apply-templates>
+              <xsl:apply-templates select="/*[$n = {depth}]" mode="rest"/>{close}</xsl:variable>x</xsl:template>
+            <xsl:template match="/*" mode="rest"><xsl:variable name="s" select="str:padding(1048576, 'x')"/>
+              {strings}<xsl:value-of select="string-length($s)"/></xsl:template>
+            </xsl:stylesheet>"#,
+            depth = DEPTH,
+        );
+        let peak = memory::watch_children();
+        let start = Instant::now();
+        let result = render(xml.as_bytes(), None, &View::Custom(sheet.into()));
+        let child = peak.finish();
+        println!(
+            "all together, {rounds} rounds: {:?}, {child} kB, {:?}",
+            start.elapsed(),
+            result
+                .as_ref()
+                .map(String::len)
+                .map_err(ToString::to_string)
+        );
+        memory::assert_child_within_its_memory(child);
+    }
 }
 
 /// Small files that become huge when they are compiled, before any of their
@@ -284,6 +374,7 @@ fn finisce_con_chi_lo_ha_avviato() {
 /// the real one.
 mod misbehaving {
     use std::io::{Write, stdout};
+    use std::sync::atomic::{AtomicBool, Ordering};
     use std::thread::sleep;
 
     use invoice_core::renderer_testing::render_by;
@@ -313,7 +404,9 @@ mod misbehaving {
         let mut command = Command::new(std::env::current_exe().unwrap());
         command.env(ROLE, role);
         let start = Instant::now();
-        let result = render_by(command, time, INVOICE.as_bytes(), sheet.as_bytes());
+        let result = render_by(command, time, INVOICE.as_bytes(), sheet.as_bytes(), &|| {
+            false
+        });
         (result, start.elapsed())
     }
 
@@ -329,6 +422,52 @@ mod misbehaving {
                 "{role}"
             );
         }
+    }
+
+    pub fn attese_e_rinunce() {
+        let command = || {
+            let mut command = Command::new(std::env::current_exe().unwrap());
+            command.env(ROLE, "mute");
+            command
+        };
+        let wanted = AtomicBool::new(true);
+        let long = Duration::from_secs(30);
+        let ask = |time, cancelled: &(dyn Fn() -> bool + Sync)| {
+            render_by(command(), time, INVOICE.as_bytes(), b"", cancelled)
+                .unwrap_err()
+                .to_string()
+        };
+        std::thread::scope(|scope| {
+            // Two that take all the turns until they are not wanted any more.
+            let at_work =
+                [0; 2].map(|_| scope.spawn(|| ask(long, &|| !wanted.load(Ordering::Relaxed))));
+            sleep(Duration::from_millis(500));
+
+            // Nobody waits longer than the work may last.
+            let start = Instant::now();
+            assert_eq!(ask(Duration::from_millis(300), &|| false), TOO_SLOW);
+            let time = start.elapsed();
+            assert!(time < Duration::from_secs(1), "{time:?}");
+
+            // Who is not wanted any more does not wait.
+            let start = Instant::now();
+            let cancelled = || start.elapsed() > Duration::from_millis(300);
+            assert_eq!(ask(long, &cancelled), CANCELLED);
+            let time = start.elapsed();
+            assert!(time < Duration::from_secs(1), "{time:?}");
+            assert!(at_work.iter().all(|one| !one.is_finished()));
+
+            // And it does not keep its renderer.
+            let start = Instant::now();
+            wanted.store(false, Ordering::Relaxed);
+            for one in at_work {
+                assert_eq!(one.join().unwrap(), CANCELLED);
+            }
+            let time = start.elapsed();
+            assert!(time < Duration::from_secs(1), "{time:?}");
+        });
+        assert!(memory::children(std::process::id()).is_empty());
+        custom(INVOICE, "<p>pagina</p>").unwrap();
     }
 
     pub fn scadenze() {
@@ -369,6 +508,8 @@ mod memory {
     use std::time::Duration;
 
     const GIGABYTE: u64 = 1_000_000;
+    /// What a renderer can take, 720 MiB, and room for what any process does.
+    const RENDERER: u64 = 850_000;
 
     pub struct Watch(Arc<AtomicBool>, JoinHandle<(u64, usize)>);
 
@@ -414,8 +555,12 @@ mod memory {
         let own = high_water_mark("self").unwrap();
         println!("peak of resident memory: {own} kB, renderer {child} kB");
         assert!(own < GIGABYTE, "{own} kB");
+        assert_child_within_its_memory(child);
+    }
+
+    pub fn assert_child_within_its_memory(child: u64) {
         // Also that there is a child, and that the measure is of its work.
-        assert!((10_000..GIGABYTE).contains(&child), "{child} kB");
+        assert!((10_000..RENDERER).contains(&child), "{child} kB");
     }
 
     /// One that has ended, but has not been waited for, does not count.
@@ -474,4 +619,6 @@ mod memory {
     }
 
     pub fn assert_under_a_gigabyte(_child: u64) {}
+
+    pub fn assert_child_within_its_memory(_child: u64) {}
 }
