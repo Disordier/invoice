@@ -1,6 +1,6 @@
 # Licenze di terze parti
 <!-- Generato da tools/third-party-notices.py: non modificare a mano. -->
-<!-- inputs: 6a0745d916a58a30d067119daa9c92568884ef72e414e8842349ebf68ea76e4a -->
+<!-- inputs: 7cc8af7ee511a642af049bebb73312ca8106e209818e4134f56ab56746546f6e -->
 
 Componenti di altri autori contenuti nell'applicazione e nel programma a riga di comando, con le loro licenze.
 
@@ -16,7 +16,7 @@ Copyright (c) 2026 invoice contributors. A scelta, sotto licenza MIT oppure Apac
 - **aes 0.9.4** (MIT OR Apache-2.0). Copyright (c) 2018-2024 The RustCrypto Project Developers; Copyright (c) 2018 Artyom Pavlov
 - **aho-corasick 1.1.5** (Unlicense OR MIT). Copyright (c) 2015 Andrew Gallant
 - **alloc-no-stdlib 3.0.0** (BSD-3-Clause). Copyright (c) 2016 Dropbox, Inc
-- **alloc-stdlib 0.3.0** (BSD-3-Clause). autori: Daniel Reiter Horn <danielrh@dropbox.com>
+- **alloc-stdlib 0.3.0** (BSD-3-Clause). Copyright (c) 2016 Dropbox, Inc
 - **anstream 1.0.1** (MIT OR Apache-2.0). Copyright Individual contributors; Copyright (c) Individual contributors
 - **anstyle 1.0.15** (MIT OR Apache-2.0). Copyright (c) Individual contributors
 - **anstyle-parse 1.0.1** (MIT OR Apache-2.0). Copyright (c) Individual contributors
@@ -176,7 +176,7 @@ Copyright (c) 2026 invoice contributors. A scelta, sotto licenza MIT oppure Apac
 - **hashbrown 0.12.3** (MIT OR Apache-2.0). Copyright (c) 2016 Amanieu d'Antras
 - **hashbrown 0.17.2** (MIT OR Apache-2.0). Copyright (c) 2016 Amanieu d'Antras
 - **hashify 0.3.2** (Apache-2.0 OR MIT). autori: Stalwart Labs <hello@stalw.art>
-- **hashlink 0.12.3** (MIT OR Apache-2.0). autori: vedi https://github.com/djc/hashlink
+- **hashlink 0.12.3** (MIT OR Apache-2.0). autori: vedi https://github.com/djc/hashlink; This work is derived in part from the `linked-hash-map` crate, Copyright (c) 2015 The Rust Project Developers
 - **heck 0.5.0** (MIT OR Apache-2.0). Copyright (c) 2015 The Rust Project Developers
 - **hex 0.4.3** (MIT OR Apache-2.0). Copyright (c) 2013-2014 The Rust Project Developers; Copyright (c) 2015-2020 The rust-hex Developers
 - **hkdf 0.13.0** (MIT OR Apache-2.0). Copyright (c) 2015-2018 Vlad Filippov; Copyright (c) 2018-2021 RustCrypto Developers
@@ -226,7 +226,7 @@ Copyright (c) 2026 invoice contributors. A scelta, sotto licenza MIT oppure Apac
 - **mime 0.3.18** (MIT OR Apache-2.0). Copyright (c) 2014 Sean McArthur
 - **miniz_oxide 0.8.9** (MIT OR Zlib OR Apache-2.0). Copyright 2013-2014 RAD Game Tools and Valve Software; Copyright 2010-2014 Rich Geldreich and Tenacious Software LLC; Copyright (c) 2017 Frommi; Copyright (c) 2017-2024 oyvindln; Copyright (c) 2020 Frommi
 - **miniz_oxide 0.9.1** (MIT OR Zlib OR Apache-2.0). Copyright 2013-2014 RAD Game Tools and Valve Software; Copyright 2010-2014 Rich Geldreich and Tenacious Software LLC; Copyright (c) 2017 Frommi; Copyright (c) 2017-2024 oyvindln; Copyright (c) 2020 Frommi
-- **muda 0.22.3** (Apache-2.0 OR MIT). Copyright (c) 2022-2022 Tauri Programme within The Commons Conservancy
+- **muda 0.22.3** (Apache-2.0 OR MIT). Copyright (c) 2022-2022 Tauri Programme within The Commons Conservancy; Copyright 2020-2022, The Tauri Programme in the Commons Conservancy
 - **multiversion_no_op 1.0.0** (Apache-2.0 OR MIT). Copyright Mozilla Foundation
 - **new_debug_unreachable 1.0.6** (MIT). Copyright (c) 2015 Jonathan Reem
 - **nix 0.32.0** (MIT). Copyright (c) 2015 Carl Lerche + nix-rust Authors
@@ -343,13 +343,13 @@ Copyright (c) 2026 invoice contributors. A scelta, sotto licenza MIT oppure Apac
 - **syn 2.0.119** (MIT OR Apache-2.0). autori: David Tolnay <dtolnay@gmail.com>
 - **syn 3.0.10** (MIT OR Apache-2.0). autori: David Tolnay <dtolnay@gmail.com>
 - **synstructure 0.14.0** (MIT). Copyright 2016 Nika Layzell
-- **tao 0.38.0** (Apache-2.0). autori: Tauri Programme within The Commons Conservancy, The winit contributors
+- **tao 0.38.0** (Apache-2.0). autori: Tauri Programme within The Commons Conservancy, The winit contributors; Copyright 2021-2023, The Tauri Programme in the Commons Conservancy
 - **tauri 2.13.1** (Apache-2.0 OR MIT). Copyright (c) 2017 - Present Tauri Apps Contributors
 - **tauri-codegen 2.8.1** (Apache-2.0 OR MIT). Copyright (c) 2017 - Present Tauri Apps Contributors
 - **tauri-macros 2.8.1** (Apache-2.0 OR MIT). Copyright (c) 2017 - Present Tauri Apps Contributors
-- **tauri-plugin-dialog 2.9.0** (Apache-2.0 OR MIT). Copyright (c) 2017 - Present Tauri Apps Contributors
-- **tauri-plugin-fs 2.8.0** (Apache-2.0 OR MIT). Copyright (c) 2017 - Present Tauri Apps Contributors
-- **tauri-plugin-opener 2.7.3** (Apache-2.0 OR MIT). Copyright (c) 2017 - Present Tauri Apps Contributors
+- **tauri-plugin-dialog 2.9.0** (Apache-2.0 OR MIT). Copyright (c) 2017 - Present Tauri Apps Contributors; Copyright 2019-2022, The Tauri Programme in the Commons Conservancy
+- **tauri-plugin-fs 2.8.0** (Apache-2.0 OR MIT). Copyright (c) 2017 - Present Tauri Apps Contributors; Copyright 2019-2022, The Tauri Programme in the Commons Conservancy
+- **tauri-plugin-opener 2.7.3** (Apache-2.0 OR MIT). Copyright (c) 2017 - Present Tauri Apps Contributors; Copyright 2019-2022, The Tauri Programme in the Commons Conservancy
 - **tauri-runtime 2.13.1** (Apache-2.0 OR MIT). Copyright (c) 2017 - Present Tauri Apps Contributors
 - **tauri-runtime-wry 2.14.0** (Apache-2.0 OR MIT). Copyright (c) 2017 - Present Tauri Apps Contributors
 - **tauri-utils 2.11.1** (Apache-2.0 OR MIT). Copyright (c) 2017 - Present Tauri Apps Contributors
@@ -393,7 +393,7 @@ Copyright (c) 2026 invoice contributors. A scelta, sotto licenza MIT oppure Apac
 - **webview2-com-macros 0.8.1** (MIT). autori: vedi https://github.com/wravery/webview2-rs
 - **webview2-com-sys 0.39.1** (MIT). autori: vedi https://github.com/wravery/webview2-rs
 - **winapi-util 0.1.11** (Unlicense OR MIT). Copyright (c) 2017 Andrew Gallant
-- **window-vibrancy 0.8.1** (Apache-2.0 OR MIT). Copyright (c) 2020-2022 Tauri Programme within The Commons Conservancy
+- **window-vibrancy 0.8.1** (Apache-2.0 OR MIT). Copyright (c) 2020-2022 Tauri Programme within The Commons Conservancy; Copyright 2020-2022, The Tauri Programme in the Commons Conservancy
 - **windows 0.62.2** (MIT OR Apache-2.0). Copyright (c) Microsoft Corporation
 - **windows-collections 0.3.2** (MIT OR Apache-2.0). Copyright (c) Microsoft Corporation
 - **windows-core 0.62.2** (MIT OR Apache-2.0). Copyright (c) Microsoft Corporation
@@ -413,7 +413,7 @@ Copyright (c) 2026 invoice contributors. A scelta, sotto licenza MIT oppure Apac
 - **winnow 1.0.5** (MIT). autori: vedi https://github.com/winnow-rs/winnow
 - **wnaf 0.14.1** (Apache-2.0 OR MIT). Copyright (c) 2026 RustCrypto Developers; Copyright (c) 2018-2025 `group` crate developers
 - **writeable 0.6.4** (Unicode-3.0). Copyright © 2020-2024 Unicode, Inc
-- **wry 0.58.2** (Apache-2.0 OR MIT). Copyright (c) 2020-2023 Ngo Iok Ui & Tauri Programme within The Commons Conservancy
+- **wry 0.58.2** (Apache-2.0 OR MIT). Copyright (c) 2020-2023 Ngo Iok Ui & Tauri Programme within The Commons Conservancy; Copyright 2020-2023, The Tauri Programme in the Commons Conservancy
 - **x11 2.21.0** (MIT). autori: daggerbot <daggerbot@gmail.com>, Erle Pereira <erle@erlepereira.com>, AltF02 <contact@altf2.dev>
 - **x11-dl 2.21.0** (MIT). autori: daggerbot <daggerbot@gmail.com>, Erle Pereira <erle@erlepereira.com>, AltF02 <contact@altf2.dev>
 - **x509-cert 0.2.5** (Apache-2.0 OR MIT). Copyright (c) 2021 The RustCrypto Project Developers
@@ -1002,7 +1002,7 @@ WebKit del sistema; nessuno dei due è distribuito con l'applicazione.
 
 ## Avvisi e licenze riportati per intero
 
-### alloc-no-stdlib 3.0.0, brotli 9.1.6
+### alloc-no-stdlib 3.0.0, alloc-stdlib 0.3.0, brotli 9.1.6
 
 ```text
 Copyright (c) 2016 Dropbox, Inc.

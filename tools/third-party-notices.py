@@ -80,6 +80,10 @@ BUNDLED = [
     "vite",
 ]
 
+# Crates published without the licence file of their repository: it is taken
+# from another crate of the same one.
+LICENCE_FROM = {"alloc-stdlib": "alloc-no-stdlib"}
+
 # Crates whose own licence file holds their notice, to be given whole.
 WHOLE = ("BSD-", "Zlib", "Unicode-", "ISC")
 
@@ -216,6 +220,18 @@ def linked_crates():
     )
 
 
+def extra_notices(path, text):
+    """The attributions that are not on a line of their own: that of an SPDX
+    description, and that of a work from which the component is derived."""
+    if path.suffix.lower() == ".spdx":
+        found = re.findall(r"(?m)^PackageCopyrightText: *(\d.*)", text)
+        return [f"Copyright {line.strip()}" for line in found]
+    found = re.findall(
+        r"(?m)^(This work is derived[^\n]*Copyright \(c\))\n([^\n]+)", text
+    )
+    return [f"{start} {end}".strip() for start, end in found]
+
+
 def block(text):
     return f"```text\n{text.strip(chr(10))}\n```\n"
 
@@ -237,10 +253,17 @@ def rust_section(crates, used, whole):
         expression = crate["license"] or ""
         licences = licences_of(expression, label)
         used.update(licences)
-        lines = []
-        for path in licence_files(folder):
+        lines, extra = [], []
+        source = folder
+        if name in LICENCE_FROM:
+            if licence_files(folder):
+                fail(f"{label} has a licence file now: remove it from LICENCE_FROM")
+            sibling = next(c for c in crates if c["name"] == LICENCE_FROM[name])
+            source = Path(sibling["manifest_path"]).parent
+        for path in licence_files(source):
             text = read(path)
             lines += copyright_lines(text)
+            extra += extra_notices(path, text)
             notice = path.name.lower().startswith("notice")
             unicode = "unicode" in path.name.lower()
             # The texts of MIT and Apache-2.0 are given once for all.
@@ -253,6 +276,7 @@ def rust_section(crates, used, whole):
             lines = ["autori: " + ", ".join(crate["authors"])]
         if not lines:
             lines = [f"autori: vedi {crate['repository'] or 'crates.io'}"]
+        lines = list(dict.fromkeys(lines + extra))
         out.append(f"- **{label}** ({expression}). {'; '.join(lines)}")
         if "MPL-2.0" in licences:
             mpl.append(f"- {label}: <{crate['repository']}>")
