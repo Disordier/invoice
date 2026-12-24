@@ -1,7 +1,9 @@
 # Visualizzatore di fatture elettroniche in Rust — design
 
-Data: 2026-12-23 · Stato: approvato; fase 1 (motore e riga di comando) completata.
-Aggiornato il 2026-12-23 con le decisioni prese durante la fase 1
+Data: 2026-12-23 · Stato: approvato; completate la fase 1 (motore e riga di comando), la fase 2 (app desktop) e
+la fase 3 (email da disco e client PEC). La fase 3 è provata solo su Linux, senza un server PEC né un
+portachiavi veri.
+Aggiornato il 2026-12-23 con le decisioni prese durante la fase 1 e il 2026-12-24 con quelle della fase 3
 
 ## 1. Intento
 
@@ -104,7 +106,11 @@ Semplificata e Completa mantenute.
 - Scansione ricorsiva *(decisione del progettista)* dei file:
   `.xml`, `.xml.p7m`, `.tsd`, `.eml`, `.msg`.
 - `.p7m`/`.tsd`: si estrae il contenuto firmato/marcato. `.eml`/`.msg`: si
-  estraggono le fatture allegate, anche dentro la busta PEC (`postacert.eml`).
+  estraggono le fatture allegate, anche dentro la busta PEC (`postacert.eml`)
+  e dentro messaggi allegati. Ricevute e altri documenti si ignorano; un
+  allegato illeggibile è un errore solo se ha il nome di una fattura dello
+  SdI. Limiti di un messaggio: file 100 MB, 5 messaggi uno dentro l'altro,
+  1.000 parti, 200 MB decodificati, 8 MB di testo da indicizzare.
 - Un file con più `FatturaElettronicaBody` è un lotto: ogni corpo è una voce
   dell'elenco, etichettata "Documento N del lotto".
 - Formati riconosciuti: FatturaPA ordinaria (v1.0, 1.1, 1.2.x) e semplificata.
@@ -134,9 +140,10 @@ ricerca sono interrogazioni sull'indice.
 **Identità di una fattura.** Una fattura è identificata dall'impronta (hash)
 del contenuto del file, non dal percorso. Se lo stesso file è presente più
 volte nella cartella di lavoro (per esempio salvato a mano e poi scaricato
-dalla PEC), l'elenco lo mostra una volta sola. Il contrassegno è legato
-all'identità; l'eliminazione rimuove tutte le copie, e la conferma lo dice
-*(decisione del progettista)*.
+dalla PEC), l'elenco lo mostra una volta sola. Per una fattura allegata a un
+messaggio l'impronta è quella del file allegato, non del messaggio. Il
+contrassegno è legato all'identità; l'eliminazione rimuove tutte le copie, e
+la conferma lo dice *(decisione del progettista)*.
 
 Filtri combinabili: anno, mese, cedente/prestatore, cessionario/committente
 (entrambi con ricerca testuale e voce "tutti"), contrassegnate / non
@@ -194,6 +201,10 @@ Selezione multipla per stampa ed eliminazione.
 - Importa un file `.xsl` qualsiasi come vista aggiuntiva; un foglio non
   valido viene rifiutato con messaggio. Le viste importate si possono
   rimuovere.
+- Un foglio importato si applica (e si controlla all'importazione) in un
+  processo figlio, lo stesso programma riavviato, dentro un blocco di memoria
+  fisso: 256 MiB più 8 volte la fattura fino a 400 MiB; pagina al più 64 MB,
+  20 secondi (`docs/decisions/xslt-engine.md`).
 
 ### 5.5 Firme e marche temporali
 
@@ -229,7 +240,10 @@ progettista)*.
 - Apri la cartella del file nel file manager.
 - Elimina i file delle fatture selezionate, con conferma che riporta il
   numero di file; i file vanno nel cestino di sistema *(decisione del
-  progettista; l'originale eliminava definitivamente)*.
+  progettista; l'originale eliminava definitivamente)*. Di una fattura
+  allegata a un messaggio va nel cestino il messaggio intero; la conferma dice
+  quanti file sono messaggi e quante altre fatture spariscono con loro. Un
+  messaggio cambiato dopo l'ultimo aggiornamento dell'elenco non si sposta.
 
 ### 5.8 Impostazioni e contorno
 
@@ -239,7 +253,8 @@ progettista)*.
   proxy di sistema *(decisione del progettista)*.
 - Aggiornamenti: l'app controlla le nuove versioni pubblicate su GitHub e
   propone l'installazione; il controllo è disattivabile.
-- Ripristino delle impostazioni predefinite, con conferma.
+- Ripristino delle impostazioni predefinite, con conferma; rimuove anche le
+  caselle PEC con le loro password, non i file scaricati.
 - Legenda delle icone, finestra "Informazioni" (versione), uscita.
 - File di log dell'applicazione.
 
@@ -247,18 +262,28 @@ progettista)*.
 
 - **Caselle:** una o più, IMAP su TLS, qualunque gestore. Per ogni casella:
   nome, server, porta, utente, cartella IMAP (predefinita INBOX), attiva
-  sì/no. Pulsante "Prova connessione".
+  sì/no. Pulsante "Prova connessione". Solo TLS immediato, certificato
+  verificato con le radici del sistema; niente STARTTLS.
+- **Password:** solo nel portachiavi del sistema, legata a server, porta e
+  utente: se cambiano va inserita di nuovo. Senza portachiavi (Linux senza
+  Secret Service) non si può salvare.
 - **Quando:** all'avvio, con il pulsante "Scarica dalla PEC", e a intervallo
   configurabile mentre l'app è aperta (predefinito 15 minuti, disattivabile)
-  *(valore predefinito: decisione del progettista)*.
+  *(valore predefinito: decisione del progettista)*. L'intervallo si conta
+  dalla fine dell'ultimo scaricamento. Uno alla volta; ognuno comincia
+  aggiornando l'elenco, e se non riesce non scarica nulla. Durante uno
+  scaricamento le caselle non si modificano, rimuovono o riscaricano.
 - **Cosa:** apre la busta PEC (`postacert.eml`) e riconosce i messaggi SdI di
   consegna fattura: file fattura (`.xml` o `.xml.p7m`, nome nel formato SdI
   `IT<codice>_<progressivo>`) più file di metadati (`_MT_`). Salva entrambi.
-  Ricevute e notifiche SdI senza fattura vengono ignorate.
+  Ricevute e notifiche SdI senza fattura vengono ignorate. Si scaricano per
+  intero solo i messaggi con l'intestazione `X-Trasporto: posta-certificata`
+  e non oltre 100 MB.
 - **Dove:** nella cartella di lavoro, sottocartella `PEC/<nome casella>/`.
   Compaiono nell'elenco come le altre, con l'indicatore "da PEC".
-- **Niente doppioni:** l'app ricorda quali messaggi ha già elaborato (per
-  casella e per cartella di lavoro: UIDVALIDITY + UID) e non riscarica. Se
+- **Niente doppioni:** l'app ricorda fin dove è arrivata (per casella e per
+  cartella di lavoro: UIDVALIDITY e l'UID più alto elaborato) e non
+  riscarica. Se
   una fattura con lo stesso contenuto esiste già in qualunque punto della
   cartella di lavoro, non viene salvata di nuovo.
 - **Riscaricare:** cambiando cartella di lavoro lo scaricamento riparte da
@@ -267,7 +292,13 @@ progettista)*.
   azzera la memoria dei messaggi elaborati e riprende lo storico *(decisione
   del progettista)*.
 - **Sola lettura:** la casella si apre in modalità di sola lettura (`EXAMINE`);
-  nessun flag, nessuno spostamento, nessuna cancellazione.
+  nessun flag, nessuno spostamento, nessuna cancellazione. I soli comandi che
+  il client sa mandare sono `LOGIN`, `EXAMINE`, `UID SEARCH`, `UID FETCH`
+  (con `BODY.PEEK`) e `LOGOUT`.
+- **Messaggi che non si leggono:** un messaggio rifiutato dal server si
+  richiede una seconda volta con una nuova connessione, poi conta tra i
+  saltati e si va avanti; dopo cinque di fila la casella risulta "non
+  disponibile" e si riparte dal primo di quei cinque.
 - **Esito:** notifica "N nuove fatture scaricate"; gli errori di connessione
   o autenticazione sono mostrati per casella senza bloccare le altre.
 - Primo collegamento: scarica tutto lo storico della cartella IMAP, a
@@ -281,8 +312,8 @@ Un workspace Cargo con tre parti:
 - **`core`** (libreria): lettura FatturaPA, estrazione da p7m/tsd/eml/msg,
   verifica firme, trasformazione XSLT, allegati, client PEC, archivio dello
   stato. Nessuna dipendenza dall'interfaccia. Qui stanno i test.
-- **`cli`**: `scan`, `list`, `render`, `verify`, `attachments`, `pec fetch`. Sottile,
-  chiama `core`.
+- **`cli`**: `scan`, `list`, `render`, `verify`, `attachments`, `pec list`,
+  `pec fetch`. Sottile, chiama `core`.
 - **`app`** (Tauri): comandi che espongono `core` all'interfaccia;
   interfaccia in Svelte + TypeScript + Tailwind + daisyUI.
 
@@ -316,7 +347,8 @@ fogli di stile importati.
 - Un file illeggibile non interrompe il caricamento: viene contato e
   elencato.
 - Fallimento della trasformazione XSLT: messaggio nel riquadro di anteprima
-  con il motivo; l'app resta usabile.
+  con il motivo; l'app resta usabile. Vale anche per il superamento dei limiti
+  di memoria e di tempo di un foglio importato.
 - Errori PEC per casella, mai bloccanti per l'interfaccia.
 - Nessuna operazione distruttiva senza conferma.
 
@@ -330,7 +362,10 @@ fogli di stile importati.
 - Client PEC provato contro un server IMAP locale di test.
 - Test di confronto HTML ("golden") per le due viste.
 - Test di carico: cartella sintetica da 50.000 fatture, misurando le soglie
-  del §5.1.
+  del §5.1; con la fase 3 anche messaggi e scaricamento dal server finto.
+- Restano da provare a mano Windows e macOS, un server PEC vero, i
+  portachiavi e il cestino veri, un `.msg` salvato da Outlook (elenco nel
+  `README.md`).
 - Build, test e pacchetti sui tre sistemi tramite GitHub Actions; i pacchetti
   si pubblicano come GitHub Releases.
 
@@ -349,6 +384,11 @@ fogli di stile importati.
 
 ## 11. Lasciato a chi costruisce
 
+- Fase 3, scelte fatte (`docs/decisions/email-e-pec.md`): `mail-parser`,
+  `cfb`, `keyring`, `rustls`; il client IMAP è scritto a mano, senza libreria,
+  perché le librerie esaminate erano in alpha, offrivano anche i comandi che
+  modificano la casella o, per il codec provato, un server poteva far cadere
+  il programma.
 - Scelta delle librerie Rust (XML, XSLT 1.0, CMS/CAdES, XAdES, IMAP, MIME,
   formato `.msg`, portachiavi), purché funzionino sui tre sistemi. Per
   l'XSLT è stato scelto `oxslt`, in puro Rust (motivi e rischi in

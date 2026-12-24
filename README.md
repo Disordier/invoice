@@ -32,12 +32,21 @@ invoice pec fetch <cartella> [--db <file>] [--casella NOME] [--riscarica-tutto [
 - `verify` su un messaggio controlla tutti i suoi file di fattura, uno per blocco (con `--json`, una lista con il nome in `member`); con `--body N` solo quello che contiene la fattura N. Gli allegati `.xml`, `.p7m` o `.tsd` illeggibili sono segnalati su stderr e, con `--strict`, danno il codice 3, anche se non sono fatture (es. `smime.p7m`).
 - `attachments --extract` crea la cartella se manca e non sovrascrive mai: un nome già usato diventa `nome (2).ext`.
 
+### Messaggi `.eml` e `.msg`
+
+Le fatture allegate a un messaggio salvato nella cartella di lavoro compaiono nell'elenco come le altre, anche quando il messaggio è una busta PEC (con dentro `postacert.eml`) o ne allega altri. Il messaggio non viene modificato né spacchettato sul disco.
+
+- Una fattura è identificata dal contenuto del suo file: salvata a mano, allegata a un messaggio e scaricata dalla PEC compare **una volta sola**.
+- Di un messaggio si leggono gli allegati `.xml`, `.p7m` e `.tsd`; ricevute, notifiche e altri documenti si ignorano. Un allegato che ha il nome di una fattura dello SdI (`IT…_….xml`) e non si riesce a leggere è segnalato tra i file con errori; con un altro nome è ignorato.
+- Eliminare una fattura allegata a un messaggio sposta nel cestino **il messaggio intero**: se contiene altre fatture, di cui non c'è un'altra copia, se ne vanno anche quelle. La conferma dice quanti file sono messaggi e quante altre fatture spariscono con loro.
+- Limiti: file di al più 100 MB, 5 messaggi uno dentro l'altro, 1.000 parti, 200 MB di allegati decodificati, 8 MB di testo da indicizzare. Gli archivi `.zip` allegati non si aprono.
+
 ### Caselle PEC
 
 `pec` usa le caselle configurate nell'app: **non si configurano da riga di comando**, e le password restano nel portachiavi del sistema (non si passano mai come argomento). Le caselle vengono solo lette, con connessione TLS e certificato verificato.
 
 - `pec list` elenca le caselle con il nome e se sono attive; con la cartella di lavoro anche l'ultima posizione scaricata (il numero dell'ultimo messaggio esaminato). Server, porta, utente e cartella IMAP compaiono solo con `--dettagli`.
-- `pec fetch` scarica in `<cartella>/PEC/<nome casella>/` le fatture dei messaggi nuovi di tutte le caselle attive, o della sola `--casella NOME` (anche se non attiva), poi aggiorna l'indice. Per ogni casella scrive `N nuove, M già presenti, K saltate`, oppure l'errore su stderr senza fermare le altre; il codice di uscita è 1 se almeno una non è riuscita.
+- `pec fetch` aggiorna l'indice, scarica in `<cartella>/PEC/<nome casella>/` le fatture dei messaggi nuovi di tutte le caselle attive, o della sola `--casella NOME` (anche se non attiva), poi aggiorna di nuovo l'indice. Per ogni casella scrive `N nuove, M già presenti, K saltate`, oppure l'errore su stderr senza fermare le altre; il codice di uscita è 1 se almeno una non è riuscita.
 - `--riscarica-tutto` rilegge tutti i messaggi delle caselle scelte: le fatture che la cartella ha già non vengono duplicate. Chiede conferma sul terminale; `--si` la salta, ed è obbligatorio senza un terminale.
 - Ctrl-C interrompe subito: lo scaricamento successivo riprende dai messaggi non ancora esaminati.
 
@@ -50,7 +59,9 @@ Al loro posto si può usare un qualunque foglio di stile XSLT 1.0, per esempio q
 invoice render fattura.xml --xsl <foglio>.xsl -o fattura.html
 ```
 
-La pagina prodotta da un foglio proprio viene ripulita prima di essere mostrata o salvata, perché un foglio scritto da altri potrebbe eseguire script o spedire in rete i dati della fattura appena la si apre. Restano testo, titoli, tabelle, elenchi, stili CSS e immagini incorporate (`data:` PNG, JPEG, GIF, BMP). Vengono tolti con quello che contengono solo `script`, `title`, `template`, `noscript`, `iframe`, `frame`, `frameset`, `object`, `embed`, `applet`, `audio`, `video`, `source`, `track`, `canvas`, `input`, `select`, `option`, `textarea`, gli SVG e le formule MathML. Di ogni altro elemento non previsto va via il tag ma resta il testo; al posto di moduli e altri blocchi resta un `<div>`, così i testi vicini non si toccano. Si perdono anche `<link>`, `<meta>`, `<base>`, gli eventi come `onclick`, gli attributi di `<body>` (colori, classi, stile), i collegamenti ad altri indirizzi e le immagini esterne; i collegamenti a un punto della stessa pagina restano, ma nell'anteprima dell'applicazione non funzionano. Se dopo la pulizia non resta testo, o se la pagina supera i limiti (16 MiB, 512 elementi uno dentro l'altro, 64 attributi per elemento, circa un milione di elementi e testi e altrettanti attributi), il comando dà errore. Trasformazione e pulizia hanno una scadenza comune di 20 secondi, controllata a intervalli: passata quella, il comando dà errore. Lo dà anche se il foglio occupa più di 256 MB di memoria, oltre a quella per la fattura, o produce più di 64 MB: per questo viene applicato in un processo separato, che è lo stesso programma riavviato. Gli stessi limiti valgono quando l'applicazione importa un foglio.
+La pagina prodotta da un foglio proprio viene ripulita prima di essere mostrata o salvata, perché un foglio scritto da altri potrebbe eseguire script o spedire in rete i dati della fattura appena la si apre. Restano testo, titoli, tabelle, elenchi, stili CSS e immagini incorporate (`data:` PNG, JPEG, GIF, BMP). Vengono tolti con quello che contengono solo `script`, `title`, `template`, `noscript`, `iframe`, `frame`, `frameset`, `object`, `embed`, `applet`, `audio`, `video`, `source`, `track`, `canvas`, `input`, `select`, `option`, `textarea`, gli SVG e le formule MathML. Di ogni altro elemento non previsto va via il tag ma resta il testo; al posto di moduli e altri blocchi resta un `<div>`, così i testi vicini non si toccano. Si perdono anche `<link>`, `<meta>`, `<base>`, gli eventi come `onclick`, gli attributi di `<body>` (colori, classi, stile), i collegamenti ad altri indirizzi e le immagini esterne; i collegamenti a un punto della stessa pagina restano, ma nell'anteprima dell'applicazione non funzionano. Se dopo la pulizia non resta testo, o se la pagina supera i limiti (16 MiB, 512 elementi uno dentro l'altro, 64 attributi per elemento, circa un milione di elementi e testi e altrettanti attributi), il comando dà errore. Trasformazione e pulizia hanno una scadenza comune di 20 secondi, controllata a intervalli.
+
+Un foglio proprio viene applicato in un processo separato, che è lo stesso programma riavviato, dentro un blocco di memoria di dimensione fissa: 256 MiB, più una quota che cresce con la fattura (8 volte la sua dimensione, al più 400 MiB). Se non gli basta, o se produce più di 64 MB, il comando dà «Il foglio di stile produce un documento troppo grande.»; passato il tempo, «Il foglio di stile impiega troppo tempo.». Gli stessi limiti valgono quando l'applicazione importa un foglio, che così viene rifiutato. Per ogni fattura mostrata o stampata il processo in più costa qualche centesimo di secondo. L'applicazione ne tiene al lavoro al più due (una terza richiesta aspetta, al più 20 secondi) e, cambiando fattura, abbandona l'anteprima superata. Un file con milioni di elementi vuoti può essere rifiutato anche con un foglio ben fatto. Le viste incluse non hanno questi limiti di memoria.
 
 ### Firme
 
@@ -101,20 +112,68 @@ Al primo avvio l'app chiede la cartella delle fatture, sottocartelle comprese; l
 
 Dal pulsante in alto a sinistra (nella schermata iniziale, senza una cartella, in alto a destra): cartella di lavoro, tema (chiaro, scuro, come il sistema), caselle PEC, fogli di stile importati e ripristino delle impostazioni predefinite. In alto a destra la legenda delle icone dell'elenco e le informazioni (versione, licenza, percorso del registro).
 
-- **Caselle PEC**: di ognuna si indicano nome, server IMAP, porta (993), utente, password e cartella (INBOX); «Prova connessione» controlla che funzioni. Le caselle vengono solo lette, con connessione TLS e certificato verificato. La password sta solo nel portachiavi del sistema: non si può rivedere, e va inserita di nuovo se cambiano server, porta o utente.
-  - Con almeno una casella attiva, in alto compare «Scarica dalla PEC»; l'app scarica anche da sola, all'avvio e ogni 15 minuti (l'intervallo si cambia, o si sceglie «mai»). Ogni scaricamento comincia aggiornando l'elenco. I file vanno in `PEC/<nome casella>/` dentro la cartella di lavoro.
-  - «Riscarica tutto» rilegge tutti i messaggi della casella, senza duplicare le fatture che la cartella ha già. «Rimuovi» toglie la casella e la sua password; i file scaricati restano. Durante uno scaricamento le caselle non si possono modificare, riscaricare o rimuovere.
+- **Caselle PEC**: vedi [Caselle PEC nell'app](#caselle-pec-nellapp).
 - Un foglio di stile importato (`.xsl` o `.xslt`, al più 1 MB) viene copiato nei dati dell'app: il file di origine non serve più. La sua pagina viene ripulita come descritto in [Foglio di stile proprio](#foglio-di-stile-proprio). Lo stesso contenuto non si importa due volte; due fogli con lo stesso nome diventano `nome` e `nome (2)`.
 - Il ripristino fa dimenticare la cartella di lavoro e le preferenze (vista, zoom, tema, larghezza dei riquadri, intervallo tra gli scaricamenti), e rimuove le caselle PEC con le loro password: i file scaricati restano. La posizione dell'ultima cartella resta memorizzata solo fino all'apertura di un'altra, per portare con sé i contrassegni se è stata spostata. Restano i fogli importati, l'indice e i contrassegni; i file delle fatture non vengono toccati.
+
+### Caselle PEC nell'app
+
+Di ogni casella si indicano nome, server IMAP, porta (993), utente, password e cartella (INBOX); «Prova connessione» controlla che funzioni. Il nome è anche quello della cartella dei file scaricati.
+
+**Cosa scarica.** Solo le buste di posta certificata (intestazione `X-Trasporto: posta-certificata`) che consegnano una fattura: dentro `postacert.eml`, il file con il nome dello SdI (`.xml` o `.xml.p7m`) e il suo file di metadati (`_MT_`). Ricevute, notifiche dello SdI e posta ordinaria si saltano. Il primo scaricamento percorre tutta la cartella IMAP; i successivi solo i messaggi nuovi. Una fattura che la cartella di lavoro ha già, ovunque sia, non viene salvata di nuovo.
+
+**Dove.** In `PEC/<nome casella>/` dentro la cartella di lavoro. Nessun file viene sovrascritto. `PEC` e la cartella della casella devono essere cartelle vere, non collegamenti.
+
+**Quando.** Con «Scarica dalla PEC», che compare in alto se c'è almeno una casella attiva; all'avvio; e poi ogni 15 minuti (l'intervallo si cambia, o si sceglie «mai»). Tutto questo **solo mentre l'app è aperta**: non c'è un servizio in background. Ogni scaricamento comincia aggiornando l'elenco; se l'aggiornamento non riesce, non scarica nulla. Si può fermare, e riprende da dove era arrivato.
+
+**La casella non viene mai modificata.** Gli unici comandi IMAP che il programma sa mandare sono `LOGIN`, `EXAMINE` (apertura in sola lettura), `UID SEARCH`, `UID FETCH` con `BODY.PEEK` e `LOGOUT`: nessun messaggio viene spostato, eliminato o segnato come letto. La connessione è solo TLS, con certificato verificato; non c'è un'opzione per accettarne uno non valido.
+
+**La password** sta solo nel portachiavi del sistema: Gestione credenziali su Windows, Accesso Portachiavi su macOS, Secret Service (GNOME Keyring, KWallet) su Linux. Non si può rivedere. È legata a server, porta e utente: se uno cambia va inserita di nuovo. **Su Linux senza un servizio Secret Service le caselle non possono conservare la password** (non si salvano); se il servizio viene avviato, o riavviato, mentre l'app è aperta, va riavviata l'app.
+
+**Riscarica tutto** dimentica fino a dove era arrivata la casella, per la cartella di lavoro aperta, e rilegge tutti i messaggi. Le fatture che la cartella ha già non vengono duplicate; quelle eliminate possono tornare. Si riparte dal primo messaggio anche cambiando server, utente o cartella IMAP della casella, e in una cartella di lavoro in cui non si è mai scaricato.
+
+**Se un messaggio non si legge.** Se il server lo rifiuta, si riprova una volta con una nuova connessione; poi il messaggio conta tra i «saltati» nel riepilogo e si va avanti (un nuovo tentativo si fa con «Riscarica tutto»). Contano tra i saltati anche le buste oltre 100 MB o rovinate. Dopo cinque messaggi di fila che il server non consegna, la casella risulta «non disponibile in questo momento» e lo scaricamento successivo riparte dal primo di quei cinque. Un errore di una casella non ferma le altre.
+
+«Rimuovi» toglie la casella e la sua password; i file scaricati restano. Se il portachiavi non è disponibile la casella si toglie lo stesso, con l'avviso che la password può esservi rimasta. Durante uno scaricamento le caselle non si possono modificare, riscaricare o rimuovere.
 
 ### Limiti noti
 
 - Delle firme si controlla solo che il file non sia stato modificato dopo la firma: catena di certificati, revoca e scadenza non sono verificate.
-- L'app è provata in modo automatico (motore e interfaccia con un motore finto). Su Windows e macOS la finestra non è stata provata a mano: cestino, «Mostra nella cartella», finestre di scelta dei file e stampa vanno verificati.
 - Se l'app non si avvia e la si è lanciata dal desktop di Linux o dal Finder di macOS, il motivo si vede solo lanciandola da un terminale.
-- Lo scaricamento dalle caselle PEC è provato con un server finto: caselle vere e portachiavi dei tre sistemi vanno verificati.
+- Caselle PEC: solo IMAP su TLS (porta 993 o altra con TLS immediato); **STARTTLS sulla porta 143 non c'è**. Si configurano solo dall'app.
+- Gli archivi `.zip` allegati ai messaggi non si aprono.
+- Un messaggio che non arriva entro 10 minuti ferma la sua casella a ogni scaricamento. Alcuni server rispondono a una password sbagliata come se fossero momentaneamente fuori servizio: l'errore allora è «non disponibile».
+- Non lanciare `invoice pec fetch` mentre l'app sta scaricando la stessa casella.
+- Su Linux le password delle caselle richiedono un servizio Secret Service.
 - Non ci sono ancora i pacchetti di installazione e gli aggiornamenti automatici.
 - I limiti della stampa sono [qui sotto](#stampa).
+
+### Cosa non è stato provato
+
+Le prove automatiche girano **solo su Linux**, con dati inventati, un server IMAP finto, un portachiavi e un cestino finti, e l'interfaccia con un motore finto. Non sono stati provati:
+
+- tutto quanto riguarda messaggi e caselle PEC su **Windows e macOS**, dove il programma con le caselle PEC non è nemmeno stato compilato;
+- un server PEC vero;
+- i portachiavi veri dei tre sistemi;
+- il cestino di sistema con i messaggi;
+- un `.msg` salvato da un Outlook vero (le prove se li costruiscono);
+- le nuove schermate in una finestra vera dell'app, e con un lettore di schermo.
+
+Da controllare a mano, su ciascun sistema salvo dove indicato:
+
+- [ ] compilare e avviare l'app e `invoice` su Windows e macOS;
+- [ ] aprire una cartella con un `.eml` e un `.msg` salvati da Outlook, con fatture in allegato; aprirle, «Mostra nella cartella», eliminarne una e ritrovare il messaggio nel cestino;
+- [ ] aggiungere una casella PEC vera, «Prova connessione», scaricare; controllare sul sito del gestore che nessun messaggio risulti letto o spostato;
+- [ ] password nel portachiavi: chiudere e riaprire l'app e scaricare di nuovo; portachiavi bloccato; casella rimossa (la voce `invoice-pec` sparisce); su Linux, senza Secret Service. In una sessione con un portachiavi: `cargo test -p invoice-core --test pec_store -- --ignored`;
+- [ ] password sbagliata, rete staccata a metà, «Ferma», chiusura dell'app durante uno scaricamento;
+- [ ] con un foglio importato, una fattura normale si vede, senza finestre di console (Windows) né una seconda icona nel Dock o perdita del primo piano (macOS, anche con l'app scaricata da internet);
+- [ ] un foglio che raddoppia un testo dà «troppo grande», e il processo figlio resta sotto 1 GB (Gestione attività, Monitoraggio Attività);
+- [ ] una fattura con un allegato di circa 90 MB si vede con un foglio importato;
+- [ ] con un foglio che non finisce mai, cambiare in fretta fattura: al più due processi figli, e i vecchi spariscono;
+- [ ] chiudere l'app (anche da Gestione attività) durante una trasformazione lenta, una decina di volte: entro circa 22 secondi non resta nessun processo con `--invoice-renderer`;
+- [ ] solo Windows: con un file di paging piccolo e fisso, due anteprime o stampe insieme; al peggio compare un errore in italiano;
+- [ ] solo macOS: esportare in HTML su una condivisione di rete;
+- [ ] cestino, «Mostra nella cartella», finestre di scelta dei file e stampa (vedi sotto).
 
 ### Stampa
 

@@ -350,3 +350,32 @@ Rimasto dalla fase 2 (M-1): un foglio importato che raddoppia una stringa a ogni
 - [ ] **Step 2:** spec: stato della fase 3, decisioni prese (identità dell'allegato, eliminazione dei messaggi, riconoscimento con `X-Trasporto`, progresso per UID più alto), e le tre attribuzioni mancanti della fase 2 negli avvisi di terze parti (`alloc-stdlib`, riga SPDX di `tao`, riga "derived from" di `hashlink`).
 - [ ] **Step 3:** prova di carico a mano, con i tempi nel rapporto: cartella sintetica con 50.000 fatture di cui 5.000 dentro messaggi; scaricamento di 2.000 buste dal server finto.
 - [ ] **Step 4:** tutte le verifiche locali verdi; commit. La CI sui tre sistemi si lancia a mano solo se l'utente lo chiede.
+
+---
+
+## Scostamenti in esecuzione (2026-12-24)
+
+Dove questa sezione e i task sopra non coincidono, vale questa sezione, che descrive il codice com'è.
+
+**Riga di comando.** L'opzione per scegliere la fattura di un messaggio è `--body N`, quella che c'era già, non `--fattura N`. `verify` l'ha guadagnata: senza, controlla tutti i file di fattura del messaggio. `pec fetch` accetta anche `--db`, `pec list` anche una cartella facoltativa e `--dettagli`, e la scansione avviene prima e dopo lo scaricamento.
+
+**Contratto tra motore e interfaccia.**
+
+- `Confirmation` ha anche `alsoGone`: `{ files, invoices, alsoGone }`, così la somma non può nascondere un cambiamento.
+- Codici di errore aggiunti: `casella_assente`, `elenco_superato` (il messaggio è cambiato dopo l'ultimo aggiornamento dell'elenco), `pec_non_disponibile`, `pec_cartella_di_lavoro` (`PEC` o la cartella della casella non sono cartelle vere), `pec_in_corso`, `pec`.
+- `delete_mailbox` e `reset_settings` restituiscono `{ warning? }`: senza portachiavi la casella si toglie lo stesso e l'avviso dice che la password può esservi rimasta; se il portachiavi rifiuta, di quella casella non si toglie nulla.
+- `render_invoice` porta un numero crescente, così un'anteprima superata si abbandona.
+
+**Caselle e scaricamento.**
+
+- La password salvata è legata a server, porta e utente: se cambiano, `save_mailbox` e `test_mailbox` la chiedono di nuovo.
+- Ogni scaricamento comincia aggiornando l'elenco (aspetta la scansione in corso o ne avvia una); se non riesce, non scarica nulla.
+- Durante uno scaricamento una casella non si può modificare, rimuovere o riscaricare.
+- Un messaggio rifiutato si richiede una volta con una nuova connessione, poi conta tra i saltati; dopo cinque di fila non consegnati lo scaricamento si ferma con «non disponibile» e il progresso resta prima del primo dei cinque.
+
+**Client IMAP.** Scritto a mano (`pec/imap.rs` e `pec/response.rs`), senza libreria: `imap` 3 e `imap-codec` erano in alpha, le librerie esaminate offrono anche i comandi vietati, e `imap-proto`, la prima scelta, andava in panico o esauriva lo stack con risposte ostili. Manda solo `LOGIN`, `EXAMINE`, `UID SEARCH`, `UID FETCH` e `LOGOUT`: né `CAPABILITY` né `NOOP`, pur ammessi dai vincoli. Dettagli in `docs/decisions/email-e-pec.md`.
+
+**Tetto alla memoria (Task 11).** Scelta la strada (c): un foglio importato si applica in un processo figlio, l'eseguibile stesso riavviato. Il limite non è un contatore ma un blocco di memoria di dimensione fissa (`region.rs`, con `dlmalloc`) da cui escono tutte le allocazioni del figlio: 256 MiB più 8 volte la fattura fino a 400 MiB, più 64 MiB di stack; pagina al più 64 MB, 20 secondi. L'importazione si controlla allo stesso modo. Un processo in più costa circa 2 ms (`invoice`) e 22 ms (`invoice-app`) per pagina; al più due insieme. Gli errori sono «Il foglio di stile produce un documento troppo grande.» e «Il foglio di stile impiega troppo tempo.». Misure e limiti in `docs/decisions/xslt-engine.md`.
+
+**Interfaccia.** Corretto, con un commit a parte, un difetto che c'era già: il tema «Chiaro» scelto a mano mostrava i colori predefiniti di daisyUI invece di quelli dell'app (`themes: false` in `app.css`).
+
