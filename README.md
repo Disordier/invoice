@@ -93,23 +93,27 @@ Tutto il resto si esegue da `crates/app/ui`, dopo un primo `npm ci`:
 
 `cargo build`, `clippy` e `test` con `-p invoice-app` o `--workspace` richiedono che l'interfaccia sia già compilata (`npm run build`); senza queste opzioni riguardano solo motore e riga di comando.
 Con `VITE_MOCK=1`, `npm run build` scrive in `ui/dist-mock`, che non finisce mai nell'app; per vederla: `VITE_MOCK=1 npx vite preview`.
-Aggiungendo `?folderProblem=<messaggio>` all'indirizzo si prova la cartella di lavoro non leggibile; la fattura finta `ROTTA/2026` prova un file non leggibile.
+Aggiungendo `?folderProblem=<messaggio>` all'indirizzo si prova la cartella di lavoro non leggibile; la fattura finta `ROTTA/2026` prova un file non leggibile. Delle due caselle PEC finte la seconda dà sempre un errore; `?mailboxes=none` parte senza caselle, `?pec=stuck` ferma lo scaricamento a metà.
 
 Al primo avvio l'app chiede la cartella delle fatture, sottocartelle comprese; la volta dopo la riapre da sola.
 
 ### Impostazioni
 
-Dal pulsante in alto a sinistra (nella schermata iniziale, senza una cartella, in alto a destra): cartella di lavoro, tema (chiaro, scuro, come il sistema), fogli di stile importati e ripristino delle impostazioni predefinite. In alto a destra la legenda delle icone dell'elenco e le informazioni (versione, licenza, percorso del registro).
+Dal pulsante in alto a sinistra (nella schermata iniziale, senza una cartella, in alto a destra): cartella di lavoro, tema (chiaro, scuro, come il sistema), caselle PEC, fogli di stile importati e ripristino delle impostazioni predefinite. In alto a destra la legenda delle icone dell'elenco e le informazioni (versione, licenza, percorso del registro).
 
+- **Caselle PEC**: di ognuna si indicano nome, server IMAP, porta (993), utente, password e cartella (INBOX); «Prova connessione» controlla che funzioni. Le caselle vengono solo lette, con connessione TLS e certificato verificato. La password sta solo nel portachiavi del sistema: non si può rivedere, e va inserita di nuovo se cambiano server, porta o utente.
+  - Con almeno una casella attiva, in alto compare «Scarica dalla PEC»; l'app scarica anche da sola, all'avvio e ogni 15 minuti (l'intervallo si cambia, o si sceglie «mai»). Ogni scaricamento comincia aggiornando l'elenco. I file vanno in `PEC/<nome casella>/` dentro la cartella di lavoro.
+  - «Riscarica tutto» rilegge tutti i messaggi della casella, senza duplicare le fatture che la cartella ha già. «Rimuovi» toglie la casella e la sua password; i file scaricati restano. Durante uno scaricamento le caselle non si possono modificare, riscaricare o rimuovere.
 - Un foglio di stile importato (`.xsl` o `.xslt`, al più 1 MB) viene copiato nei dati dell'app: il file di origine non serve più. La sua pagina viene ripulita come descritto in [Foglio di stile proprio](#foglio-di-stile-proprio). Lo stesso contenuto non si importa due volte; due fogli con lo stesso nome diventano `nome` e `nome (2)`.
-- Il ripristino fa dimenticare la cartella di lavoro e le preferenze (vista, zoom, tema, larghezza dei riquadri). La posizione dell'ultima cartella resta memorizzata solo fino all'apertura di un'altra, per portare con sé i contrassegni se è stata spostata. Restano i fogli importati, l'indice e i contrassegni; i file delle fatture non vengono toccati.
+- Il ripristino fa dimenticare la cartella di lavoro e le preferenze (vista, zoom, tema, larghezza dei riquadri, intervallo tra gli scaricamenti), e rimuove le caselle PEC con le loro password: i file scaricati restano. La posizione dell'ultima cartella resta memorizzata solo fino all'apertura di un'altra, per portare con sé i contrassegni se è stata spostata. Restano i fogli importati, l'indice e i contrassegni; i file delle fatture non vengono toccati.
 
 ### Limiti noti
 
 - Delle firme si controlla solo che il file non sia stato modificato dopo la firma: catena di certificati, revoca e scadenza non sono verificate.
 - L'app è provata in modo automatico (motore e interfaccia con un motore finto). Su Windows e macOS la finestra non è stata provata a mano: cestino, «Mostra nella cartella», finestre di scelta dei file e stampa vanno verificati.
 - Se l'app non si avvia e la si è lanciata dal desktop di Linux o dal Finder di macOS, il motivo si vede solo lanciandola da un terminale.
-- L'app non ha ancora la configurazione né lo scaricamento delle caselle PEC (la riga di comando scarica da quelle configurate), e non ci sono ancora i pacchetti di installazione e gli aggiornamenti automatici.
+- Lo scaricamento dalle caselle PEC è provato con un server finto: caselle vere e portachiavi dei tre sistemi vanno verificati.
+- Non ci sono ancora i pacchetti di installazione e gli aggiornamenti automatici.
 - I limiti della stampa sono [qui sotto](#stampa).
 
 ### Stampa

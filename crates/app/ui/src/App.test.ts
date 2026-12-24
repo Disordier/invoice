@@ -17,7 +17,7 @@ test('the window has a toolbar and three columns', async () => {
   for (const name of ['Impostazioni', 'Cartella Fatture', 'Aggiorna', 'Legenda', 'Informazioni']) {
     expect(screen.getByRole('button', { name })).toBeTruthy();
   }
-  expect(screen.queryByRole('button', { name: /PEC/ })).toBeNull();
+  expect(screen.getByRole('button', { name: 'Scarica dalla PEC' })).toBeTruthy();
 });
 
 test('without a folder there is the invitation to choose one, and nothing of a list', async () => {

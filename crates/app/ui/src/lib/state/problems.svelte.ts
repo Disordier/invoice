@@ -6,6 +6,8 @@ import type { Parts } from './parts';
 export class Problems {
   /** Something went wrong and the user was not told elsewhere. */
   current: string | undefined = $state();
+  /** Something was done, but there is something to know about it. */
+  warning: string | undefined = $state();
 
   readonly #parts: Parts;
 

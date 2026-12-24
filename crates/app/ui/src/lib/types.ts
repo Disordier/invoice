@@ -142,6 +142,59 @@ export type DeleteReport = {
 
 export type AppInfo = { version: string; logPath: string; dataPath: string };
 
+/** A PEC mailbox. The password never comes from the backend. */
+export type Mailbox = {
+  id: number;
+  name: string;
+  host: string;
+  port: number;
+  user: string;
+  /** The IMAP folder. */
+  folder: string;
+  active: boolean;
+  /** False also if the keychain does not say. */
+  hasPassword: boolean;
+};
+
+/** A mailbox to be added, changed or tried. */
+export type MailboxInput = Omit<Mailbox, 'id' | 'hasPassword'> & {
+  /** Undefined for a new one. */
+  id?: number;
+  /** Undefined to leave the one that there is: only with the same server, port and user. */
+  password?: string;
+};
+
+/** What there is to know of mailboxes that were removed. */
+export type Removal = {
+  /** That a password may still be in the keychain, in Italian. */
+  warning?: string;
+};
+
+/** What the server said of a mailbox that was tried: the messages in the IMAP folder. */
+export type MailboxTest = { messages: number };
+
+/** In numbers of messages, invoices or not. */
+export type PecProgress = { mailboxId: number; done: number; total: number };
+
+/** What the download of a mailbox did. */
+export type PecResult = {
+  mailboxId: number;
+  name: string;
+  /** New invoices. With a problem the numbers are zero, though something may have been saved. */
+  saved: number;
+  alreadyThere: number;
+  skipped: number;
+  interrupted: boolean;
+  /** Why it failed, in Italian. */
+  problem?: string;
+};
+
+export type PecState = {
+  fetching: boolean;
+  /** Of the last download that ended. */
+  lastResults: PecResult[];
+};
+
 /** Stops listening to an event. */
 export type Unlisten = () => void;
 
@@ -190,10 +243,26 @@ export interface Api {
   removeStylesheet(id: number): Promise<void>;
   getSettings(): Promise<Record<string, string>>;
   setSetting(key: string, value: string): Promise<void>;
-  resetSettings(): Promise<void>;
+  /** Removes the mailboxes too. If it fails, some of them may be gone all the same. */
+  resetSettings(): Promise<Removal>;
   appInfo(): Promise<AppInfo>;
+  mailboxes(): Promise<Mailbox[]>;
+  saveMailbox(mailbox: MailboxInput): Promise<Mailbox>;
+  /** What was downloaded stays. */
+  deleteMailbox(id: number): Promise<Removal>;
+  testMailbox(mailbox: MailboxInput): Promise<MailboxTest>;
+  pecState(): Promise<PecState>;
+  /** Starts to download, from all the active mailboxes if none is given. Nothing to do if it is running. */
+  fetchPec(mailboxId?: number): Promise<void>;
+  /** `onPecFinished` tells when it has stopped. */
+  cancelFetch(): Promise<void>;
+  /** Starts to download all the messages of a mailbox again. */
+  refetchAll(mailboxId: number): Promise<void>;
 
   onScanProgress(handler: (progress: ScanProgress) => void): Promise<Unlisten>;
   onScanFinished(handler: (report: ScanReport) => void): Promise<Unlisten>;
   onLibraryChanged(handler: () => void): Promise<Unlisten>;
+  /** A download can start by itself, and begins with a scan. */
+  onPecProgress(handler: (progress: PecProgress) => void): Promise<Unlisten>;
+  onPecFinished(handler: (results: PecResult[]) => void): Promise<Unlisten>;
 }

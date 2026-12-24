@@ -6,7 +6,7 @@ import { vi, type Mocked } from 'vitest';
 import App from '../App.svelte';
 import { createControl, createMock, type MockControl } from '../lib/mock';
 import { AppState } from '../lib/state.svelte';
-import type { Api, ScanProgress, ScanReport } from '../lib/types';
+import type { Api, PecProgress, PecResult, ScanProgress, ScanReport } from '../lib/types';
 
 /** jsdom has no layout: every element gets this height. Nor has it modal dialogs. */
 export function stubLayout(height = 600) {
@@ -35,16 +35,25 @@ export function scriptedApi() {
     progress: (_: ScanProgress) => {},
     finished: (_: ScanReport) => {},
     changed: () => {},
+    pecProgress: (_: PecProgress) => {},
+    pecFinished: (_: PecResult[]) => {},
   };
   api.onScanProgress.mockImplementation(async (handler) => ((events.progress = handler), () => {}));
   api.onScanFinished.mockImplementation(async (handler) => ((events.finished = handler), () => {}));
   api.onLibraryChanged.mockImplementation(async (handler) => ((events.changed = handler), () => {}));
+  api.onPecProgress.mockImplementation(async (handler) => ((events.pecProgress = handler), () => {}));
+  api.onPecFinished.mockImplementation(async (handler) => ((events.pecFinished = handler), () => {}));
   return { api, events };
 }
 
 export function scanReport(changes: Partial<ScanReport> = {}): ScanReport {
   const none = { added: 0, updated: 0, removed: 0, unchanged: 0, notInvoices: 0, errors: 0 };
   return { ...none, interrupted: false, ...changes };
+}
+
+export function pecResult(changes: Partial<PecResult> = {}): PecResult {
+  const none = { saved: 0, alreadyThere: 0, skipped: 0, interrupted: false };
+  return { mailboxId: 1, name: 'Ditta Titolare', ...none, ...changes };
 }
 
 /** The whole window, once it shows the list or why it cannot. */

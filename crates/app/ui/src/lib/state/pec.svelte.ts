@@ -1,0 +1,220 @@
+// The PEC mailboxes and the download from them. The password of a mailbox only
+// goes through here, to the backend: it is never kept.
+
+import { Latest } from '../answers';
+import { formatCount } from '../format';
+import type { Mailbox, MailboxInput, PecProgress, PecResult, PecState, Removal } from '../types';
+import type { Parts } from './parts';
+
+/** Minutes between two downloads, if it was not chosen: as in the backend. */
+const DEFAULT_INTERVAL = 15;
+const MAX_INTERVAL = 1440;
+
+/** How long the notice of the new invoices stays. */
+const NOTICE_MS = 8000;
+
+/** The minutes, 0 for never; undefined if the setting makes no sense. */
+export function parseInterval(setting: string | undefined): number | undefined {
+  if (setting === undefined || !/^\d+$/.test(setting)) return undefined;
+  const minutes = Number(setting);
+  return minutes <= MAX_INTERVAL ? minutes : undefined;
+}
+
+export class PecPart {
+  /** By name; undefined until the backend has answered. */
+  mailboxes: Mailbox[] | undefined = $state.raw();
+  /** From the click, or from when a download that started by itself is noticed. */
+  fetching = $state(false);
+  /** It was asked to stop, and has not yet. */
+  stopping = $state(false);
+  /** Undefined also while the list is brought up to date, before the first message. */
+  progress: PecProgress | undefined = $state.raw();
+  /** How many invoices are new. It goes by itself. */
+  notice: string | undefined = $state();
+  /** The last one of each mailbox, until it is closed. */
+  problems: PecResult[] = $state.raw([]);
+  interval = $state(DEFAULT_INTERVAL);
+
+  readonly #parts: Parts;
+  readonly #listed = new Latest();
+  /** Times that `fetching` was told by something else than `#sync`. */
+  #changes = 0;
+  /** The question that starts a download, until it is answered. */
+  #starting: Promise<void> | undefined;
+  #timer: ReturnType<typeof setTimeout> | undefined;
+
+  constructor(parts: Parts) {
+    this.#parts = parts;
+  }
+
+  /** The mailboxes, whether a download is running, and what the last one said. */
+  async load(): Promise<void> {
+    // The keychain can make the mailboxes wait.
+    const [state] = await Promise.all([this.#sync(), this.loadMailboxes()]);
+    if (state) this.#tell(state.lastResults);
+  }
+
+  async loadMailboxes(): Promise<void> {
+    const mailboxes = await this.#listed.ask(() => this.#parts.api.mailboxes());
+    if (mailboxes) this.mailboxes = mailboxes;
+  }
+
+  /** Asks whether a download is running. Undefined if meanwhile it was told otherwise. */
+  async #sync(): Promise<PecState | undefined> {
+    for (;;) {
+      const changes = this.#changes;
+      const state = await this.#parts.api.pecState();
+      if (this.#starting) return undefined;
+      if (changes !== this.#changes) continue;
+      this.#set(state.fetching);
+      return state;
+    }
+  }
+
+  #set(fetching: boolean): void {
+    this.fetching = fetching;
+    if (fetching) return;
+    this.progress = undefined;
+    this.stopping = false;
+  }
+
+  /** A scan has begun or ended: it may be that of a download that started by itself. */
+  onScan(): void {
+    if (this.fetching || !this.mailboxes?.length) return;
+    // If there is no answer, the progress will tell.
+    this.#sync().catch(() => {});
+  }
+
+  onProgress(progress: PecProgress): void {
+    if (this.#isGone(progress.mailboxId)) return;
+    if (!this.fetching) this.#changes++;
+    this.fetching = true;
+    this.progress = progress;
+  }
+
+  onFinished(results: PecResult[]): void {
+    this.#changes++;
+    this.#set(false);
+    this.#tell(results.filter(({ mailboxId }) => !this.#isGone(mailboxId)));
+  }
+
+  /** What is heard of a mailbox after a reset does not matter any more. */
+  #isGone(mailboxId: number): boolean {
+    return this.mailboxes !== undefined && !this.mailboxes.some(({ id }) => id === mailboxId);
+  }
+
+  #tell(results: PecResult[]): void {
+    const saved = results.reduce((sum, result) => sum + result.saved, 0);
+    if (saved > 0) {
+      this.closeNotice();
+      this.notice = saved === 1 ? '1 nuova fattura scaricata' : `${formatCount(saved)} nuove fatture scaricate`;
+      this.#timer = setTimeout(() => this.closeNotice(), NOTICE_MS);
+    }
+    const failed = results.filter(({ problem }) => problem !== undefined);
+    const others = this.problems.filter((old) => !failed.some(({ mailboxId }) => mailboxId === old.mailboxId));
+    this.problems = [...others, ...failed];
+  }
+
+  closeNotice(): void {
+    clearTimeout(this.#timer);
+    this.notice = undefined;
+  }
+
+  closeProblem(mailboxId: number): void {
+    this.problems = this.problems.filter((result) => result.mailboxId !== mailboxId);
+  }
+
+  /** Downloads from all the active mailboxes. */
+  async fetch(): Promise<void> {
+    const { api, problems } = this.#parts;
+    await problems.guard(() => this.#start(() => api.fetchPec()));
+  }
+
+  /** Fails if it cannot start. */
+  async refetchAll(mailboxId: number): Promise<void> {
+    await this.#start(() => this.#parts.api.refetchAll(mailboxId));
+  }
+
+  async #start(command: () => Promise<void>): Promise<void> {
+    if (this.#starting) return;
+    this.closeNotice();
+    this.#changes++;
+    this.#set(true);
+    const starting = (this.#starting = command());
+    try {
+      await starting;
+    } catch (error) {
+      this.#starting = undefined;
+      // It is not running, unless it was refused because another one is.
+      this.#set(false);
+      await this.#sync().catch(() => {});
+      throw error;
+    }
+    this.#starting = undefined;
+    // It may have ended already. If there is no answer, its end will be told.
+    await this.#sync().catch(() => {});
+  }
+
+  /** `onFinished` tells when it has stopped, which can take some seconds. */
+  async cancel(): Promise<void> {
+    const { api, problems } = this.#parts;
+    this.stopping = true;
+    // Before it has started there would be nothing to stop.
+    await this.#starting?.catch(() => {});
+    const done = await problems.guard(async () => {
+      await api.cancelFetch();
+      return true;
+    });
+    if (!done) this.stopping = false;
+  }
+
+  async save(input: MailboxInput): Promise<Mailbox> {
+    const mailbox = await this.#parts.api.saveMailbox(input);
+    await this.#change((others) =>
+      [...others.filter(({ id }) => id !== mailbox.id), mailbox].sort((a, b) => a.name.localeCompare(b.name, 'it')),
+    );
+    return mailbox;
+  }
+
+  async delete(id: number): Promise<Removal> {
+    const removal = await this.#parts.api.deleteMailbox(id);
+    this.closeProblem(id);
+    await this.#change((all) => all.filter((mailbox) => mailbox.id !== id));
+    return removal;
+  }
+
+  /** The list without asking for it again: it can take the keychain some time. */
+  async #change(change: (mailboxes: Mailbox[]) => Mailbox[]): Promise<void> {
+    if (!this.mailboxes) return this.loadMailboxes();
+    // An answer on its way is older.
+    this.#forgetAnswers();
+    this.mailboxes = change(this.mailboxes);
+  }
+
+  #forgetAnswers(): void {
+    void this.#listed.ask(async () => {});
+  }
+
+  /** Fails, and stays as it was, if it cannot be remembered. */
+  async setInterval(minutes: number): Promise<void> {
+    const before = this.interval;
+    this.interval = minutes;
+    try {
+      await this.#parts.api.setSetting('pec_interval', String(minutes));
+    } catch (error) {
+      this.interval = before;
+      throw error;
+    }
+  }
+
+  /** As without mailboxes. */
+  forget(): void {
+    this.#forgetAnswers();
+    this.#changes++;
+    this.#set(false);
+    this.closeNotice();
+    this.mailboxes = [];
+    this.problems = [];
+    this.interval = DEFAULT_INTERVAL;
+  }
+}

@@ -10,7 +10,7 @@
     { icon: 'batch', name: 'Lotto', meaning: 'Il file contiene più fatture: il numero dice quale è questa.' },
     { icon: 'signed', name: 'Firmata', meaning: "Il file ha una firma digitale: l'esito della verifica è in «Firma»." },
     { icon: 'timestamped', name: 'Marcata temporalmente', meaning: 'Il file ha una marca temporale.' },
-    { icon: 'mail', name: 'Da PEC', meaning: 'La fattura è stata ricevuta per posta certificata.' },
+    { icon: 'mail', name: 'Da PEC', meaning: 'La fattura è arrivata per posta certificata: scaricata da una casella PEC o in un messaggio salvato nella cartella.' },
     { icon: 'message', name: 'In un messaggio', meaning: 'Il file della fattura è allegato a un messaggio email della cartella.' },
     { icon: 'attachment', name: 'Allegati', meaning: 'La fattura ha allegati: il numero dice quanti.' },
   ];

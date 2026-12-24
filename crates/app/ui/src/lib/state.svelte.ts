@@ -16,7 +16,11 @@ import type {
   Filter,
   InvoiceId,
   LibraryState,
+  Mailbox,
+  MailboxInput,
   MonthCount,
+  PecProgress,
+  PecResult,
   Row,
   ScanProgress,
   ScanReport,
@@ -37,22 +41,25 @@ export class AppState {
 
   /** Listens to the backend and shows what it has. Returns how to stop. */
   start(): () => void {
-    const { api, filters, library, problems, settings } = this.#parts;
+    const { api, filters, library, pec, problems, settings } = this.#parts;
     let stopped = false;
     // First of all: the first question starts a scan.
     const listening = Promise.all([
       api.onScanProgress((progress) => library.onProgress(progress)),
       api.onScanFinished((report) => library.onFinished(report)),
       api.onLibraryChanged(() => library.onChanged()),
+      api.onPecProgress((progress) => pec.onProgress(progress)),
+      api.onPecFinished((results) => pec.onFinished(results)),
     ]);
     void problems.guard(async () => {
       await listening;
       if (stopped) return;
-      await Promise.all([settings.load(), library.open()]);
+      await Promise.all([settings.load(), library.open(), problems.guard(() => pec.load())]);
     });
     return () => {
       stopped = true;
       filters.stop();
+      pec.closeNotice();
       listening.then(
         (all) => all.forEach((unlisten) => unlisten()),
         () => {},
@@ -69,6 +76,8 @@ export class AppState {
 
   get problem(): string | undefined { return this.#parts.problems.current; }
   set problem(problem) { this.#parts.problems.current = problem; }
+  get warning(): string | undefined { return this.#parts.problems.warning; }
+  set warning(warning) { this.#parts.problems.warning = warning; }
   get library(): LibraryState | undefined { return this.#parts.library.state; }
   set library(library) { this.#parts.library.state = library; }
   get progress(): ScanProgress | undefined { return this.#parts.library.progress; }
@@ -209,6 +218,52 @@ export class AppState {
 
   confirmDelete(): Promise<void> {
     return this.#parts.actions.confirmDelete();
+  }
+
+  // The PEC mailboxes, and the download from them.
+
+  get mailboxes(): Mailbox[] | undefined { return this.#parts.pec.mailboxes; }
+  get fetching(): boolean { return this.#parts.pec.fetching; }
+  get stopping(): boolean { return this.#parts.pec.stopping; }
+  get pecProgress(): PecProgress | undefined { return this.#parts.pec.progress; }
+  get pecNotice(): string | undefined { return this.#parts.pec.notice; }
+  get pecProblems(): PecResult[] { return this.#parts.pec.problems; }
+  get pecInterval(): number { return this.#parts.pec.interval; }
+
+  loadMailboxes(): Promise<void> {
+    return this.#parts.pec.loadMailboxes();
+  }
+
+  saveMailbox(mailbox: MailboxInput): Promise<Mailbox> {
+    return this.#parts.pec.save(mailbox);
+  }
+
+  deleteMailbox(id: number) {
+    return this.#parts.pec.delete(id);
+  }
+
+  testMailbox(mailbox: MailboxInput) {
+    return this.#parts.api.testMailbox(mailbox);
+  }
+
+  fetchPec(): Promise<void> {
+    return this.#parts.pec.fetch();
+  }
+
+  cancelFetch(): Promise<void> {
+    return this.#parts.pec.cancel();
+  }
+
+  refetchAll(mailboxId: number): Promise<void> {
+    return this.#parts.pec.refetchAll(mailboxId);
+  }
+
+  closePecProblem(mailboxId: number): void {
+    this.#parts.pec.closeProblem(mailboxId);
+  }
+
+  setPecInterval(minutes: number): Promise<void> {
+    return this.#parts.pec.setInterval(minutes);
   }
 
   // The settings.

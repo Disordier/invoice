@@ -4,7 +4,15 @@ import { invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
 import { open, save } from '@tauri-apps/plugin-dialog';
 
-import type { Api, AppError, AttachmentData, ScanProgress, ScanReport } from './types';
+import type {
+  Api,
+  AppError,
+  AttachmentData,
+  PecProgress,
+  PecResult,
+  ScanProgress,
+  ScanReport,
+} from './types';
 
 /** The commands that the backend has: a new one is to be added here. */
 const SERVED: ReadonlySet<string> = new Set([
@@ -36,6 +44,14 @@ const SERVED: ReadonlySet<string> = new Set([
   'get_settings',
   'set_setting',
   'reset_settings',
+  'mailboxes',
+  'save_mailbox',
+  'delete_mailbox',
+  'test_mailbox',
+  'pec_state',
+  'fetch_pec',
+  'cancel_fetch',
+  'refetch_all',
 ]);
 
 function isAppError(error: unknown): error is AppError {
@@ -113,10 +129,20 @@ const tauri: Api = {
   setSetting: (key, value) => call('set_setting', { key, value }),
   resetSettings: () => call('reset_settings'),
   appInfo: () => call('app_info'),
+  mailboxes: () => call('mailboxes'),
+  saveMailbox: (mailbox) => call('save_mailbox', { mailbox }),
+  deleteMailbox: (id) => call('delete_mailbox', { id }),
+  testMailbox: (mailbox) => call('test_mailbox', { mailbox }),
+  pecState: () => call('pec_state'),
+  fetchPec: (mailboxId) => call('fetch_pec', { mailboxId }),
+  cancelFetch: () => call('cancel_fetch'),
+  refetchAll: (mailboxId) => call('refetch_all', { mailboxId }),
 
   onScanProgress: (handler) => listen<ScanProgress>('scan-progress', (event) => handler(event.payload)),
   onScanFinished: (handler) => listen<ScanReport>('scan-finished', (event) => handler(event.payload)),
   onLibraryChanged: (handler) => listen('library-changed', () => handler()),
+  onPecProgress: (handler) => listen<PecProgress>('pec-progress', (event) => handler(event.payload)),
+  onPecFinished: (handler) => listen<PecResult[]>('pec-finished', (event) => handler(event.payload)),
 };
 
 // The condition is resolved by the build, so the application does not contain the mock.

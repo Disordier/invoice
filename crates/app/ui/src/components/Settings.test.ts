@@ -2,7 +2,7 @@ import { fireEvent, screen, within } from '@testing-library/svelte';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 
 import { createControl } from '../lib/mock';
-import { deferred, renderApp, rows, scriptedApi, settle, spyApi, stubLayout } from '../test/render';
+import { deferred, pecResult, renderApp, rows, scriptedApi, settle, spyApi, stubLayout } from '../test/render';
 
 beforeEach(() => stubLayout());
 afterEach(() => {
@@ -59,8 +59,9 @@ test('the settings show the folder, the theme and the imported stylesheets', asy
   expect(inDialog('Importa…')).toBeTruthy();
   expect(inDialog('Rimuovi «Foglio di prova»')).toBeTruthy();
   expect(inDialog('Ripristina impostazioni predefinite')).toBeTruthy();
+  expect(within(dialog()).getByRole('heading', { name: 'Caselle PEC' })).toBeTruthy();
   // Of the later phases there is nothing.
-  expect(dialog().textContent).not.toMatch(/PEC|proxy|aggiornament/i);
+  expect(dialog().textContent).not.toMatch(/proxy|aggiornament/i);
 
   await click(inDialog('Chiudi'));
   expect(screen.queryByRole('dialog')).toBeNull();
@@ -172,6 +173,7 @@ test('the reset is asked, and says what is not touched', async () => {
   for (const kept of ['fogli di stile importati', 'indice', 'contrassegni', 'file delle fatture']) {
     expect(text).toContain(kept);
   }
+  expect(text).toContain('Vengono rimosse anche le caselle PEC con le loro password: i file già scaricati restano.');
   expect(text).toContain("La posizione dell'ultima cartella resta memorizzata solo fino all'apertura di un'altra");
   await click(answer('Annulla'));
   expect(api.resetSettings).not.toHaveBeenCalled();
@@ -190,12 +192,13 @@ test('after a reset the window asks for a folder, with the defaults', async () =
   api.resetSettings.mockRestore();
   const reset = api.resetSettings;
   api.resetSettings = vi.fn(async () => {
-    await reset();
+    const removal = await reset();
     // As the backend does without a folder; the mock only lists nothing.
     api.listInvoices.mockRejectedValue({ code: 'nessuna_cartella', message: 'Nessuna cartella aperta.' });
     events.finished({ added: 0, updated: 0, removed: 0, unchanged: 0, notInvoices: 0, errors: 0, interrupted: true });
     events.changed();
     await settle();
+    return removal;
   });
 
   await click(screen.getByRole('button', { name: 'Impostazioni' }));
@@ -238,6 +241,65 @@ test('a reset that fails leaves everything, and says why', async () => {
   expect(screen.getByRole('grid')).toBeTruthy();
 });
 
+test('after a reset nothing is left of the mailboxes, and a password that may be left is said', async () => {
+  const { api, events } = scriptedApi();
+  const warning = 'Il portachiavi del sistema non è disponibile.';
+  await api.setSetting('pec_interval', '60');
+  const { app } = await renderApp(api);
+  events.pecFinished([pecResult({ saved: 2 }), pecResult({ mailboxId: 2, name: 'Studio di Prova', problem: 'No.' })]);
+  events.pecProgress({ mailboxId: 1, done: 1, total: 2 });
+  await settle();
+  expect(app.pecNotice).toBeDefined();
+  expect(app.pecInterval).toBe(60);
+  api.resetSettings.mockResolvedValue({ warning });
+  await click(screen.getByRole('button', { name: 'Impostazioni' }));
+  await click(inDialog('Ripristina impostazioni predefinite'));
+  await click(answer('Ripristina'));
+
+  const nothing = () => {
+    expect(app.mailboxes).toEqual([]);
+    expect(app.pecInterval).toBe(15);
+    expect(app.fetching).toBe(false);
+    expect(app.pecProgress).toBeUndefined();
+    expect(app.pecNotice).toBeUndefined();
+    expect(app.pecProblems).toEqual([]);
+  };
+  nothing();
+  expect(screen.getByRole('alert').textContent).toContain(warning);
+  expect(screen.getByRole('alert').className).toContain('alert-warning');
+  expect(app.problem).toBeUndefined();
+  // The download that the reset has stopped may tell its end later.
+  events.pecProgress({ mailboxId: 1, done: 1, total: 2 });
+  events.pecFinished([pecResult({ saved: 2, problem: 'Tardi.' })]);
+  await settle();
+  nothing();
+
+  await click(screen.getByRole('button', { name: 'Chiudi il messaggio' }));
+  expect(screen.queryByText(warning)).toBeNull();
+});
+
+test('the warning of a reset is said also in the settings, if they stay open', async () => {
+  const api = spyApi(createControl('?folder='));
+  api.resetSettings.mockResolvedValue({ warning: 'Password rimasta.' });
+  await openSettings(api);
+  await click(inDialog('Ripristina impostazioni predefinite'));
+  await click(answer('Ripristina'));
+  expect(within(dialog()).getByText('Password rimasta.')).toBeTruthy();
+});
+
+test('a reset that fails reads the mailboxes again: some may be gone', async () => {
+  const api = spyApi();
+  await openSettings(api);
+  const [first] = await api.mailboxes();
+  api.mailboxes.mockResolvedValue([first!]);
+  api.resetSettings.mockRejectedValue({ code: 'pec_portachiavi', message: 'Caselle rimaste: «Ditta Titolare».' });
+  await click(inDialog('Ripristina impostazioni predefinite'));
+  await click(answer('Ripristina'));
+  expect(within(dialog()).getByRole('alert').textContent).toContain('Caselle rimaste');
+  expect(within(dialog()).queryByText('Studio di Prova')).toBeNull();
+  expect(within(dialog()).getByText('Ditta Titolare')).toBeTruthy();
+});
+
 test('an event of the stopped scan that comes late shows no message', async () => {
   const { api, events } = scriptedApi();
   await openSettings(api);
@@ -271,7 +333,7 @@ test('a message of before is not repeated inside the settings', async () => {
 
 test('while the reset waits nothing else is asked, and after a failure the button has the focus', async () => {
   const api = spyApi();
-  const reset = deferred<void>();
+  const reset = deferred<{ warning?: string }>();
   api.resetSettings.mockReturnValue(reset.promise);
   await openSettings(api);
   await click(inDialog('Ripristina impostazioni predefinite'));

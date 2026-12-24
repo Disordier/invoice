@@ -2,6 +2,8 @@
   import DialogButton from './components/DialogButton.svelte';
   import Icon from './components/Icon.svelte';
   import InvoiceList from './components/InvoiceList.svelte';
+  import Message from './components/Message.svelte';
+  import PecNotices from './components/PecNotices.svelte';
   import Preview from './components/Preview.svelte';
   import Sidebar from './components/Sidebar.svelte';
   import Splitter from './components/Splitter.svelte';
@@ -96,21 +98,13 @@
     {/if}
   {/if}
 
-  {#if app.problem}
-    <div class="toast toast-center z-20">
-      <div role="alert" class="alert alert-error max-w-xl whitespace-normal">
-        <Icon name="alert" class="size-5" />
-        <span class="wrap-anywhere">{app.problem}</span>
-        <button
-          type="button"
-          class="btn btn-ghost btn-xs btn-square"
-          aria-label="Chiudi il messaggio"
-          title="Chiudi"
-          onclick={() => (app.problem = undefined)}
-        >
-          <Icon name="close" />
-        </button>
-      </div>
-    </div>
-  {/if}
+  <div class="toast toast-center z-20 w-xl max-w-full">
+    <PecNotices {app} />
+    {#if app.warning}
+      <Message kind="warning" text={app.warning} onclose={() => (app.warning = undefined)} />
+    {/if}
+    {#if app.problem}
+      <Message kind="error" text={app.problem} onclose={() => (app.problem = undefined)} />
+    {/if}
+  </div>
 </div>

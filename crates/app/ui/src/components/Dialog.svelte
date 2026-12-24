@@ -1,10 +1,12 @@
 <script lang="ts">
   // A window over the others, with a title and a button to close it. It starts
-  // on that button; Esc and a click outside close it too.
+  // on that button; Esc and a click outside close it too. With a `footer` of its
+  // own, which has the buttons, it asks for something: a click outside does not
+  // lose it, and it starts on what is marked with `data-default`.
   import type { Snippet } from 'svelte';
 
-  type Props = { title: string; onclose: () => void; children: Snippet };
-  let { title, onclose, children }: Props = $props();
+  type Props = { title: string; onclose: () => void; children: Snippet; footer?: Snippet };
+  let { title, onclose, children, footer }: Props = $props();
 
   const id = $props.id();
   let dialog: HTMLDialogElement;
@@ -12,7 +14,7 @@
   function open(element: HTMLDialogElement) {
     dialog = element;
     element.showModal();
-    element.querySelector<HTMLButtonElement>('[data-default]')?.focus();
+    element.querySelector<HTMLElement>('[data-default]')?.focus();
   }
 </script>
 
@@ -29,12 +31,18 @@
     >
       {@render children()}
     </div>
-    <div class="flex justify-end px-6 py-3">
-      <!-- Closed by the element itself, which gives the focus back. -->
-      <button type="button" class="btn btn-sm" data-default onclick={() => dialog.close()}>Chiudi</button>
+    <div class="flex justify-end gap-2 px-6 py-3">
+      {#if footer}
+        {@render footer()}
+      {:else}
+        <!-- Closed by the element itself, which gives the focus back. -->
+        <button type="button" class="btn btn-sm" data-default onclick={() => dialog.close()}>Chiudi</button>
+      {/if}
     </div>
   </div>
-  <form method="dialog" class="modal-backdrop">
-    <button aria-hidden="true" tabindex="-1">Chiudi</button>
-  </form>
+  {#if !footer}
+    <form method="dialog" class="modal-backdrop">
+      <button aria-hidden="true" tabindex="-1">Chiudi</button>
+    </form>
+  {/if}
 </dialog>

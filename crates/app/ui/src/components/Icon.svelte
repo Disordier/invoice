@@ -19,6 +19,9 @@
     trash: 'M4 7h16M9 7V4.5h6V7M6.5 7l1 13h9l1-13M10 10.5v6M14 10.5v6',
     print: 'M7 9V4h10v5M7 17H4.5V9h15v8H17M7 14h10v6H7z',
     export: 'M12 15V4M7.5 8.5L12 4l4.5 4.5M5 14v5.5h14V14',
+    download: 'M12 4v11M7.5 10.5L12 15l4.5-4.5M5 14v5.5h14V14',
+    stop: 'M6.5 6.5h11v11h-11z',
+    check: 'M5 12.5l4.5 4.5L19 7.5',
     invoice: 'M6 3h12v18l-3-1.8-3 1.8-3-1.8L6 21zM9 8h6M9 12h6',
   };
 

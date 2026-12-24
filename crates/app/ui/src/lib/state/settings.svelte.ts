@@ -3,6 +3,7 @@
 import { DEFAULT_COLUMNS, DEFAULT_SHARE, parseColumns, parseShare, type Columns } from '../columns';
 import { applyTheme, type Theme } from '../theme';
 import type { Parts } from './parts';
+import { parseInterval } from './pec.svelte';
 
 export class SettingsPart {
   /** Widths chosen for the filters and the list; the window can have less room. */
@@ -19,7 +20,7 @@ export class SettingsPart {
   }
 
   async load(): Promise<void> {
-    const { api, preview } = this.#parts;
+    const { api, pec, preview } = this.#parts;
     let settings: Record<string, string> = {};
     try {
       settings = await api.getSettings();
@@ -29,6 +30,7 @@ export class SettingsPart {
     }
     this.columns = parseColumns(settings.columns) ?? this.columns;
     this.share = parseShare(settings.parties) ?? this.share;
+    pec.interval = parseInterval(settings.pec_interval) ?? pec.interval;
     await preview.load(settings);
   }
 
@@ -53,14 +55,16 @@ export class SettingsPart {
     this.#parts.api.setSetting(key, value).catch(() => {});
   }
 
-  /** The backend forgets the folder and the preferences, and so does the window. */
+  /** The backend forgets the folder, the preferences and the mailboxes, and so does the window. */
   async reset(): Promise<void> {
-    const { api, library, preview, problems } = this.#parts;
-    const done = await problems.guard(async () => {
-      await api.resetSettings();
-      return true;
-    });
-    if (!done) return;
+    const { api, library, pec, preview, problems } = this.#parts;
+    problems.warning = undefined;
+    const removal = await problems.guard(() => api.resetSettings());
+    if (!removal) {
+      // Some may be gone. If they cannot be read, the reason above is enough.
+      await pec.loadMailboxes().catch(() => {});
+      return;
+    }
     // Whatever was heard meanwhile is forgotten with the rest.
     library.forgetFolder();
     this.#forgetList();
@@ -70,6 +74,8 @@ export class SettingsPart {
     this.share = DEFAULT_SHARE;
     this.theme = applyTheme(undefined);
     preview.reset();
+    pec.forget();
+    problems.warning = removal.warning;
     await problems.guard(() => library.load());
   }
 

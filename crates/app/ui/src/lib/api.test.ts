@@ -2,10 +2,16 @@ import { afterEach, expect, test, vi } from 'vitest';
 
 import { api } from './api';
 import { BROKEN_HASH, createControl, createMock, mock } from './mock';
-import type { Row, ScanProgress, ScanReport } from './types';
+import type { MailboxInput, PecProgress, PecResult, Row, ScanProgress, ScanReport } from './types';
 
-const { invoke, open, save } = vi.hoisted(() => ({ invoke: vi.fn(), open: vi.fn(), save: vi.fn() }));
+const { invoke, listen, open, save } = vi.hoisted(() => ({
+  invoke: vi.fn(),
+  listen: vi.fn(),
+  open: vi.fn(),
+  save: vi.fn(),
+}));
 vi.mock('@tauri-apps/api/core', () => ({ invoke }));
+vi.mock('@tauri-apps/api/event', () => ({ listen }));
 vi.mock('@tauri-apps/plugin-dialog', () => ({ open, save }));
 
 afterEach(() => {
@@ -25,6 +31,47 @@ test('the commands of the settings are served', async () => {
     ['remove_stylesheet', { id: 3 }],
     ['reset_settings', undefined],
   ]);
+});
+
+const MAILBOX: MailboxInput = {
+  name: 'Nuova',
+  host: 'imaps.pec.example',
+  port: 993,
+  user: 'nuova@pec.example',
+  folder: 'INBOX',
+  active: true,
+};
+
+test('the commands and the events of the mailboxes', async () => {
+  invoke.mockResolvedValue(undefined);
+  const mailbox = { ...MAILBOX, id: 4, password: 'segreta' };
+  await api.mailboxes();
+  await api.saveMailbox(mailbox);
+  await api.testMailbox(mailbox);
+  await api.deleteMailbox(4);
+  await api.pecState();
+  await api.fetchPec();
+  await api.fetchPec(4);
+  await api.cancelFetch();
+  await api.refetchAll(4);
+  expect(invoke.mock.calls).toEqual([
+    ['mailboxes', undefined],
+    ['save_mailbox', { mailbox }],
+    ['test_mailbox', { mailbox }],
+    ['delete_mailbox', { id: 4 }],
+    ['pec_state', undefined],
+    ['fetch_pec', { mailboxId: undefined }],
+    ['fetch_pec', { mailboxId: 4 }],
+    ['cancel_fetch', undefined],
+    ['refetch_all', { mailboxId: 4 }],
+  ]);
+
+  const heard: unknown[] = [];
+  await api.onPecProgress((progress) => heard.push(progress));
+  await api.onPecFinished((results) => heard.push(results));
+  expect(listen.mock.calls.map(([name]) => name)).toEqual(['pec-progress', 'pec-finished']);
+  for (const [name, handler] of listen.mock.calls) handler({ payload: name });
+  expect(heard).toEqual(['pec-progress', 'pec-finished']);
 });
 
 test('the stylesheet is asked with the dialog of the system', async () => {
@@ -348,4 +395,70 @@ test('mock: without settings there is no folder and no invoice', async () => {
   expect(await mock.years({})).toEqual([]);
   expect(await mock.facets('supplier', {})).toEqual([]);
   await expect(mock.startScan()).rejects.toMatchObject({ code: 'cartella' });
+});
+
+/** The mock with what it tells of its downloads. */
+async function listened(mock = createMock()) {
+  const progress: PecProgress[] = [];
+  const ends: PecResult[][] = [];
+  await mock.onPecProgress((p) => progress.push(p));
+  await mock.onPecFinished((results) => ends.push(results));
+  return { mock, progress, ends };
+}
+
+test('mock: a download from two mailboxes, one of which fails', async () => {
+  vi.useFakeTimers();
+  const { mock, progress, ends } = await listened();
+  const reports: ScanReport[] = [];
+  await mock.onScanFinished((r) => reports.push(r));
+  await mock.fetchPec();
+  // First the list is brought up to date.
+  expect(await mock.pecState()).toEqual({ fetching: true, lastResults: [] });
+  expect((await mock.libraryState()).scanning).toBe(true);
+  await vi.runAllTimersAsync();
+  expect(progress.at(-1)).toEqual({ mailboxId: 1, done: 12, total: 12 });
+  expect(ends).toHaveLength(1);
+  expect(ends[0]).toMatchObject([
+    { mailboxId: 1, saved: 3 },
+    { mailboxId: 2, saved: 0 },
+  ]);
+  expect(ends[0]!.map(({ problem }) => problem !== undefined)).toEqual([false, true]);
+  expect(await mock.pecState()).toEqual({ fetching: false, lastResults: ends[0] });
+  expect(reports).toHaveLength(2);
+});
+
+test('mock: a download can be stopped, also before it begins', async () => {
+  vi.useFakeTimers();
+  const { mock, progress, ends } = await listened();
+  await mock.fetchPec();
+  await mock.cancelFetch();
+  expect(progress).toEqual([]);
+  expect(ends[0]!.every(({ interrupted }) => interrupted)).toBe(true);
+  await vi.runAllTimersAsync();
+
+  const stuck = await listened(createMock(createControl('?pec=stuck')));
+  await stuck.mock.fetchPec();
+  await vi.advanceTimersByTimeAsync(60_000);
+  expect(stuck.progress.at(-1)).toEqual({ mailboxId: 1, done: 6, total: 12 });
+  await expect(stuck.mock.deleteMailbox(2)).rejects.toMatchObject({ code: 'pec_in_corso' });
+  await expect(stuck.mock.refetchAll(1)).rejects.toMatchObject({ code: 'pec_in_corso' });
+  await stuck.mock.cancelFetch();
+  expect((await stuck.mock.pecState()).fetching).toBe(false);
+});
+
+test('mock: the mailboxes, with the rules of the backend and without the passwords', async () => {
+  const mock = createMock();
+  const saved = await mock.saveMailbox({ ...MAILBOX, password: 'segreta' });
+  expect(saved).toEqual({ ...MAILBOX, id: 3, hasPassword: true });
+  expect((await mock.mailboxes()).map(({ name }) => name)).toEqual(['Ditta Titolare', 'Nuova', 'Studio di Prova']);
+  await expect(mock.saveMailbox({ ...MAILBOX, name: 'NUOVA' })).rejects.toMatchObject({ code: 'casella_doppia' });
+  const moved = { ...MAILBOX, id: 3, host: 'altro.example' };
+  await expect(mock.saveMailbox(moved)).rejects.toMatchObject({ code: 'casella_non_valida' });
+  await expect(mock.testMailbox(moved)).rejects.toMatchObject({ code: 'casella_non_valida' });
+  expect(await mock.testMailbox({ ...MAILBOX, id: 3 })).toEqual({ messages: 128 });
+  const [, , wrong] = await mock.mailboxes();
+  await expect(mock.testMailbox(wrong!)).rejects.toMatchObject({ code: 'pec_accesso' });
+  expect(await mock.deleteMailbox(3)).toEqual({});
+  expect(await mock.mailboxes()).toHaveLength(2);
+  expect(await createMock(createControl('?mailboxes=none')).mailboxes()).toEqual([]);
 });

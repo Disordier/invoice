@@ -8,6 +8,7 @@ import { FiltersPart } from './filters.svelte';
 import { Flags } from './flags';
 import { LibraryPart } from './library.svelte';
 import { ListPart } from './list.svelte';
+import { PecPart } from './pec.svelte';
 import { Problems } from './problems.svelte';
 import { SelectionPart } from './selection.svelte';
 import { SettingsPart } from './settings.svelte';
@@ -22,6 +23,7 @@ export class Parts {
   readonly flags = new Flags(this);
   readonly selection = new SelectionPart(this);
   readonly actions = new ActionsPart(this);
+  readonly pec = new PecPart(this);
   readonly settings = new SettingsPart(this);
 
   constructor(api: Api) {

@@ -17,6 +17,11 @@
 // - `page: 'hostile'` makes every invoice a page that tries to run a script, to
 //   load an image, to go elsewhere and to send a form. In the browser:
 //   `?page=hostile`.
+// - `mailboxes: 'none'` is a start without PEC mailboxes. Otherwise there are
+//   two, and the server of the second refuses the password, as does any whose
+//   name contains `errata`. In the browser: `?mailboxes=none`.
+// - `pec: 'stuck'` is a download that stops half way, until it is cancelled. In
+//   the browser: `?pec=stuck`.
 // `mockControl` governs `mock`, the backend of the browser; a test makes its
 // own with `createControl` and `createMock`.
 
@@ -28,7 +33,11 @@ import type {
   FileCount,
   Filter,
   InvoiceId,
+  Mailbox,
+  MailboxInput,
   Party,
+  PecProgress,
+  PecResult,
   Row,
   ScanError,
   ScanProgress,
@@ -114,6 +123,8 @@ export type MockControl = {
   scan?: 'stuck';
   page?: 'hostile';
   scanErrors?: ScanError[];
+  mailboxes?: 'none';
+  pec?: 'stuck';
   unreadable: Set<string>;
 };
 
@@ -121,6 +132,32 @@ const SCAN_ERRORS: ScanError[] = [
   { path: '2024/rovinata.xml', message: 'il file XML non è valido' },
   { path: 'PEC/vuota.xml.p7m', message: 'la busta della firma non è leggibile' },
 ];
+
+const MAILBOXES: Mailbox[] = [
+  {
+    id: 1,
+    name: 'Ditta Titolare',
+    host: 'imaps.pec.example',
+    port: 993,
+    user: 'ditta@pec.example',
+    folder: 'INBOX',
+    active: true,
+    hasPassword: true,
+  },
+  {
+    id: 2,
+    name: 'Studio di Prova',
+    host: 'imaps.errata.example',
+    port: 993,
+    user: 'studio@errata.example',
+    folder: 'INBOX',
+    active: true,
+    hasPassword: true,
+  },
+];
+/** Messages of a fake download, and the new invoices in them. */
+const FETCHED = 12;
+const SAVED = 3;
 
 /** `query` is that of the address of the page. */
 export function createControl(query = ''): MockControl {
@@ -131,6 +168,8 @@ export function createControl(query = ''): MockControl {
     theme: params.get('theme') ?? undefined,
     scan: params.get('scan') === 'stuck' ? 'stuck' : undefined,
     page: params.get('page') === 'hostile' ? 'hostile' : undefined,
+    mailboxes: params.get('mailboxes') === 'none' ? 'none' : undefined,
+    pec: params.get('pec') === 'stuck' ? 'stuck' : undefined,
     unreadable: new Set([BROKEN_HASH]),
   };
 }
@@ -325,9 +364,17 @@ export function createMock(control: MockControl = createControl()): Api {
   let scanned = 0;
   let asked = false;
 
+  let mailboxes = control.mailboxes === 'none' ? [] : [...MAILBOXES];
+  let lastMailbox = mailboxes.length;
+  /** `timer` is undefined while the scan before the download goes on. */
+  let run: { mailboxes: Mailbox[]; results: PecResult[]; timer?: ReturnType<typeof setInterval> } | undefined;
+  let lastResults: PecResult[] = [];
+
   const onProgress = new Set<(progress: ScanProgress) => void>();
   const onFinished = new Set<(report: ScanReport) => void>();
   const onChanged = new Set<() => void>();
+  const onPecProgress = new Set<(progress: PecProgress) => void>();
+  const onPecFinished = new Set<(results: PecResult[]) => void>();
 
   function subscribe<T>(handlers: Set<T>, handler: T): Promise<() => void> {
     handlers.add(handler);
@@ -400,6 +447,83 @@ export function createMock(control: MockControl = createControl()): Api {
     const report = { added: 0, updated: 0, removed: 0, unchanged: scanned, notInvoices: 0, errors: notImported().length, interrupted };
     for (const handler of onFinished) handler(report);
     for (const handler of onChanged) handler();
+    if (!run || run.timer !== undefined) return;
+    if (interrupted) {
+      const problem = "Non è stato possibile aggiornare l'elenco delle fatture: non è stato scaricato nulla.";
+      endFetch({ problem });
+    } else {
+      download(run);
+    }
+  }
+
+  function findMailbox(id: number | undefined): Mailbox {
+    const mailbox = mailboxes.find((mailbox) => mailbox.id === id);
+    if (!mailbox) throw { code: 'casella_assente', message: 'La casella non esiste più.' } satisfies AppError;
+    return mailbox;
+  }
+
+  function checkIdle() {
+    if (!run) return;
+    const message = 'È in corso uno scaricamento dalle caselle PEC: attendere che finisca o annullarlo, poi riprovare.';
+    throw { code: 'pec_in_corso', message } satisfies AppError;
+  }
+
+  /** Without a password, that of the mailbox is used: only with the same server and user. */
+  function checkPassword({ id, host, port, user, password }: MailboxInput) {
+    if (password) return;
+    const saved = findMailbox(id);
+    if (saved.host === host && saved.port === port && saved.user === user) return;
+    const message = 'Server o utente sono cambiati: inserisci di nuovo la password.';
+    throw { code: 'casella_non_valida', message } satisfies AppError;
+  }
+
+  /** Why the server of a mailbox gives nothing. */
+  function refusal({ host }: { host: string }): AppError | undefined {
+    if (!host.includes('errata')) return undefined;
+    return { code: 'pec_accesso', message: "Il server della casella ha rifiutato l'utente o la password." };
+  }
+
+  function startFetch(chosen: Mailbox[]) {
+    if (settings.folder === undefined || control.folderProblem) {
+      throw { code: 'nessuna_cartella', message: control.folderProblem ?? 'Nessuna cartella aperta.' } satisfies AppError;
+    }
+    run = { mailboxes: chosen, results: [] };
+    if (chosen.length === 0) endFetch();
+    // Its end starts the download.
+    else startScan();
+  }
+
+  function download(current: NonNullable<typeof run>) {
+    let done = 0;
+    current.timer = setInterval(() => {
+      if (control.pec === 'stuck' && done >= FETCHED / 2) return;
+      const mailbox = current.mailboxes[current.results.length]!;
+      const problem = refusal(mailbox)?.message;
+      if (!problem) {
+        done++;
+        for (const handler of onPecProgress) handler({ mailboxId: mailbox.id, done, total: FETCHED });
+        if (done < FETCHED) return;
+      }
+      done = 0;
+      current.results.push(resultOf(mailbox, problem ? { problem } : { saved: SAVED, skipped: FETCHED - SAVED }));
+      if (current.results.length < current.mailboxes.length) return;
+      endFetch();
+      startScan();
+    }, STEP_MS);
+  }
+
+  function resultOf({ id, name }: Mailbox, outcome: Partial<PecResult>): PecResult {
+    return { mailboxId: id, name, saved: 0, alreadyThere: 0, skipped: 0, interrupted: false, ...outcome };
+  }
+
+  /** The mailboxes not reached all have this `outcome`. */
+  function endFetch(outcome: Partial<PecResult> = {}) {
+    if (!run) return;
+    clearInterval(run.timer);
+    const left = run.mailboxes.slice(run.results.length);
+    lastResults = [...run.results, ...left.map((mailbox) => resultOf(mailbox, outcome))];
+    run = undefined;
+    for (const handler of onPecFinished) handler(lastResults);
   }
 
   const copiesOf = (hash: string) => files.get(hash)?.copies ?? 0;
@@ -586,18 +710,61 @@ export function createMock(control: MockControl = createControl()): Api {
     resetSettings: async () => {
       settings = {};
       control.folderProblem = undefined;
+      endFetch({ interrupted: true });
       endScan(true);
+      mailboxes = [];
+      lastResults = [];
       for (const handler of onChanged) handler();
+      return {};
     },
     appInfo: async () => ({
       version: '0.0.0-prova',
       logPath: '/home/prova/.local/share/invoice/invoice.log',
       dataPath: '/home/prova/.local/share/invoice',
     }),
+    mailboxes: async () => [...mailboxes].sort((a, b) => a.name.localeCompare(b.name, 'it')),
+    saveMailbox: async (input) => {
+      const { password, id, ...fields } = input;
+      if (id !== undefined) checkIdle();
+      const lower = (name: string) => name.toLowerCase();
+      if (mailboxes.some((other) => other.id !== id && lower(other.name) === lower(fields.name))) {
+        const message = `Esiste già una casella con il nome «${fields.name}».`;
+        throw { code: 'casella_doppia', message } satisfies AppError;
+      }
+      if (id !== undefined) checkPassword(input);
+      const hasPassword = password ? true : id !== undefined && findMailbox(id).hasPassword;
+      const mailbox = { ...fields, id: id ?? ++lastMailbox, hasPassword };
+      mailboxes = [...mailboxes.filter((other) => other.id !== id), mailbox];
+      return mailbox;
+    },
+    deleteMailbox: async (id) => {
+      checkIdle();
+      mailboxes = mailboxes.filter((mailbox) => mailbox.id !== id);
+      lastResults = lastResults.filter((result) => result.mailboxId !== id);
+      return {};
+    },
+    testMailbox: async (input) => {
+      checkPassword(input);
+      const refused = refusal(input);
+      if (refused) throw refused;
+      return { messages: 128 };
+    },
+    pecState: async () => ({ fetching: run !== undefined, lastResults }),
+    fetchPec: async (id) => {
+      if (run) return;
+      startFetch(id === undefined ? mailboxes.filter(({ active }) => active) : [findMailbox(id)]);
+    },
+    cancelFetch: async () => endFetch({ interrupted: true }),
+    refetchAll: async (id) => {
+      checkIdle();
+      startFetch([findMailbox(id)]);
+    },
 
     onScanProgress: (handler) => subscribe(onProgress, handler),
     onScanFinished: (handler) => subscribe(onFinished, handler),
     onLibraryChanged: (handler) => subscribe(onChanged, handler),
+    onPecProgress: (handler) => subscribe(onPecProgress, handler),
+    onPecFinished: (handler) => subscribe(onPecFinished, handler),
   };
 }
 

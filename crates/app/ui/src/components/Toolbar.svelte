@@ -2,6 +2,7 @@
   import type { AppState } from '../lib/state.svelte';
   import DialogButton from './DialogButton.svelte';
   import Icon from './Icon.svelte';
+  import PecButton from './PecButton.svelte';
   import ScanStatus from './ScanStatus.svelte';
 
   let { app }: { app: AppState } = $props();
@@ -33,6 +34,7 @@
   >
     <Icon name="refresh" class="size-5" />
   </button>
+  <PecButton {app} />
   <div class="flex min-w-0 flex-1 items-center px-2">
     <ScanStatus {app} />
   </div>

@@ -4,6 +4,7 @@
   import type { AppState } from '../lib/state.svelte';
   import ConfirmDialog from './ConfirmDialog.svelte';
   import Dialog from './Dialog.svelte';
+  import MailboxesPanel from './MailboxesPanel.svelte';
   import StylesheetsPanel from './StylesheetsPanel.svelte';
 
   let { app, onclose }: { app: AppState; onclose: () => void } = $props();
@@ -15,6 +16,7 @@
   /** A message of before stays with the window, behind this dialog. */
   function ask(action: () => Promise<void>) {
     app.problem = undefined;
+    app.warning = undefined;
     asked = true;
     return action();
   }
@@ -45,6 +47,9 @@
     {#if asked && app.problem}
       <p role="alert" class="alert alert-error wrap-anywhere">{app.problem}</p>
     {/if}
+    {#if asked && app.warning}
+      <p role="alert" class="alert alert-warning wrap-anywhere">{app.warning}</p>
+    {/if}
 
     <section aria-labelledby="{id}-folder">
       <div class="flex items-center justify-between gap-3">
@@ -66,6 +71,8 @@
         <option value="system">Come il sistema</option>
       </select>
     </label>
+
+    <MailboxesPanel {app} />
 
     <StylesheetsPanel preview={app.preview} />
 
@@ -90,6 +97,7 @@
     oncancel={cancel}
   >
     <p>L'app dimentica la cartella di lavoro e le preferenze: vista, zoom, tema e larghezza dei riquadri.</p>
+    <p>Vengono rimosse anche le caselle PEC con le loro password: i file già scaricati restano.</p>
     <p>
       Restano i fogli di stile importati, l'indice delle fatture e i contrassegni. I file delle fatture non
       vengono toccati.
