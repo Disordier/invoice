@@ -1,6 +1,7 @@
 @import 'tailwindcss';
 @plugin 'daisyui' {
-  themes: light --default, dark --prefersdark;
+  /* Only the two below: another rule for a theme could win over them. */
+  themes: false;
   logs: false;
 }
 
