@@ -108,8 +108,9 @@ export class PecPart {
     this.#set(false);
     const known = results.filter(({ mailboxId }) => !this.#isGone(mailboxId));
     this.#tell(known);
-    // The keychain may have been opened for it: then there are passwords that were not seen before.
-    if (known.length > 0) this.loadMailboxes().catch(() => {});
+    // Their passwords were read. Asking the keychain again could make it ask the user, at each download.
+    const read = new Set(known.filter((result) => !result.problem && !result.interrupted).map((result) => result.mailboxId));
+    this.mailboxes = this.mailboxes?.map((mailbox) => (read.has(mailbox.id) ? { ...mailbox, hasPassword: true } : mailbox));
   }
 
   /** What is heard of a mailbox after a reset does not matter any more. */

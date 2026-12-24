@@ -203,19 +203,42 @@ test('what comes of an action after the settings are closed is said by the windo
   }
 });
 
-test('whether there is a password is read again after a download, and when the settings open', async () => {
+test('a download that succeeds tells that there is a password, without asking the keychain again', async () => {
   const { api, events } = scriptedApi();
-  const all = await api.mailboxes();
-  const missing = all.map((mailbox) => ({ ...mailbox, hasPassword: false }));
+  const missing = (await api.mailboxes()).map((mailbox) => ({ ...mailbox, hasPassword: false }));
   api.mailboxes.mockResolvedValue(missing);
+  await openSettings(api);
+  const badges = () =>
+    panel()
+      .getAllByRole('listitem')
+      .map((item) => within(item).queryByText('Senza password') !== null);
+  expect(badges()).toEqual([true, true]);
+  api.mailboxes.mockClear();
+
+  // Neither of these tells that the password was read.
+  events.pecFinished([
+    pecResult({ problem: 'Manca la password della casella.' }),
+    pecResult({ mailboxId: 2, name: 'Studio di Prova', interrupted: true }),
+  ]);
+  await settle();
+  expect(badges()).toEqual([true, true]);
+
+  events.pecFinished([
+    pecResult(),
+    pecResult({ mailboxId: 2, name: 'Studio di Prova', problem: 'Manca la password della casella.' }),
+  ]);
+  await settle();
+  expect(api.mailboxes).not.toHaveBeenCalled();
+  expect(badges()).toEqual([false, true]);
+});
+
+test('whether there is a password is read again when the settings open', async () => {
+  const api = spyApi();
+  const all = await api.mailboxes();
+  api.mailboxes.mockResolvedValue(all.map((mailbox) => ({ ...mailbox, hasPassword: false })));
   await openSettings(api);
   const badges = () => panel().queryAllByText('Senza password').length;
   expect(badges()).toBe(2);
-  api.mailboxes.mockResolvedValue([all[0]!, missing[1]!]);
-  events.pecFinished([pecResult()]);
-  await settle();
-  expect(badges()).toBe(1);
-
   await click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Chiudi' }));
   api.mailboxes.mockResolvedValue(all);
   await click(screen.getByRole('button', { name: 'Impostazioni' }));
