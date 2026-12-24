@@ -50,10 +50,13 @@ pub use parse::{ParseError, extract_body, parse_summaries};
 #[doc(hidden)]
 pub use render::own_stylesheets;
 pub use render::{RenderError, View, page_content, render, stylesheet_text, validate_stylesheet};
+#[cfg(feature = "testing")]
+#[doc(hidden)]
+pub use renderer::testing as renderer_testing;
 pub use renderer::{CappedAllocator, start_renderer_if_asked};
 pub use save::write_new_file;
 pub use scan::{ScanProgress, ScanReport, content_hash, is_invoice, scan, scan_until};
-pub use store::{MAX_STYLESHEET, Store, StoreError, StoredStylesheet};
+pub use store::{CheckedStylesheet, MAX_STYLESHEET, Store, StoreError, StoredStylesheet};
 pub use unwrap::{UnwrapError, Unwrapped, unwrap_file};
 pub use verify::{
     Integrity, SIGNATURE_NOTES, SignatureInfo, SignatureKind, SignatureReport, TimestampInfo,

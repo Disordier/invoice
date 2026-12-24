@@ -6,7 +6,7 @@ use std::fs::{self, File};
 use std::io::Read;
 use std::path::Path;
 
-use invoice_core::MAX_STYLESHEET;
+use invoice_core::{CheckedStylesheet, MAX_STYLESHEET};
 
 use super::dto::{Stylesheet, ViewRef};
 use super::pec::{MAX_INTERVAL, PEC_INTERVAL};
@@ -57,7 +57,9 @@ impl Backend {
         let path = Path::new(path);
         let content = read_stylesheet(path)?;
         let name = path.file_name().unwrap_or_default().to_string_lossy();
-        let sheet = self.store().add_stylesheet(&name, &content)?;
+        // Before the store is locked: the rest of the application needs it.
+        let checked = CheckedStylesheet::new(&content)?;
+        let sheet = self.store().add_checked_stylesheet(&name, &checked)?;
         Ok(Stylesheet {
             id: sheet.id,
             name: sheet.name,

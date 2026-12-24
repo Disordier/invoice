@@ -83,6 +83,22 @@ pub struct StoredStylesheet {
     pub name: String,
 }
 
+/// The text of a stylesheet that can be imported.
+pub struct CheckedStylesheet(String);
+
+impl CheckedStylesheet {
+    /// Checks the stylesheet file with content `xsl`, of at most 1 MB. It can take
+    /// long: better not while a [`Store`] is locked.
+    pub fn new(xsl: &[u8]) -> Result<CheckedStylesheet, StoreError> {
+        if xsl.len() > MAX_STYLESHEET {
+            return Err(StoreError::TooLarge);
+        }
+        let text = stylesheet_text(xsl).map_err(StoreError::Invalid)?;
+        validate_stylesheet(text.as_bytes()).map_err(StoreError::Invalid)?;
+        Ok(CheckedStylesheet(text))
+    }
+}
+
 pub struct Store {
     path: PathBuf,
     // Dropped in this order.
@@ -191,23 +207,27 @@ impl Store {
         Ok(rows.collect::<Result<_, _>>()?)
     }
 
-    /// Imports the stylesheet file with content `xsl`, of at most 1 MB, after
-    /// checking that it can be used. `name` is the name of the file: it is made
-    /// safe, loses its extension, is shortened and gets a number if another has
-    /// it already. A content that is there already is refused.
+    /// Imports the stylesheet file with content `xsl`, as
+    /// [`add_checked_stylesheet`](Store::add_checked_stylesheet) does after
+    /// [`CheckedStylesheet::new`].
     pub fn add_stylesheet(&self, name: &str, xsl: &[u8]) -> Result<StoredStylesheet, StoreError> {
-        if xsl.len() > MAX_STYLESHEET {
-            return Err(StoreError::TooLarge);
-        }
-        let text = stylesheet_text(xsl).map_err(StoreError::Invalid)?;
-        validate_stylesheet(text.as_bytes()).map_err(StoreError::Invalid)?;
+        self.add_checked_stylesheet(name, &CheckedStylesheet::new(xsl)?)
+    }
 
+    /// Imports a stylesheet. `name` is the name of the file: it is made safe,
+    /// loses its extension, is shortened and gets a number if another has it
+    /// already. A content that is there already is refused.
+    pub fn add_checked_stylesheet(
+        &self,
+        name: &str,
+        CheckedStylesheet(text): &CheckedStylesheet,
+    ) -> Result<StoredStylesheet, StoreError> {
         let base = visible_name(name);
         // Another process must not take the name between the search and the insert.
         let behavior = TransactionBehavior::Immediate;
         let transaction = Transaction::new_unchecked(&self.connection, behavior)?;
         let sql = "SELECT name FROM stylesheets WHERE content = ?1";
-        let same = transaction.query_row(sql, [&text], |row| row.get(0));
+        let same = transaction.query_row(sql, [text], |row| row.get(0));
         if let Some(name) = same.optional()? {
             return Err(StoreError::Duplicate(name));
         }

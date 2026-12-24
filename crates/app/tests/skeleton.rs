@@ -8,7 +8,7 @@ use invoice_app::logging::{self, MAX_SIZE};
 use invoice_app::navigation::allowed;
 use invoice_app::startup::run_guarded;
 use invoice_core::pec::{PecError, SecretError};
-use invoice_core::{IndexError, Store, StoreError};
+use invoice_core::{IndexError, RenderError, Store, StoreError};
 use tauri::Url;
 use tempfile::tempdir;
 
@@ -162,6 +162,11 @@ fn errors_have_a_code_and_a_message_for_the_user() {
         (AppError::from(other_folder), "altra_cartella"),
         (AppError::from(IndexError::NotAnIndex), "indice"),
         (AppError::from(StoreError::TooLarge), "foglio_troppo_grande"),
+        (
+            AppError::from(StoreError::Invalid(RenderError::TooLarge)),
+            "foglio_non_valido",
+        ),
+        (AppError::from(RenderError::TooSlow), "trasformazione"),
         (AppError::from(StoreError::NotAStore), "impostazioni"),
         (
             AppError::from(StoreError::DuplicateMailbox("a".into())),
@@ -200,6 +205,10 @@ fn errors_have_a_code_and_a_message_for_the_user() {
         assert_eq!(json["code"], code);
         let message = json["message"].as_str().unwrap();
         assert!(!message.is_empty() && !message.contains("SEGRETO"));
+        assert!(
+            message.ends_with('.') && !message.ends_with(".."),
+            "{message}"
+        );
     }
 }
 

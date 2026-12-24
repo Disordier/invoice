@@ -163,9 +163,13 @@ Le viste Semplificata e Completa non passano di qui: sono scritte da noi e non m
 
 ## Tetto alla memoria di un foglio personalizzato
 
-Un foglio che raddoppia un testo a ogni passo arriva a oltre 6 GB in 5 secondi, ben prima della scadenza. Per `View::Custom`,
-`render` dà l'errore «Il foglio di stile produce un documento troppo grande.» quando la trasformazione alloca più di 256 MiB
-oltre alla fattura e al foglio già letti, o quando la pagina supera 64 MiB. La pulizia ha poi i suoi limiti, più bassi.
+Un foglio che raddoppia un testo a ogni passo arriva a oltre 6 GB in 5 secondi, ben prima della scadenza. Uno di 800 kB con
+14.000 `xsl:attribute-set` che ne usano un altro di 300 attributi arriva a 2,4 GB già alla compilazione, prima che un modello
+venga eseguito. Per `View::Custom` e all'importazione valgono quindi:
+
+- **256 MiB di memoria** per tutto ciò che si fa con il foglio, compilazione compresa, e **64 MiB di pagina**. Oltre:
+  «Il foglio di stile produce un documento troppo grande.» La pulizia ha poi i suoi limiti, più bassi;
+- **20 secondi**, compilazione compresa. Oltre: «Il foglio di stile impiega troppo tempo.»
 
 **Scelta: il foglio si applica in un processo figlio, che è lo stesso eseguibile riavviato.** Alternative, nell'ordine in cui
 sono state provate:
@@ -179,26 +183,48 @@ sono state provate:
 Come funziona:
 
 - `main` di `invoice` e di `invoice-app` chiama per prima cosa `start_renderer_if_asked`. Con il solo argomento
-  `--invoice-renderer` l'eseguibile legge foglio e fattura dallo standard input, scrive la pagina non ancora pulita o l'errore
+  `--invoice-renderer` l'eseguibile legge la richiesta dallo standard input, scrive la pagina non ancora pulita o l'errore
   sullo standard output e finisce, senza aprire finestre, registro o archivio. Non c'è un secondo programma da distribuire o
   da trovare, e nessun dato passa dagli argomenti o dal disco.
+- L'importazione usa lo stesso processo con una richiesta di sola verifica: il foglio non viene mai compilato nell'app.
 - Il limite non usa `setrlimit` né i Job Object di Windows, diversi su ogni sistema: lo tiene `CappedAllocator`, l'allocatore
-  globale dei due eseguibili. Conta solo nel processo figlio, dal momento in cui la trasformazione comincia; negli altri legge
-  un indicatore e passa la richiesta al sistema. La richiesta di troppo non viene servita: il thread resta fermo e un altro
-  thread chiude il processo entro 5 ms. Un figlio senza `CappedAllocator` si rifiuta di lavorare.
-- Il figlio finisce comunque 2 secondi dopo la scadenza, anche se il motore è fermo in un'operazione che non la controlla. Se
-  cade per un altro motivo, `render` dà «errore interno del motore XSLT» e il programma prosegue.
-- Le viste proprie restano nel processo del chiamante, senza limite.
+  globale dei due eseguibili. Conta solo nel processo figlio, da quando ha letto le dimensioni della richiesta; negli altri
+  legge un indicatore e passa la richiesta al sistema. La richiesta di troppo non viene servita: il thread resta fermo e un
+  altro thread chiude il processo entro 5 ms. Un figlio senza `CappedAllocator` si rifiuta di lavorare.
+- **Anche la fattura conta**, ma ha una quota sua, che si aggiunge ai 256 MiB: 8 volte la sua dimensione, al più 400 MiB. Il
+  massimo è quindi 656 MiB più lo stack (256 MiB, non contato), sotto 1 GB. Con una fattura normale la quota è di pochi kB.
+  Il foglio può usare la parte che la fattura non occupa.
+- Il figlio finisce da sé 1 secondo dopo la scadenza, anche se il motore è fermo in un'operazione che non la controlla, e
+  quando si chiude il suo standard input, cioè appena finisce chi lo ha avviato.
+- Chi lo ha avviato non si fida: legge al più 64 MiB, dopo altri 2 secondi lo chiude, e lo chiude comunque a risposta ricevuta.
+  Se il figlio cade, `render` dà «errore interno del motore XSLT» e il programma prosegue.
+- Lavorano al più 2 figli alla volta per processo. Gli altri aspettano il turno, e la scadenza parte quando comincia il loro.
+- Un programma che non chiama `start_renderer_if_asked` non può usare fogli importati: `render` e l'importazione danno
+  errore. Solo con la feature `testing` di `invoice-core`, che nessun programma distribuito ha, il lavoro si fa nel processo
+  del chiamante, con il tempo e la dimensione della pagina limitati ma non la memoria: serve alle prove, che non hanno un
+  `main` proprio.
+- Le viste proprie restano nel processo del chiamante, senza limite di memoria.
 
-Misure su Linux: picco di memoria residente del figlio tra 221 e 287 MB con tre modi di raddoppiare, 7 MB nel processo
-chiamante. Un processo in più costa circa 2 ms per `invoice` e 25 ms per `invoice-app` (che carica le librerie di WebKit), per
-ogni fattura mostrata o stampata con un foglio importato.
+Misure su Linux, eseguibili ottimizzati, memoria residente massima del figlio (il chiamante resta sotto 10 MB, salvo la fattura):
+
+| Caso | Memoria | Esito |
+|---|---|---|
+| tre modi di raddoppiare un testo | 222–287 MB | troppo grande |
+| 14.000 `xsl:attribute-set`, 800 kB: uso e importazione | 213 MB | troppo grande, 1,8 s |
+| entità che diventa 800.000 elementi, 13 kB: uso e importazione | 227 MB | troppo grande, 0,4 s |
+| raddoppio con una fattura di 95 MB | 562 MB | troppo grande |
+| fattura di 50 MB di sole righe, foglio semplice | 382 MB | pagina |
+| fattura con un allegato di 95 MB | 191 MB | pagina |
+
+Un processo in più costa circa 2 ms per `invoice` e 25 ms per `invoice-app` (che carica le librerie di WebKit), per ogni
+fattura mostrata o stampata con un foglio importato.
 
 Limiti che restano:
 
-- lo stack (al più 256 MiB) non è contato nei 256 MiB, e nemmeno la lettura della fattura e la compilazione del foglio;
-- chi usa `invoice-core` senza chiamare `start_renderer_if_asked`, come quasi tutte le prove automatiche, applica il foglio
-  nel proprio processo, con il solo limite sulla pagina, controllato a trasformazione finita;
+- un file di milioni di elementi vuoti (provato: 3,8 milioni in 15 MB) supera la quota della fattura e dà «troppo grande»
+  anche con un foglio onesto. Nessuna fattura vera è fatta così;
+- una richiesta non più necessaria, per esempio l'anteprima di una fattura che non è più scelta, non si annulla: tiene il suo
+  turno fino alla fine, al più 23 secondi. Con un foglio lentissimo le successive aspettano;
 - su Windows e macOS il riavvio dell'eseguibile non è stato provato.
 
 Le prove sono in `crates/core/tests/renderer.rs`, che ha un `main` proprio: così è un eseguibile che ospita il motore come gli

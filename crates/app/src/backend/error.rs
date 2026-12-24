@@ -22,9 +22,11 @@ impl AppError {
     }
 }
 
-/// The messages of the engine begin in lower case, to follow a prefix.
+/// Most messages of the engine begin in lower case, to follow a prefix, and have
+/// no full stop.
 fn sentence(error: &impl ToString) -> String {
     let text = error.to_string();
+    let text = text.strip_suffix('.').unwrap_or(&text);
     let mut chars = text.chars();
     let first = chars.next().map(|c| c.to_uppercase().to_string());
     format!("{}{}.", first.unwrap_or_default(), chars.as_str())
@@ -99,9 +101,10 @@ impl From<RenderError> for AppError {
     fn from(error: RenderError) -> AppError {
         let code = match error {
             RenderError::Stylesheet(_) => "foglio",
-            RenderError::Transform(_) => "trasformazione",
-            // Already a sentence.
-            RenderError::TooLarge => return AppError::new("trasformazione", error.to_string()),
+            RenderError::Transform(_)
+            | RenderError::TooLarge
+            | RenderError::TooSlow
+            | RenderError::Unavailable => "trasformazione",
             RenderError::Parse(_) => "fattura",
         };
         AppError::new(code, sentence(&error))

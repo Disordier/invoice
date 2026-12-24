@@ -33,9 +33,6 @@ const STACK_LIMIT: usize = STACK / 8 * 7;
 /// cleaning of its page has what is left of it.
 pub(crate) const TIMEOUT: Duration = Duration::from_secs(20);
 
-/// The largest page taken from the stylesheet of others, before it is cleaned.
-const MAX_PAGE: usize = 64 << 20;
-
 /// The engine accepts only self-contained stylesheets, so the part that the two
 /// views share is joined to each of them here.
 macro_rules! own_stylesheet {
@@ -70,9 +67,16 @@ pub enum RenderError {
     Stylesheet(String),
     #[error("trasformazione non riuscita: {0}")]
     Transform(String),
-    /// Of a [`View::Custom`]: the page, or the memory taken to make it.
+    /// Of a stylesheet of the user: the page, or the memory that it takes.
     #[error("Il foglio di stile produce un documento troppo grande.")]
     TooLarge,
+    /// Of a stylesheet of the user.
+    #[error("Il foglio di stile impiega troppo tempo.")]
+    TooSlow,
+    /// The program has not called
+    /// [`start_renderer_if_asked`](crate::start_renderer_if_asked).
+    #[error("Questo programma non può usare fogli di stile importati.")]
+    Unavailable,
     #[error(transparent)]
     Parse(#[from] ParseError),
 }
@@ -87,8 +91,8 @@ pub enum RenderError {
 /// style asks for. Show it all the same in a sandboxed frame with scripts
 /// disabled. Details are in `docs/decisions/xslt-engine.md`.
 ///
-/// Such a stylesheet is applied in a process of its own, with its memory capped,
-/// if the executable has called
+/// Such a stylesheet is applied in a process of its own, with its memory capped:
+/// the executable must have called
 /// [`start_renderer_if_asked`](crate::start_renderer_if_asked).
 pub fn render(xml: &[u8], body_index: Option<u32>, view: &View) -> Result<String, RenderError> {
     let xml = match body_index {
@@ -97,14 +101,13 @@ pub fn render(xml: &[u8], body_index: Option<u32>, view: &View) -> Result<String
     };
     let own = |stylesheet: &str| {
         let deadline = Instant::now() + TIMEOUT;
-        on_engine_thread(|| transform(&xml, stylesheet.as_bytes(), deadline, || ()))
+        on_engine_thread(|| transform(&xml, stylesheet.as_bytes(), deadline))
     };
     match view {
         View::Semplificata => own(SEMPLIFICATA),
         View::Completa => own(COMPLETA),
         View::Custom(text) => {
-            let deadline = Instant::now() + TIMEOUT;
-            let page = renderer::apply(&xml, text.as_bytes())?;
+            let (page, deadline) = renderer::apply(&xml, text.as_bytes())?;
             on_engine_thread(|| sanitize(&page, deadline).map_err(unfit))
         }
     }
@@ -155,9 +158,15 @@ pub fn stylesheet_text(xsl: &[u8]) -> Result<String, RenderError> {
     Ok(text)
 }
 
-/// Checks that a stylesheet can be used, without running it.
+/// Checks that a stylesheet can be used, without running it: in the same way,
+/// and under the same limits, as [`render`] applies it.
 pub fn validate_stylesheet(xsl: &[u8]) -> Result<(), RenderError> {
-    on_engine_thread(|| compile(xsl, &mut NamePool::new(), &ResourceLoader::none()).map(|_| ()))
+    renderer::validate(xsl)
+}
+
+/// The work of [`validate_stylesheet`].
+pub(crate) fn check(xsl: &[u8]) -> Result<(), RenderError> {
+    compile(xsl, &mut NamePool::new(), &ResourceLoader::none()).map(|_| ())
 }
 
 pub(crate) fn on_engine_thread<T: Send>(
@@ -179,27 +188,7 @@ pub(crate) fn engine_error() -> RenderError {
     RenderError::Transform("errore interno del motore XSLT".into())
 }
 
-/// As [`transform`], with a limit on the size of the page.
-pub(crate) fn transform_custom(
-    xml: &[u8],
-    xsl: &[u8],
-    deadline: Instant,
-    before_running: impl FnOnce(),
-) -> Result<String, RenderError> {
-    let page = transform(xml, xsl, deadline, before_running)?;
-    if page.len() > MAX_PAGE {
-        return Err(RenderError::TooLarge);
-    }
-    Ok(page)
-}
-
-/// Calls `before_running` when invoice and stylesheet are read.
-fn transform(
-    xml: &[u8],
-    xsl: &[u8],
-    deadline: Instant,
-    before_running: impl FnOnce(),
-) -> Result<String, RenderError> {
+pub(crate) fn transform(xml: &[u8], xsl: &[u8], deadline: Instant) -> Result<String, RenderError> {
     // The engine's own messages are in English and may quote the invoice.
     let failed =
         || RenderError::Transform("il foglio di stile non è applicabile a questa fattura".into());
@@ -214,7 +203,6 @@ fn transform(
         stack: Some(STACK_LIMIT),
         ..Limits::default()
     };
-    before_running();
     let result = Transform::run(
         &stylesheet,
         names,
@@ -344,7 +332,6 @@ mod tests {
                     &to_utf8(invoice).unwrap(),
                     sheet.as_bytes(),
                     Instant::now() + TIMEOUT,
-                    || (),
                 )
                 .unwrap();
                 let clean = render(invoice, None, &View::Custom(sheet.into())).unwrap();
