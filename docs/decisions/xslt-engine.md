@@ -262,10 +262,11 @@ altri due, e nessun'altra prova altera la misura (`VmHWM` del processo e, letto 
 
 ## Verifica sui tre sistemi
 
-Provato **solo su Linux x86_64**. **Windows e macOS non sono verificati**: il repository non ha ancora un remoto e la CI
-non è mai stata eseguita. Al primo push controllare, su `windows-latest` e `macos-latest`:
+Le prove automatiche di quanto c'era prima del processo figlio, motore compreso, sono state eseguite su Linux, Windows e
+macOS. Il processo figlio con il limite di memoria, e le sue prove, sono stati provati **solo su Linux x86_64**: su Windows e
+macOS non sono nemmeno stati compilati. Alla prossima esecuzione della CI controllare, su `windows-latest` e `macos-latest`:
 
-1. che `cargo test --workspace` compili `oxslt` senza installare nulla (`ci.yml` non è stato modificato);
+1. che `cargo test --workspace` compili ancora tutto senza installare nulla;
 2. `ricorsione_infinita`: il thread ha 256 MiB di stack e il motore deve fermarsi con un errore, non far cadere il
    processo;
 3. `foglio_non_legge_file` e `foglio_non_scrive_file`, che usano percorsi del sistema;
