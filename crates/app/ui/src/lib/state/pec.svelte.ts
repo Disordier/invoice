@@ -41,7 +41,10 @@ export class PecPart {
   notice: string | undefined = $state();
   /** The last one of each mailbox, until it is closed. */
   problems: PecResult[] = $state.raw([]);
-  /** The last result of each mailbox with messages that were skipped, until it is closed. */
+  /**
+   * The mailboxes with messages that were skipped, and how many in all, until each is closed. A later
+   * download does not ask for them again, so they stay also if it skips none.
+   */
   skipped: PecResult[] = $state.raw([]);
   interval = $state(DEFAULT_INTERVAL);
 
@@ -49,6 +52,8 @@ export class PecPart {
   readonly #listed = new Latest();
   /** Times that `fetching` was told by something else than `#sync`. */
   #changes = 0;
+  /** Whether the end of a download was told. */
+  #ended = false;
   /** When it was last asked during a scan. */
   #asked = -Infinity;
   /** The question that starts a download, until it is answered. */
@@ -62,8 +67,11 @@ export class PecPart {
   /** The mailboxes, whether a download is running, and what the last one said. */
   async load(): Promise<void> {
     // The keychain can make the mailboxes wait.
-    const [state] = await Promise.all([this.#sync(), this.loadMailboxes()]);
-    if (state) this.#tell(state.lastResults);
+    const last = this.#sync().then((state) => {
+      // If a download has ended meanwhile, these are its results: they were told already.
+      if (state && !this.#ended) this.#tell(state.lastResults);
+    });
+    await Promise.all([last, this.loadMailboxes()]);
   }
 
   async loadMailboxes(): Promise<void> {
@@ -113,6 +121,7 @@ export class PecPart {
 
   onFinished(results: PecResult[]): void {
     this.#changes++;
+    this.#ended = true;
     this.#set(false);
     const known = results.filter(({ mailboxId }) => !this.#isGone(mailboxId));
     this.#tell(known);
@@ -138,8 +147,14 @@ export class PecPart {
     const failed = results.filter(({ problem }) => problem !== undefined);
     this.problems = [...without(this.problems, [...failed, ...whole]), ...failed];
     // With a problem the numbers are not known.
-    const skipped = results.filter((result) => result.problem === undefined && result.skipped > 0);
-    this.skipped = [...without(this.skipped, [...skipped, ...whole]), ...skipped];
+    for (const result of results) {
+      if (result.problem !== undefined || result.skipped === 0) continue;
+      const before = this.skipped.find(({ mailboxId }) => mailboxId === result.mailboxId);
+      const total = { ...result, skipped: result.skipped + (before?.skipped ?? 0) };
+      this.skipped = before
+        ? this.skipped.map((old) => (old === before ? total : old))
+        : [...this.skipped, total];
+    }
   }
 
   closeNotice(): void {

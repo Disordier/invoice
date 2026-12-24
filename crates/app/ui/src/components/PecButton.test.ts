@@ -158,25 +158,42 @@ test('the skipped messages are told, for each mailbox, until it is closed', asyn
   expect(alerts()).toEqual([skippedMany('Studio di Prova', '1.200')]);
 });
 
-test('the skipped messages of a mailbox are those of its last whole download', async () => {
+test('the skipped messages of a mailbox add up, and only closing them takes them away', async () => {
   const { finish } = await fetching();
   finish(pecResult({ skipped: 1 }));
   await settle();
   expect(alerts()).toEqual([SKIPPED_ONE]);
-  finish(pecResult({ skipped: 2 }));
-  await settle();
-  expect(alerts()).toEqual([skippedMany('Ditta Titolare', '2')]);
 
-  // These say nothing of the messages: another mailbox, a stop, a failure.
-  finish(pecResult({ mailboxId: 2, name: 'Studio di Prova' }));
+  // They are not asked for again: they are still missing after a download without any.
+  finish(pecResult({ saved: 2 }));
   finish(pecResult({ interrupted: true }));
+  await settle();
+  expect(alerts()).toEqual([SKIPPED_ONE]);
+
+  finish(pecResult({ skipped: 2 }), pecResult({ mailboxId: 2, name: 'Studio di Prova', skipped: 4 }));
   finish(pecResult({ problem: 'Server non disponibile.' }));
   await settle();
-  expect(alerts()).toEqual(['Ditta Titolare: Server non disponibile.', skippedMany('Ditta Titolare', '2')]);
+  const [mine, other] = [skippedMany('Ditta Titolare', '3'), skippedMany('Studio di Prova', '4')];
+  expect(alerts()).toEqual(['Ditta Titolare: Server non disponibile.', mine, other]);
 
-  finish(pecResult());
+  await click(within(screen.getAllByRole('alert')[1]!).getByRole('button', { name: 'Chiudi il messaggio' }));
+  expect(alerts()).toEqual(['Ditta Titolare: Server non disponibile.', other]);
+  // What was closed is not counted again.
+  finish(pecResult({ skipped: 1 }));
   await settle();
-  expect(alerts()).toEqual([]);
+  expect(alerts()).toEqual([other, SKIPPED_ONE]);
+});
+
+test('at the start: the skipped messages of a download that ends meanwhile are counted once', async () => {
+  const { api, events } = scriptedApi();
+  const state = deferred<{ fetching: boolean; lastResults: [] }>();
+  const results = [pecResult({ skipped: 1 })];
+  api.pecState.mockReturnValueOnce(state.promise).mockResolvedValue({ fetching: false, lastResults: results });
+  await renderApp(api);
+  events.pecFinished(results);
+  state.resolve({ fetching: true, lastResults: [] });
+  await settle();
+  expect(alerts()).toEqual([SKIPPED_ONE]);
 });
 
 test('a problem goes when its mailbox succeeds, not when it is stopped', async () => {

@@ -91,14 +91,19 @@ test('a password that may be left in the keychain is a warning, not an error', a
 test('the last mailbox removed takes the button and the problems away', async () => {
   const { api, events } = scriptedApi();
   await openSettings(api);
-  events.pecFinished([pecResult({ mailboxId: 2, name: 'Studio di Prova', problem: 'Password rifiutata.' })]);
+  events.pecFinished([
+    pecResult({ skipped: 1 }),
+    pecResult({ mailboxId: 2, name: 'Studio di Prova', problem: 'Password rifiutata.' }),
+  ]);
   await settle();
   expect(panel().getByText('Studio di Prova: Password rifiutata.')).toBeTruthy();
+  expect(panel().getByText(/^Ditta Titolare: 1 messaggio saltato/)).toBeTruthy();
   for (const name of ['Studio di Prova', 'Ditta Titolare']) {
     await click(inPanel(`Rimuovi «${name}»`));
     await click(answer('Rimuovi'));
   }
   expect(screen.queryByText('Studio di Prova: Password rifiutata.')).toBeNull();
+  expect(screen.queryByText(/messaggio saltato/)).toBeNull();
   expect(screen.queryByRole('button', { name: 'Scarica dalla PEC' })).toBeNull();
 });
 
