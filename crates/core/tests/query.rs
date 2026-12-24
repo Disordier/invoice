@@ -302,6 +302,19 @@ fn anni_e_mesi() {
     assert_eq!(env.ix.months(2026).unwrap(), [3, 5]);
     assert_eq!(env.ix.months(2025).unwrap(), [3, 12]);
     assert!(env.ix.months(2024).unwrap().is_empty());
+    for year in [2026, 2025, 2024] {
+        let counts = env.ix.month_counts(year).unwrap();
+        let months: Vec<u32> = counts.iter().map(|&(month, _)| month).collect();
+        assert_eq!(months, env.ix.months(year).unwrap());
+        for (month, count) in counts {
+            let filter = Filter {
+                year: Some(year),
+                month: Some(month),
+                ..Filter::default()
+            };
+            assert_eq!(count, env.ix.count(&filter).unwrap());
+        }
+    }
 }
 
 #[test]

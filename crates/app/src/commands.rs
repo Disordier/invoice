@@ -11,8 +11,8 @@ use tauri::{AppHandle, Manager, State};
 
 use crate::backend::{
     self, AppError, AppInfo, Attachment, AttachmentExport, Backend, Confirmation, DeleteReport,
-    Facet, FacetKind, FileCount, Filter, InvoiceId, InvoicePage, LibraryState, PrintReport,
-    ScanError, Signatures, Stylesheet, ViewRef,
+    Facet, FacetKind, FileCount, Filter, InvoiceId, InvoicePage, LibraryState, MonthCount,
+    PrintReport, ScanError, Signatures, Stylesheet, ViewRef,
 };
 use crate::print_window;
 
@@ -64,7 +64,7 @@ pub fn years(backend: State<'_, Backend>) -> Result<Vec<i32>> {
 }
 
 #[tauri::command(async)]
-pub fn months(backend: State<'_, Backend>, year: i32) -> Result<Vec<u32>> {
+pub fn months(backend: State<'_, Backend>, year: i32) -> Result<Vec<MonthCount>> {
     backend.months(year)
 }
 

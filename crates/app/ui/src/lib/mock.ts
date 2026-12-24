@@ -434,8 +434,11 @@ export function createMock(control: MockControl = createControl()): Api {
       return [...years].sort((a, b) => b - a);
     },
     months: async (year) => {
-      const dates = select({ year }).flatMap(({ date }) => (date ? [Number(date.slice(5, 7))] : []));
-      return [...new Set(dates)].sort((a, b) => a - b);
+      const counts = new Map<number, number>();
+      for (const { date } of select({ year })) {
+        if (date) counts.set(Number(date.slice(5, 7)), (counts.get(Number(date.slice(5, 7))) ?? 0) + 1);
+      }
+      return [...counts].sort(([a], [b]) => a - b).map(([month, count]) => ({ month, count }));
     },
     facets: async (kind, filter, search) => {
       // The choice already made does not narrow its own list.

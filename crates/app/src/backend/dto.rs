@@ -144,6 +144,14 @@ pub struct InvoicePage {
     pub rows: Vec<Row>,
 }
 
+/// A month of a year, 1 to 12, and its invoices.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MonthCount {
+    pub month: u32,
+    pub count: u64,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum FacetKind {

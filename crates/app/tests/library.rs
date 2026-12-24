@@ -476,8 +476,9 @@ fn filtri_e_faccette() {
     assert_eq!(years, index.years().unwrap());
     assert!(years.contains(&year));
     let months = app.backend.months(year).unwrap();
-    assert_eq!(months, index.months(year).unwrap());
-    assert!(months.contains(&month));
+    let counted: Vec<(u32, u64)> = months.iter().map(|m| (m.month, m.count)).collect();
+    assert_eq!(counted, index.month_counts(year).unwrap());
+    assert!(months.iter().any(|m| m.month == month && m.count > 0));
 
     // Every combination of the six filters, all of which the sample satisfies.
     let mut selective = 0;

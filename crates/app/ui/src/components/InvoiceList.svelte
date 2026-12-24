@@ -4,6 +4,7 @@
   import Icon from './Icon.svelte';
   import InvoiceRow, { ROW_HEIGHT } from './InvoiceRow.svelte';
   import ListActions from './ListActions.svelte';
+  import PeriodStrip from './PeriodStrip.svelte';
   import SearchField from './SearchField.svelte';
   import VirtualList from './VirtualList.svelte';
 
@@ -72,6 +73,7 @@
 </script>
 
 <div class="flex h-full flex-col">
+  <PeriodStrip {app} />
   <div class="flex items-center gap-2 border-b border-base-300 px-2 py-2">
     <select
       class="select select-sm w-auto shrink-0"

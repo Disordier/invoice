@@ -409,6 +409,17 @@ impl Index {
         Ok(rows.collect::<Result<_, _>>()?)
     }
 
+    /// The months of a year with invoices and how many each has, in calendar order.
+    pub fn month_counts(&self, year: i32) -> Result<Vec<(u32, u64)>, IndexError> {
+        let mut statement = self.connection.prepare(
+            "SELECT month, count(*) FROM invoices WHERE year = ?1 GROUP BY month ORDER BY month",
+        )?;
+        let rows = statement.query_map([year], |row| {
+            Ok((row.get(0)?, row.get::<_, i64>(1)? as u64))
+        })?;
+        Ok(rows.collect::<Result<_, _>>()?)
+    }
+
     /// The suppliers of the invoices selected by the filter, whatever its
     /// `supplier_id`, sorted by name. `search` narrows them by name or
     /// identifier, as `Filter::text` does.

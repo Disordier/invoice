@@ -16,6 +16,7 @@ import type {
   InvoiceId,
   InvoicePage,
   LibraryState,
+  MonthCount,
   Row,
   ScanProgress,
   ScanReport,
@@ -76,8 +77,8 @@ export class AppState {
   /** The text being typed: it gets into `filter` a little later. */
   text = $state('');
   years: number[] = $state.raw([]);
-  /** Those of the year chosen. */
-  months: number[] = $state.raw([]);
+  /** Those of the year chosen, with their invoices. */
+  months: MonthCount[] = $state.raw([]);
   parties: Record<FacetKind, Choices> = $state({
     supplier: { facets: [], search: '' },
     customer: { facets: [], search: '' },

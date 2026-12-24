@@ -15,7 +15,8 @@ use std::time::{Duration, Instant};
 use invoice_core::{Index, IndexError, ReadError, content_hash, read_invoice_file, scan_until};
 
 use super::dto::{
-    Event, Facet, FacetKind, Filter, InvoicePage, LibraryState, ScanError, ScanReport, file_name,
+    Event, Facet, FacetKind, Filter, InvoicePage, LibraryState, MonthCount, ScanError, ScanReport,
+    file_name,
 };
 use super::{AppError, Backend, lock};
 use crate::logging::{log_path, write_to};
@@ -380,8 +381,13 @@ impl Backend {
         Ok(self.session()?.index().years()?)
     }
 
-    pub fn months(&self, year: i32) -> Result<Vec<u32>, AppError> {
-        Ok(self.session()?.index().months(year)?)
+    /// The months of a year with invoices, and how many each has.
+    pub fn months(&self, year: i32) -> Result<Vec<MonthCount>, AppError> {
+        let counts = self.session()?.index().month_counts(year)?;
+        Ok(counts
+            .into_iter()
+            .map(|(month, count)| MonthCount { month, count })
+            .collect())
     }
 
     /// The parties to choose from: the filter counts, except for the choice

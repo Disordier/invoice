@@ -194,7 +194,10 @@ test('mock: the facets count what the filter would select', async () => {
 
 test('mock: years, months and words', async () => {
   expect(await mock.years()).toEqual([2026, 2025, 2024, 2023, 2022]);
-  expect(await mock.months(2024)).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]);
+  const months = await mock.months(2024);
+  expect(months.map(({ month }) => month)).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]);
+  const all = await mock.listInvoices({ year: 2024 }, 0, 0);
+  expect(months.reduce((sum, { count }) => sum + count, 0)).toBe(all.total);
   const march = await mock.listInvoices({ year: 2024, month: 3, text: 'canone officine' }, 0, 100);
   expect(march.total).toBeGreaterThan(0);
   expect(march.rows.every((row) => row.date?.startsWith('2024-03'))).toBe(true);

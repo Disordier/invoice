@@ -21,15 +21,25 @@ test('years and months; the months are those of the year', async () => {
   // The backend tells the months of a year only.
   expect(button('Mesi', 'Marzo').disabled).toBe(true);
 
-  api.months.mockResolvedValueOnce([1, 3]);
+  api.months.mockResolvedValueOnce([
+    { month: 1, count: 2 },
+    { month: 3, count: 1234 },
+  ]);
   await fireEvent.click(button('Anni', '2025'));
   await settle();
   expect(api.months).toHaveBeenCalledWith(2025);
   expect(button('Mesi', 'Marzo').disabled).toBe(false);
   expect(button('Mesi', 'Aprile').disabled).toBe(true);
+  expect(button('Mesi', 'Marzo').textContent).toContain('1.234');
   await fireEvent.click(button('Mesi', 'Marzo'));
   expect(app.filter).toEqual({ year: 2025, month: 3 });
   expect(button('Mesi', 'Marzo').getAttribute('aria-pressed')).toBe('true');
+
+  // The month chosen gives back all of them.
+  await fireEvent.click(button('Mesi', 'Marzo'));
+  expect(app.filter).toEqual({ year: 2025 });
+  await fireEvent.click(button('Mesi', 'Marzo'));
+  expect(app.filter).toEqual({ year: 2025, month: 3 });
 
   // The month of a year is not that of another.
   await fireEvent.click(button('Anni', '2024'));

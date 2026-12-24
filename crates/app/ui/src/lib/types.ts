@@ -13,6 +13,9 @@ export type Filter = {
   text?: string;
 };
 
+/** A month of a year, 1 to 12, and its invoices. */
+export type MonthCount = { month: number; count: number };
+
 export type Party = { name: string; vatId?: string; taxCode?: string };
 
 export type Row = {
@@ -153,7 +156,7 @@ export interface Api {
   scanErrors(): Promise<ScanError[]>;
   listInvoices(filter: Filter, offset: number, limit: number): Promise<InvoicePage>;
   years(): Promise<number[]>;
-  months(year: number): Promise<number[]>;
+  months(year: number): Promise<MonthCount[]>;
   facets(kind: FacetKind, filter: Filter, search?: string): Promise<Facet[]>;
   setFlag(hash: string, flagged: boolean): Promise<void>;
   /** The HTML is only to be shown in an `<iframe sandbox="" srcdoc>`. */
