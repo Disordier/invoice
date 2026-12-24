@@ -10,6 +10,7 @@ mod attachments;
 mod b64;
 mod ber;
 mod doctype;
+mod email;
 mod index;
 mod input;
 mod location;
@@ -30,6 +31,9 @@ pub use attachments::{
     read_attachment_within, safe_file_name,
 };
 pub use doctype::{doc_type_codes, doc_type_label, doc_type_title};
+#[doc(hidden)]
+pub use email::eml_files_within;
+pub use email::{EmailError, EmailFile, eml_files};
 pub use index::{Facet, Filter, Index, IndexError, Row};
 pub use input::{ReadError, read_invoice_file};
 pub use location::{default_index_path, default_store_path};

@@ -1,6 +1,6 @@
 # Licenze di terze parti
 <!-- Generato da tools/third-party-notices.py: non modificare a mano. -->
-<!-- inputs: ea6a7c7c2c1307df415e02b0971bfe165e583f5c6ebbc2a33e1537a56664d287 -->
+<!-- inputs: 95924af285b9833c8fe28ec8ed96237b6d9da11d3d787c48d91f8364f58a0a33 -->
 
 Componenti di altri autori contenuti nell'applicazione e nel programma a riga di comando, con le loro licenze.
 
@@ -10,7 +10,7 @@ Copyright (c) 2026 invoice contributors. A scelta, sotto licenza MIT oppure Apac
 
 ## Componenti Rust
 
-391 crate, collegati nei programmi su almeno uno dei sistemi. Per ciascuno: nome, versione, licenza dichiarata e avvisi di copyright (dove il pacchetto non ne riporta, gli autori dichiarati). I sorgenti di ogni crate sono su `https://crates.io/crates/<nome>/<versione>`.
+394 crate, collegati nei programmi su almeno uno dei sistemi. Per ciascuno: nome, versione, licenza dichiarata e avvisi di copyright (dove il pacchetto non ne riporta, gli autori dichiarati). I sorgenti di ogni crate sono su `https://crates.io/crates/<nome>/<versione>`.
 
 - **adler2 2.0.1** (0BSD OR MIT OR Apache-2.0). Copyright (C) Jonas Schievink <jonasschievink@gmail.com>
 - **aho-corasick 1.1.5** (Unlicense OR MIT). Copyright (c) 2015 Andrew Gallant
@@ -111,6 +111,7 @@ Copyright (c) 2026 invoice contributors. A scelta, sotto licenza MIT oppure Apac
 - **ecdsa 0.17.1** (Apache-2.0 OR MIT). Copyright 2018-2022 RustCrypto Developers; Copyright (c) 2018-2026 RustCrypto Developers
 - **elliptic-curve 0.14.3** (Apache-2.0 OR MIT). Copyright (c) 2020-2026 RustCrypto Developers
 - **embed_plist 1.2.2** (MIT OR Apache-2.0). Copyright (c) 2020 Nikolai Vazquez
+- **encodify 1.0.3** (Apache-2.0 OR MIT). autori: Stalwart Labs LLC <hello@stalw.art>
 - **encoding_rs 0.8.44** ((Apache-2.0 OR MIT) AND BSD-3-Clause). Copyright Mozilla Foundation; Copyright © WHATWG (Apple, Google, Mozilla, Microsoft)
 - **endi 1.1.1** (MIT). autori: Zeeshan Ali Khan <zeenix@gmail.com>
 - **enumflags2 0.7.12** (MIT OR Apache-2.0). Copyright 2017-2023 Maik Klein, Maja Kądziołka; Copyright (c) 2017-2023 Maik Klein, Maja Kądziołka
@@ -165,6 +166,7 @@ Copyright (c) 2026 invoice contributors. A scelta, sotto licenza MIT oppure Apac
 - **gtk3-macros 0.19.0** (MIT). autori: The gtk-rs Project Developers
 - **hashbrown 0.12.3** (MIT OR Apache-2.0). Copyright (c) 2016 Amanieu d'Antras
 - **hashbrown 0.17.2** (MIT OR Apache-2.0). Copyright (c) 2016 Amanieu d'Antras
+- **hashify 0.3.2** (Apache-2.0 OR MIT). autori: Stalwart Labs <hello@stalw.art>
 - **hashlink 0.12.3** (MIT OR Apache-2.0). autori: vedi https://github.com/djc/hashlink
 - **heck 0.5.0** (MIT OR Apache-2.0). Copyright (c) 2015 The Rust Project Developers
 - **hex 0.4.3** (MIT OR Apache-2.0). Copyright (c) 2013-2014 The Rust Project Developers; Copyright (c) 2015-2020 The rust-hex Developers
@@ -204,6 +206,7 @@ Copyright (c) 2026 invoice contributors. A scelta, sotto licenza MIT oppure Apac
 - **litemap 0.8.3** (Unicode-3.0). Copyright © 2020-2024 Unicode, Inc
 - **lock_api 0.4.14** (MIT OR Apache-2.0). Copyright (c) 2016 The Rust Project Developers
 - **log 0.4.35** (MIT OR Apache-2.0). Copyright (c) 2014 The Rust Project Developers
+- **mail-parser 1.0.6** (Apache-2.0 OR MIT). autori: Stalwart Labs <hello@stalw.art>
 - **markup5ever 0.40.0** (MIT OR Apache-2.0). Copyright (c) 2014 The html5ever Project Developers
 - **memchr 2.8.4** (Unlicense OR MIT). Copyright (c) 2015 Andrew Gallant
 - **memoffset 0.9.1** (MIT). Copyright (c) 2017 Gilad Naaman
