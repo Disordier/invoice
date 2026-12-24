@@ -62,6 +62,8 @@ struct Scanner {
     restored: bool,
     /// The thread of the last scan.
     thread: Option<JoinHandle<()>>,
+    /// The application is ending: no scan is to start.
+    closed: bool,
 }
 
 #[derive(Default)]
@@ -90,7 +92,7 @@ pub struct Session {
     db_path: PathBuf,
     /// For everything but the scan, which has its own.
     reader: Mutex<Index>,
-    /// `IDLE`, `SCANNING` or `CANCELLED`.
+    /// `IDLE`, `SCANNING`, `CANCELLED` or `SCANNING_AND_AGAIN`.
     state: AtomicU8,
     /// Why the last scan failed.
     failure: Mutex<Option<String>>,
@@ -104,6 +106,8 @@ const IDLE: u8 = 0;
 const SCANNING: u8 = 1;
 /// The scan is to stop, but has not yet.
 const CANCELLED: u8 = 2;
+/// Another scan is to follow this one, which may have gone past what is new.
+const SCANNING_AND_AGAIN: u8 = 3;
 
 /// The file of an invoice, on its own or attached to a message.
 #[derive(Debug, Clone)]
@@ -136,6 +140,59 @@ impl Library {
         scan.join();
     }
 
+    /// Stops the scan, and lets no other start.
+    pub(super) fn close(&self) {
+        let mut scan = lock(&self.scan);
+        scan.closed = true;
+        self.stop(&mut scan);
+    }
+
+    /// Tells the interface.
+    pub(super) fn tell(&self, event: Event) {
+        self.events.emit(event);
+    }
+
+    /// The open folder, as long as it is there. The remembered one may still
+    /// have to be opened.
+    pub(super) fn session(&self) -> Result<Arc<Session>, AppError> {
+        let current = lock(&self.current);
+        let (session, folder) = (current.session.clone(), current.folder.is_some());
+        drop(current);
+        match session {
+            Some(session) if session.folder.is_dir() => Ok(session),
+            None if !folder => Err(no_folder("Nessuna cartella aperta.")),
+            _ => Err(no_folder("La cartella di lavoro non è disponibile.")),
+        }
+    }
+
+    /// Whether the open folder is the one with this index.
+    pub(super) fn is_open(&self, db_path: &Path) -> bool {
+        let current = lock(&self.current);
+        let session = current.session.as_ref();
+        session.is_some_and(|session| session.db_path == db_path)
+    }
+
+    /// Scans the folder with this index, if it is still the open one, for what
+    /// has just been put there. If a scan is running another follows it.
+    pub(super) fn scan_for_new(&self, db_path: &Path) {
+        let mut scan = lock(&self.scan);
+        let session = lock(&self.current).session.clone();
+        let Some(session) = session.filter(|session| session.db_path == db_path) else {
+            return;
+        };
+        if !scan.closed && check_folder(&session.folder).is_ok() && !session.scan_again() {
+            self.start(session, &mut scan);
+        }
+    }
+
+    /// Starts a scan, once the last one, which is not to go on, has ended.
+    fn start(&self, session: Arc<Session>, scan: &mut Scanner) {
+        // It is stopping, or telling that it ended.
+        scan.join();
+        session.state.store(SCANNING, Ordering::Release);
+        self.launch(session, scan);
+    }
+
     /// Starts the scan of a session that is already marked as `SCANNING`: it can
     /// be cancelled from then on.
     fn launch(&self, session: Arc<Session>, scan: &mut Scanner) {
@@ -150,14 +207,6 @@ impl Scanner {
             // If it panicked there is nothing else to do about it.
             let _ = thread.join();
         }
-    }
-}
-
-/// The scan must not outlive who listens to it.
-impl Drop for Library {
-    fn drop(&mut self) {
-        let mut scan = lock(&self.scan);
-        self.stop(&mut scan);
     }
 }
 
@@ -183,7 +232,9 @@ impl Backend {
                 Ok(Some(folder)) => {
                     lock(&self.library.current).folder = Some(folder.clone());
                     // The problem is kept for `library_state`.
-                    let _ = self.reopen(&folder, &mut scan);
+                    if self.reopen(&folder, &mut scan).is_ok() {
+                        self.pec.fetch_at_once();
+                    }
                 }
                 Err(error) => {
                     lock(&self.library.current).problem = Some(AppError::from(error).message);
@@ -235,6 +286,7 @@ impl Backend {
             session: Some(session.clone()),
             problem: None,
         };
+        self.pec.folder_opened(&session.db_path);
         library.launch(session, scan);
         Ok(())
     }
@@ -315,14 +367,7 @@ impl Backend {
     /// The open folder, as long as it is there.
     pub fn session(&self) -> Result<Arc<Session>, AppError> {
         self.restore();
-        let current = lock(&self.library.current);
-        let (session, folder) = (current.session.clone(), current.folder.is_some());
-        drop(current);
-        match session {
-            Some(session) if session.folder.is_dir() => Ok(session),
-            None if !folder => Err(no_folder("Nessuna cartella aperta.")),
-            _ => Err(no_folder("La cartella di lavoro non è disponibile.")),
-        }
+        self.library.session()
     }
 
     /// Brings the list up to date with the folder. Nothing to do if a scan is
@@ -336,11 +381,8 @@ impl Backend {
         match (session, folder) {
             (Some(session), _) => {
                 check_folder(&session.folder)?;
-                if session.state.load(Ordering::Acquire) != SCANNING {
-                    // The last one is stopping, or telling that it ended.
-                    scan.join();
-                    session.state.store(SCANNING, Ordering::Release);
-                    self.library.launch(session, &mut scan);
+                if !session.scanning() {
+                    self.library.start(session, &mut scan);
                 }
                 Ok(())
             }
@@ -420,10 +462,13 @@ impl Backend {
         Ok(())
     }
 
-    /// Forgets the settings and closes the folder. The imported stylesheets,
-    /// the indexes with their flags and what is still to be moved from one to
-    /// another stay.
+    /// Forgets the settings and the PEC mailboxes, with their passwords, and
+    /// closes the folder. What was downloaded, the imported stylesheets, the
+    /// indexes with their flags and what is still to be moved from one to
+    /// another stay. If the keychain refuses, all the settings stay.
     pub fn reset_settings(&self) -> Result<(), AppError> {
+        // Held until the end: no download is to start meanwhile.
+        let _changing = self.forget_mailboxes()?;
         // First: a folder being opened is not to come back after.
         let mut scan = lock(&self.library.scan);
         self.forget_settings()?;
@@ -448,7 +493,7 @@ impl Backend {
 
     /// Tells the interface to ask again for what it shows.
     pub(super) fn changed(&self) {
-        self.library.events.emit(Event::LibraryChanged);
+        self.library.tell(Event::LibraryChanged);
     }
 }
 
@@ -481,6 +526,11 @@ impl Session {
         &self.folder
     }
 
+    /// Where the index is: it tells a folder from another.
+    pub(super) fn db_path(&self) -> &Path {
+        &self.db_path
+    }
+
     /// To be held only for as long as a query takes.
     pub(super) fn index(&self) -> MutexGuard<'_, Index> {
         lock(&self.reader)
@@ -489,11 +539,41 @@ impl Session {
     /// Asks the scan to stop. If there is none this does nothing, also to the
     /// next one.
     fn cancel(&self) {
-        let (from, to) = (SCANNING, CANCELLED);
-        let order = Ordering::AcqRel;
-        let _ = self
-            .state
-            .compare_exchange(from, to, order, Ordering::Acquire);
+        self.change(|state| match state {
+            SCANNING | SCANNING_AND_AGAIN => CANCELLED,
+            other => other,
+        });
+    }
+
+    /// Asks the scan to be followed by another; `false` if none is running that
+    /// will go on.
+    fn scan_again(&self) -> bool {
+        let before = self.change(|state| match state {
+            SCANNING => SCANNING_AND_AGAIN,
+            other => other,
+        });
+        before == SCANNING || before == SCANNING_AND_AGAIN
+    }
+
+    /// Marks the scan as ended; `true` if another is to follow, which is then
+    /// already marked as running.
+    fn ended(&self) -> bool {
+        let before = self.change(|state| match state {
+            SCANNING_AND_AGAIN => SCANNING,
+            _ => IDLE,
+        });
+        before == SCANNING_AND_AGAIN
+    }
+
+    /// Whether there is a scan that has not been cancelled.
+    fn scanning(&self) -> bool {
+        let state = self.state.load(Ordering::Acquire);
+        state == SCANNING || state == SCANNING_AND_AGAIN
+    }
+
+    /// Changes the state in one step, and returns what it was.
+    fn change(&self, to: impl Fn(u8) -> u8) -> u8 {
+        self.state.update(Ordering::AcqRel, Ordering::Acquire, to)
     }
 
     fn cancelled(&self) -> bool {
@@ -585,8 +665,13 @@ fn check_folder(folder: &Path) -> Result<(), AppError> {
     Ok(())
 }
 
-/// The thread of a scan.
+/// The thread of a scan, and of those that were asked for while it ran.
 fn run_scan(session: &Session, events: &Events) {
+    while scan_once(session, events) {}
+}
+
+/// Returns whether another scan is to follow.
+fn scan_once(session: &Session, events: &Events) -> bool {
     // A panic must not leave the interface waiting. The hook has logged it.
     let result = catch_unwind(AssertUnwindSafe(|| scan_session(session, events)));
     let (mut report, failure) = match result {
@@ -600,9 +685,10 @@ fn run_scan(session: &Session, events: &Events) {
     // Not those of this scan only: a file is not read again until it changes.
     report.errors = session.errors().map_or(0, |errors| errors.len() as u64);
     *lock(&session.failure) = failure;
-    session.state.store(IDLE, Ordering::Release);
+    let again = session.ended();
     events.emit(Event::ScanFinished(report));
     events.emit(Event::LibraryChanged);
+    again
 }
 
 /// What is said of a scan that did nothing. If it failed, why is in
@@ -699,5 +785,41 @@ mod tests {
             [Event::ScanFinished(stopped()), Event::LibraryChanged]
         );
         assert_eq!(session.state.load(Ordering::Acquire), IDLE);
+    }
+
+    /// The files of a download can be where the scan has already been.
+    #[test]
+    fn a_scan_asked_for_during_another_follows_it() {
+        let temp = tempfile::tempdir().unwrap();
+        let folder = temp.path().join("fatture");
+        fs::create_dir(&folder).unwrap();
+        let session = Session::open(&folder, temp.path().join("index.sqlite")).unwrap();
+        let events = Events::default();
+        let told = Arc::new(Mutex::new(Vec::new()));
+        let listener = told.clone();
+        *lock(&events.0) = Some(Arc::new(move |event| lock(&listener).push(event)));
+
+        // None is running: it is to be started.
+        assert!(!session.scan_again());
+        session.state.store(SCANNING, Ordering::Release);
+        // However many times, one is enough.
+        assert!(session.scan_again() && session.scan_again());
+        assert!(session.scanning());
+        run_scan(&session, &events);
+        let one = [
+            Event::ScanFinished(ScanReport::default()),
+            Event::LibraryChanged,
+        ];
+        assert_eq!(*lock(&told), [one.clone(), one].concat());
+        assert_eq!(session.state.load(Ordering::Acquire), IDLE);
+
+        // Cancelling stops both.
+        session.state.store(SCANNING, Ordering::Release);
+        session.scan_again();
+        session.cancel();
+        assert!(!session.scan_again());
+        lock(&told).clear();
+        run_scan(&session, &events);
+        assert_eq!(lock(&told).len(), 2);
     }
 }

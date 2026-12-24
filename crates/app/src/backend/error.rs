@@ -1,5 +1,6 @@
 use std::io;
 
+use invoice_core::pec::{PecError, SecretError};
 use invoice_core::{AttachmentError, IndexError, RenderError, StoreError, UnwrapError};
 use serde::Serialize;
 
@@ -54,6 +55,36 @@ impl From<StoreError> for AppError {
             StoreError::NoSuchMailbox => "casella_assente",
         };
         AppError::new(code, sentence(&error))
+    }
+}
+
+impl From<PecError> for AppError {
+    fn from(error: PecError) -> AppError {
+        let code = match error {
+            PecError::Connection => "pec_connessione",
+            PecError::Certificate => "pec_certificato",
+            PecError::Login => "pec_accesso",
+            PecError::Unavailable => "pec_non_disponibile",
+            PecError::Folder => "pec_cartella",
+            PecError::DownloadFolder => "pec_cartella_di_lavoro",
+            PecError::Keychain(error) => return error.into(),
+            PecError::Protocol | PecError::Store(_) | PecError::Index(_) | PecError::Io(_) => "pec",
+        };
+        AppError::new(code, sentence(&error))
+    }
+}
+
+impl From<SecretError> for AppError {
+    fn from(error: SecretError) -> AppError {
+        let mut message = sentence(&error);
+        // The engine does not notice a service that starts after the first use.
+        if error == SecretError::Unavailable {
+            message.push_str(
+                " Se il servizio delle password del sistema è stato avviato dopo l'app, \
+                 può essere necessario riavviarla.",
+            );
+        }
+        AppError::new("pec_portachiavi", message)
     }
 }
 

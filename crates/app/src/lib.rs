@@ -9,7 +9,7 @@ pub mod print_window;
 pub mod startup;
 
 use tauri::ipc::Invoke;
-use tauri::{AppHandle, Emitter, Manager, Runtime, WindowEvent};
+use tauri::{AppHandle, Emitter, Manager, RunEvent, Runtime, WindowEvent};
 use tauri_plugin_dialog::{DialogExt, MessageDialogKind};
 
 use backend::{AppError, Backend, Event, ScanProgress};
@@ -72,6 +72,14 @@ pub fn run(backend: Result<Backend, AppError>) -> tauri::Result<()> {
             commands::import_stylesheet,
             commands::remove_stylesheet,
             commands::reset_settings,
+            commands::mailboxes,
+            commands::save_mailbox,
+            commands::delete_mailbox,
+            commands::test_mailbox,
+            commands::pec_state,
+            commands::fetch_pec,
+            commands::cancel_fetch,
+            commands::refetch_all,
         ]));
     let builder = match backend {
         Ok(backend) => builder.manage(backend).setup(|app| {
@@ -90,7 +98,16 @@ pub fn run(backend: Result<Backend, AppError>) -> tauri::Result<()> {
             Ok(())
         }),
     };
-    builder.run(tauri::generate_context!())
+    let app = builder.build(tauri::generate_context!())?;
+    app.run(|app, event| {
+        // The process ends just after, and the backend is not dropped.
+        if let RunEvent::Exit = event
+            && let Some(backend) = app.try_state::<Backend>()
+        {
+            backend.shut_down();
+        }
+    });
+    Ok(())
 }
 
 /// Refuses the commands of any window but that of the interface. Tauri asks no
@@ -116,5 +133,7 @@ fn emit(app: &AppHandle, event: Event) {
         }
         Event::ScanFinished(report) => app.emit("scan-finished", report),
         Event::LibraryChanged => app.emit("library-changed", ()),
+        Event::PecProgress(progress) => app.emit("pec-progress", progress),
+        Event::PecFinished(results) => app.emit("pec-finished", results),
     };
 }

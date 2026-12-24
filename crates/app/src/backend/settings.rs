@@ -9,10 +9,11 @@ use std::path::Path;
 use invoice_core::MAX_STYLESHEET;
 
 use super::dto::{Stylesheet, ViewRef};
+use super::pec::{MAX_INTERVAL, PEC_INTERVAL};
 use super::{AppError, Backend};
 
 /// Those of the interface. The store has others, which are internal.
-const KEYS: [&str; 5] = ["columns", "parties", "theme", "view", "zoom"];
+const KEYS: [&str; 6] = ["columns", "parties", PEC_INTERVAL, "theme", "view", "zoom"];
 
 /// Longest value, in bytes: more than any of them needs.
 const MAX_VALUE: usize = 200;
@@ -43,7 +44,11 @@ impl Backend {
                 let message = "Valore non valido per un'impostazione.";
                 AppError::new("impostazione", message)
             })?;
-        Ok(self.store().set(key, &value)?)
+        self.store().set(key, &value)?;
+        if key == PEC_INTERVAL {
+            self.pec.set_interval(Some(&value));
+        }
+        Ok(())
     }
 
     /// Imports the stylesheet file at `path`. Only that file is read: nothing
@@ -114,6 +119,9 @@ fn normalized(key: &str, value: &str) -> Option<String> {
         "parties" => value
             .parse()
             .is_ok_and(|share: u32| (10..=90).contains(&share)),
+        PEC_INTERVAL => value
+            .parse()
+            .is_ok_and(|minutes: u32| minutes <= MAX_INTERVAL),
         "theme" => ["light", "dark", "system"].contains(&value),
         "view" => {
             // Without whatever else there is in it.

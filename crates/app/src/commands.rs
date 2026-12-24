@@ -11,8 +11,9 @@ use tauri::{AppHandle, Manager, State};
 
 use crate::backend::{
     self, AppError, AppInfo, Attachment, AttachmentExport, Backend, Confirmation, DeleteReport,
-    Facet, FacetKind, FileCount, Filter, InvoiceId, InvoicePage, LibraryState, MonthCount,
-    PrintReport, ScanError, Signatures, Stylesheet, ViewRef,
+    Facet, FacetKind, FileCount, Filter, InvoiceId, InvoicePage, LibraryState, Mailbox,
+    MailboxInput, MailboxTest, MonthCount, PecState, PrintReport, ScanError, Signatures,
+    Stylesheet, ViewRef,
 };
 use crate::print_window;
 
@@ -201,6 +202,49 @@ pub fn get_settings(backend: State<'_, Backend>) -> Result<BTreeMap<String, Stri
 #[tauri::command(async)]
 pub fn set_setting(backend: State<'_, Backend>, key: &str, value: &str) -> Result<()> {
     backend.set_setting(key, value)
+}
+
+// The keychain can ask the user something before it answers: whatever uses it, or
+// can wait for who does, has a thread for itself.
+
+#[tauri::command]
+pub async fn mailboxes(app: AppHandle) -> Result<Vec<Mailbox>> {
+    apart(app, |backend| backend.mailboxes()).await
+}
+
+#[tauri::command]
+pub async fn save_mailbox(app: AppHandle, mailbox: MailboxInput) -> Result<Mailbox> {
+    apart(app, move |backend| backend.save_mailbox(mailbox)).await
+}
+
+#[tauri::command]
+pub async fn delete_mailbox(app: AppHandle, id: i64) -> Result<()> {
+    apart(app, move |backend| backend.delete_mailbox(id)).await
+}
+
+#[tauri::command]
+pub async fn test_mailbox(app: AppHandle, mailbox: MailboxInput) -> Result<MailboxTest> {
+    apart(app, move |backend| backend.test_mailbox(mailbox)).await
+}
+
+#[tauri::command(async)]
+pub fn pec_state(backend: State<'_, Backend>) -> PecState {
+    backend.pec_state()
+}
+
+#[tauri::command]
+pub async fn fetch_pec(app: AppHandle, mailbox_id: Option<i64>) -> Result<()> {
+    apart(app, move |backend| backend.fetch_pec(mailbox_id)).await
+}
+
+#[tauri::command(async)]
+pub fn cancel_fetch(backend: State<'_, Backend>) {
+    backend.cancel_fetch();
+}
+
+#[tauri::command]
+pub async fn refetch_all(app: AppHandle, mailbox_id: i64) -> Result<()> {
+    apart(app, move |backend| backend.refetch_all(mailbox_id)).await
 }
 
 /// Does a long work on a thread where it can wait.

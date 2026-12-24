@@ -588,7 +588,7 @@ fn avanzamento_non_inonda() {
         match app.next() {
             Event::ScanProgress { done, total } => progress.push((done, total)),
             Event::ScanFinished(_) => break,
-            Event::LibraryChanged => {}
+            Event::LibraryChanged | Event::PecProgress(_) | Event::PecFinished(_) => {}
         }
     }
     let tenths = start.elapsed().as_millis() as usize / 100;

@@ -7,9 +7,15 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
-use invoice_app::backend::{AppError, Backend, Bin, Event, Filter, InvoicePage, Row, ScanReport};
+use invoice_app::backend::{
+    AppError, Backend, Bin, Event, Filter, InvoicePage, PecResult, Row, ScanReport, Servers, World,
+};
+use invoice_core::pec::testing::{self, Limits};
+use invoice_core::pec::{
+    FetchProgress, FetchReport, Mailbox, MemorySecrets, Password, PecError, SecretError, Secrets,
+};
 use invoice_core::{Index, IndexError, Store};
 use tempfile::{TempDir, tempdir};
 
@@ -30,6 +36,81 @@ pub struct Lab {
     pub temp: TempDir,
     /// The trash that the backends of this folder are given: never that of the system.
     pub bin: FakeBin,
+    /// The keychain that they are given: never that of the system.
+    pub secrets: FakeSecrets,
+    /// The time of their timer.
+    pub clock: FakeClock,
+}
+
+/// A keychain in memory, which can be missing.
+#[derive(Clone, Default)]
+pub struct FakeSecrets {
+    pub kept: Arc<MemorySecrets>,
+    pub missing: Arc<AtomicBool>,
+}
+
+impl FakeSecrets {
+    fn kept(&self) -> Result<&MemorySecrets, SecretError> {
+        match self.missing.load(Ordering::Relaxed) {
+            true => Err(SecretError::Unavailable),
+            false => Ok(&self.kept),
+        }
+    }
+}
+
+impl Secrets for FakeSecrets {
+    fn get(&self, mailbox: i64) -> Result<Option<Password>, SecretError> {
+        self.kept()?.get(mailbox)
+    }
+
+    fn set(&self, mailbox: i64, password: &Password) -> Result<(), SecretError> {
+        self.kept()?.set(mailbox, password)
+    }
+
+    fn delete(&self, mailbox: i64) -> Result<(), SecretError> {
+        self.kept()?.delete(mailbox)
+    }
+}
+
+/// A clock that moves only when it is told.
+#[derive(Clone)]
+pub struct FakeClock(Arc<Mutex<Instant>>);
+
+impl FakeClock {
+    pub fn advance(&self, time: Duration) {
+        *self.0.lock().unwrap() += time;
+    }
+}
+
+/// The servers of the tests, on this computer and without TLS.
+struct PlainServers;
+
+impl Servers for PlainServers {
+    fn test_connection(&self, mailbox: &Mailbox, password: &Password) -> Result<u32, PecError> {
+        testing::test_connection(Limits::default(), mailbox, password)
+    }
+
+    fn fetch(
+        &self,
+        mailbox: &Mailbox,
+        password: &Password,
+        work_folder: &Path,
+        index: &Index,
+        store: &Store,
+        stop: &dyn Fn() -> bool,
+        on_progress: &mut dyn FnMut(FetchProgress),
+    ) -> Result<FetchReport, PecError> {
+        testing::fetch(
+            Limits::default(),
+            mailbox,
+            password,
+            work_folder,
+            index,
+            store,
+            stop,
+            on_progress,
+        )
+    }
 }
 
 type Hook = Box<dyn FnMut(&Path) + Send>;
@@ -71,6 +152,8 @@ impl Lab {
         let lab = Lab {
             temp: tempdir().unwrap(),
             bin: FakeBin::default(),
+            secrets: FakeSecrets::default(),
+            clock: FakeClock(Arc::new(Mutex::new(Instant::now()))),
         };
         fs::create_dir(lab.root()).unwrap();
         fs::create_dir(lab.temp.path().join("dati")).unwrap();
@@ -112,11 +195,15 @@ impl Lab {
     pub fn gated(&self) -> App {
         let data = self.temp.path().join("dati");
         let store = Store::open(&data.join("app.sqlite")).unwrap();
-        let backend = Backend::with_indexes(
-            store,
-            Box::new(move |folder| index_path(&data, folder)),
-            Box::new(self.bin.clone()),
-        );
+        let clock = self.clock.clone();
+        let world = World {
+            locate: Box::new(move |folder| index_path(&data, folder)),
+            bin: Box::new(self.bin.clone()),
+            secrets: Box::new(self.secrets.clone()),
+            servers: Box::new(PlainServers),
+            clock: Box::new(move || *clock.0.lock().unwrap()),
+        };
+        let backend = Backend::in_world(store, world);
         let (gate, gate_receiver) = channel();
         let gate_receiver = Mutex::new(gate_receiver);
         let (sender, events) = channel();
@@ -205,6 +292,15 @@ impl App {
         };
         assert_eq!(self.next(), Event::LibraryChanged);
         report
+    }
+
+    /// Waits for the end of a download from the mailboxes.
+    pub fn wait_fetched(&self) -> Vec<PecResult> {
+        loop {
+            if let Event::PecFinished(results) = self.next() {
+                return results;
+            }
+        }
     }
 
     pub fn list(&self, filter: Filter) -> InvoicePage {

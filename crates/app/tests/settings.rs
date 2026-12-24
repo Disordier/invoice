@@ -52,6 +52,7 @@ fn le_impostazioni_si_ritrovano_senza_quelle_interne() {
     let values = [
         ("columns", "[264,440,566.5]"),
         ("parties", "35"),
+        ("pec_interval", "60"),
         ("theme", "dark"),
         ("view", r#"{"kind":"custom","id":1}"#),
         ("zoom", "150"),
@@ -74,6 +75,9 @@ fn valori_ammessi() {
     for (key, value) in [
         ("zoom", "50"),
         ("zoom", "300"),
+        ("pec_interval", "0"),
+        ("pec_interval", "1"),
+        ("pec_interval", "1440"),
         ("theme", "light"),
         ("theme", "system"),
         ("view", r#"{"kind":"semplificata"}"#),
@@ -102,6 +106,10 @@ fn valori_ammessi() {
         ("parties", "9"),
         ("parties", "91"),
         ("parties", "0.5"),
+        ("pec_interval", "1441"),
+        ("pec_interval", "-1"),
+        ("pec_interval", "1.5"),
+        ("pec_interval", ""),
         ("theme", "blu"),
         ("view", "completa"),
         ("view", r#"{"kind":"altra"}"#),

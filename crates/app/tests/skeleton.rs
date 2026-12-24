@@ -7,6 +7,7 @@ use invoice_app::backend::{AppError, Backend};
 use invoice_app::logging::{self, MAX_SIZE};
 use invoice_app::navigation::allowed;
 use invoice_app::startup::run_guarded;
+use invoice_core::pec::{PecError, SecretError};
 use invoice_core::{IndexError, Store, StoreError};
 use tauri::Url;
 use tempfile::tempdir;
@@ -171,6 +172,29 @@ fn errors_have_a_code_and_a_message_for_the_user() {
             "casella_non_valida",
         ),
         (AppError::from(StoreError::NoSuchMailbox), "casella_assente"),
+        (AppError::from(PecError::Connection), "pec_connessione"),
+        (AppError::from(PecError::Certificate), "pec_certificato"),
+        (AppError::from(PecError::Login), "pec_accesso"),
+        (AppError::from(PecError::Unavailable), "pec_non_disponibile"),
+        (AppError::from(PecError::Folder), "pec_cartella"),
+        (
+            AppError::from(PecError::DownloadFolder),
+            "pec_cartella_di_lavoro",
+        ),
+        (
+            AppError::from(PecError::Keychain(SecretError::Refused)),
+            "pec_portachiavi",
+        ),
+        (AppError::from(PecError::Protocol), "pec"),
+        (
+            AppError::from(PecError::Store(StoreError::NotAStore)),
+            "pec",
+        ),
+        (AppError::from(PecError::Index(IndexError::InUse)), "pec"),
+        (
+            AppError::from(PecError::Io(io::Error::other("SEGRETO"))),
+            "pec",
+        ),
     ] {
         let json = serde_json::to_value(&error).unwrap();
         assert_eq!(json["code"], code);

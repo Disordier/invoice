@@ -1,7 +1,8 @@
 //! The types exchanged with the interface, mirrored in `ui/src/lib/types.ts`.
 //! What is `None` is left out: there it is `undefined`.
 
-use serde::{Deserialize, Serialize};
+use invoice_core::pec::{self, Password};
+use serde::{Deserialize, Deserializer, Serialize};
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -295,6 +296,107 @@ pub enum Event {
     ScanProgress { done: u64, total: u64 },
     ScanFinished(ScanReport),
     LibraryChanged,
+    PecProgress(PecProgress),
+    PecFinished(Vec<PecResult>),
+}
+
+/// A PEC mailbox. The password never goes to the interface.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Mailbox {
+    pub id: i64,
+    pub name: String,
+    pub host: String,
+    pub port: u16,
+    pub user: String,
+    /// The IMAP folder.
+    pub folder: String,
+    pub active: bool,
+    /// `false` also if the keychain does not say.
+    pub has_password: bool,
+}
+
+impl Mailbox {
+    pub(super) fn new(mailbox: pec::Mailbox, has_password: bool) -> Mailbox {
+        Mailbox {
+            id: mailbox.id,
+            name: mailbox.name,
+            host: mailbox.host,
+            port: mailbox.port,
+            user: mailbox.user,
+            folder: mailbox.folder,
+            active: mailbox.active,
+            has_password,
+        }
+    }
+}
+
+/// A mailbox to be added, changed or tried. Without `Debug`: it is not to be
+/// printed.
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MailboxInput {
+    /// `None` for a new one.
+    pub id: Option<i64>,
+    pub name: String,
+    pub host: String,
+    /// Any number, so that a wrong one is refused as the other fields are.
+    pub port: i64,
+    pub user: String,
+    pub folder: String,
+    pub active: bool,
+    /// `None`, or empty, to leave the one that there is.
+    #[serde(default, deserialize_with = "password")]
+    pub password: Option<Password>,
+}
+
+fn password<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Option<Password>, D::Error> {
+    let password = Option::<String>::deserialize(deserializer)?;
+    Ok(password.map(Password::new))
+}
+
+/// What the server said of a mailbox that was tried.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MailboxTest {
+    /// In the IMAP folder, invoices or not.
+    pub messages: u32,
+}
+
+/// In numbers of messages, invoices or not.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PecProgress {
+    pub mailbox_id: i64,
+    pub done: u64,
+    pub total: u64,
+}
+
+/// What the download of a mailbox did.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PecResult {
+    pub mailbox_id: i64,
+    pub name: String,
+    /// New invoices. If there is a problem this and the other numbers are zero,
+    /// though something may have been downloaded before it.
+    pub saved: u64,
+    /// Invoices that were in the working folder already.
+    pub already_there: u64,
+    /// Messages.
+    pub skipped: u64,
+    pub interrupted: bool,
+    /// Why it failed, in Italian.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub problem: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PecState {
+    pub fetching: bool,
+    /// Of the last download that ended.
+    pub last_results: Vec<PecResult>,
 }
 
 /// What the interface can show of an attachment, decided from its content.

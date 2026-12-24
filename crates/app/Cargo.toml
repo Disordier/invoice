@@ -34,6 +34,8 @@ windows-sys = { version = "0.61.2", features = ["Win32_Foundation", "Win32_UI_Wi
 
 [dev-dependencies]
 base64 = "0.23.1"
+# The way to a server without TLS, for the tests only: see the feature.
+invoice-core = { path = "../core", features = ["testing"] }
 # Only to make the store of a test fail.
 rusqlite = { version = "0.44.0", features = ["bundled"] }
 tauri = { version = "2", features = ["test"] }
