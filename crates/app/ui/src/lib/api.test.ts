@@ -455,10 +455,57 @@ test('mock: the mailboxes, with the rules of the backend and without the passwor
   const moved = { ...MAILBOX, id: 3, host: 'altro.example' };
   await expect(mock.saveMailbox(moved)).rejects.toMatchObject({ code: 'casella_non_valida' });
   await expect(mock.testMailbox(moved)).rejects.toMatchObject({ code: 'casella_non_valida' });
+  await expect(mock.testMailbox(MAILBOX)).rejects.toEqual({
+    code: 'casella_non_valida',
+    message: 'Manca la password della casella.',
+  });
   expect(await mock.testMailbox({ ...MAILBOX, id: 3 })).toEqual({ messages: 128 });
   const [, , wrong] = await mock.mailboxes();
   await expect(mock.testMailbox(wrong!)).rejects.toMatchObject({ code: 'pec_accesso' });
   expect(await mock.deleteMailbox(3)).toEqual({});
   expect(await mock.mailboxes()).toHaveLength(2);
   expect(await createMock(createControl('?mailboxes=none')).mailboxes()).toEqual([]);
+});
+
+test('mock: the fields of a mailbox are checked as the backend does', async () => {
+  const mock = createMock();
+  const wrong: [Partial<MailboxInput>, string][] = [
+    [{ name: ' ' }, 'Manca il nome della casella.'],
+    [{ name: '\u{1F4EC}'.repeat(61) }, 'Il nome della casella supera i 60 caratteri.'],
+    ...['a/b', 'a:b', '.nascosta', 'fine.', ' a', 'a  b', 'a..b', 'con', 'LPT1.x', 'a\u202eb'].map(
+      (name): [Partial<MailboxInput>, string] => [
+        { name },
+        'Il nome della casella non può essere il nome di una cartella.',
+      ],
+    ),
+    ...['', 'a b', 'imaps://a', 'a\nb'].map((host): [Partial<MailboxInput>, string] => [
+      { host },
+      'Il server non è valido.',
+    ]),
+    [{ port: 0 }, 'La porta non è valida.'],
+    [{ port: 65536 }, 'La porta non è valida.'],
+    [{ user: ' ' }, "L'utente non è valido."],
+    [{ folder: '' }, 'La cartella della casella non è valida.'],
+  ];
+  for (const [change, message] of wrong) {
+    const mailbox = { ...MAILBOX, ...change, password: 'segreta' };
+    const refused = { code: 'casella_non_valida', message };
+    await expect(mock.saveMailbox(mailbox), JSON.stringify(change)).rejects.toEqual(refused);
+    await expect(mock.saveMailbox({ ...mailbox, id: 1 }), JSON.stringify(change)).rejects.toEqual(refused);
+  }
+  const port = { ...MAILBOX, port: 0, password: 'segreta' };
+  await expect(mock.testMailbox(port)).rejects.toMatchObject({ message: 'La porta non è valida.' });
+  for (const name of ['\u{1F4EC}'.repeat(60), 'Ditta S.r.l', 'Console', 'COM10', 'Società & Figli']) {
+    expect((await mock.saveMailbox({ ...MAILBOX, name })).name).toBe(name);
+  }
+  expect(await mock.mailboxes()).toHaveLength(7);
+});
+
+test('mock: a mailbox saved without a password cannot be tried', async () => {
+  const mock = createMock();
+  const { id } = await mock.saveMailbox(MAILBOX);
+  await expect(mock.testMailbox({ ...MAILBOX, id })).rejects.toEqual({
+    code: 'pec_accesso',
+    message: 'Manca la password della casella.',
+  });
 });

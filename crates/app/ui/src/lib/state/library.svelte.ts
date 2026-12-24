@@ -96,11 +96,9 @@ export class LibraryPart {
     const { list, pec, selection } = this.#parts;
     this.progress = progress;
     this.report = undefined;
+    pec.onScan(false);
     if (!this.state) return;
-    if (!this.state.scanning) {
-      this.state = { ...this.state, scanning: true };
-      pec.onScan();
-    }
+    if (!this.state.scanning) this.state = { ...this.state, scanning: true };
     // A selection must be able to gather its pages: the list can grow after it.
     if (!selection.waiting && performance.now() - list.refreshed >= GROWTH_MS) void list.refresh();
   }
@@ -110,12 +108,12 @@ export class LibraryPart {
     this.#finished++;
     this.progress = undefined;
     this.report = report;
+    pec.onScan(true);
     if (report.removed + report.updated > 0) selection.doubtful = true;
     if (!this.state) return;
     this.state = { ...this.state, scanning: false };
     // It tells whether the scan has failed.
     void problems.guard(() => this.load());
-    pec.onScan();
     // The list follows with `library-changed`.
   }
 

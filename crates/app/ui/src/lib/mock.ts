@@ -347,6 +347,38 @@ function unreadable(): AppError {
   return { code: 'file', message: 'Accesso al file o alla cartella negato.' };
 }
 
+function invalidMailbox(message: string): AppError {
+  return { code: 'casella_non_valida', message };
+}
+
+const validPort = (port: number) => port >= 1 && port <= 65535;
+
+/** What is not seen, or changes how the text around it is shown: `is_control_or_bidi` of the engine. */
+const UNSEEN = /[\p{Cc}\u00ad\u061c\u200b-\u200f\u2028-\u202f\u2060-\u2069\ufeff\u{e0000}-\u{e007f}]/u;
+const DEVICE = /^(con|prn|aux|nul|conin\$|conout\$|(com|lpt)[1-9¹²³]) *(\.|$)/i;
+
+/** Whether the engine would leave this name as it is for a folder: see its `safe_file_name`. */
+function isFolderName(name: string): boolean {
+  return !(
+    UNSEEN.test(name) ||
+    /[/\\<>:"|?*\u3164]|\.\.| {2}|^[. ]|[. ]$/.test(name) ||
+    /[^\S ]/.test(name) ||
+    DEVICE.test(name)
+  );
+}
+
+/** The rules of the store of the engine, in its order. */
+function checkFields({ name, host, port, user, folder }: MailboxInput): void {
+  const blank = (text: string) => !text.trim() || UNSEEN.test(text);
+  if (!name.trim()) throw invalidMailbox('Manca il nome della casella.');
+  if ([...name].length > 60) throw invalidMailbox('Il nome della casella supera i 60 caratteri.');
+  if (!isFolderName(name)) throw invalidMailbox('Il nome della casella non può essere il nome di una cartella.');
+  if (blank(host) || /[\s/]/.test(host)) throw invalidMailbox('Il server non è valido.');
+  if (!validPort(port)) throw invalidMailbox('La porta non è valida.');
+  if (blank(user)) throw invalidMailbox("L'utente non è valido.");
+  if (blank(folder)) throw invalidMailbox('La cartella della casella non è valida.');
+}
+
 /** Most invoices of one printing. */
 const MAX_PRINTED = 200;
 
@@ -469,12 +501,10 @@ export function createMock(control: MockControl = createControl()): Api {
   }
 
   /** Without a password, that of the mailbox is used: only with the same server and user. */
-  function checkPassword({ id, host, port, user, password }: MailboxInput) {
-    if (password) return;
+  function checkSameServer({ id, host, port, user }: MailboxInput) {
     const saved = findMailbox(id);
     if (saved.host === host && saved.port === port && saved.user === user) return;
-    const message = 'Server o utente sono cambiati: inserisci di nuovo la password.';
-    throw { code: 'casella_non_valida', message } satisfies AppError;
+    throw invalidMailbox('Server o utente sono cambiati: inserisci di nuovo la password.');
   }
 
   /** Why the server of a mailbox gives nothing. */
@@ -726,13 +756,16 @@ export function createMock(control: MockControl = createControl()): Api {
     saveMailbox: async (input) => {
       const { password, id, ...fields } = input;
       if (id !== undefined) checkIdle();
-      const lower = (name: string) => name.toLowerCase();
-      if (mailboxes.some((other) => other.id !== id && lower(other.name) === lower(fields.name))) {
-        const message = `Esiste già una casella con il nome «${fields.name}».`;
+      if (id !== undefined && !password) checkSameServer(input);
+      checkFields(input);
+      const saved = id === undefined ? undefined : findMailbox(id);
+      const name = fields.name.toLowerCase();
+      const taken = mailboxes.find((other) => other.id !== id && other.name.toLowerCase() === name);
+      if (taken) {
+        const message = `Esiste già una casella con il nome «${taken.name}».`;
         throw { code: 'casella_doppia', message } satisfies AppError;
       }
-      if (id !== undefined) checkPassword(input);
-      const hasPassword = password ? true : id !== undefined && findMailbox(id).hasPassword;
+      const hasPassword = password ? true : (saved?.hasPassword ?? false);
       const mailbox = { ...fields, id: id ?? ++lastMailbox, hasPassword };
       mailboxes = [...mailboxes.filter((other) => other.id !== id), mailbox];
       return mailbox;
@@ -744,7 +777,13 @@ export function createMock(control: MockControl = createControl()): Api {
       return {};
     },
     testMailbox: async (input) => {
-      checkPassword(input);
+      if (!validPort(input.port)) throw invalidMailbox('La porta non è valida.');
+      if (!input.password) {
+        const missing = 'Manca la password della casella.';
+        if (input.id === undefined) throw invalidMailbox(missing);
+        checkSameServer(input);
+        if (!findMailbox(input.id).hasPassword) throw { code: 'pec_accesso', message: missing } satisfies AppError;
+      }
       const refused = refusal(input);
       if (refused) throw refused;
       return { messages: 128 };

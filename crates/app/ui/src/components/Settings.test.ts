@@ -173,6 +173,7 @@ test('the reset is asked, and says what is not touched', async () => {
   for (const kept of ['fogli di stile importati', 'indice', 'contrassegni', 'file delle fatture']) {
     expect(text).toContain(kept);
   }
+  expect(text).toContain('vista, zoom, tema, larghezza dei riquadri e intervallo tra gli scaricamenti dalla PEC');
   expect(text).toContain('Vengono rimosse anche le caselle PEC con le loro password: i file già scaricati restano.');
   expect(text).toContain("La posizione dell'ultima cartella resta memorizzata solo fino all'apertura di un'altra");
   await click(answer('Annulla'));
@@ -288,14 +289,21 @@ test('the warning of a reset is said also in the settings, if they stay open', a
 });
 
 test('a reset that fails reads the mailboxes again: some may be gone', async () => {
-  const api = spyApi();
+  const { api, events } = scriptedApi();
   await openSettings(api);
+  events.pecFinished([
+    pecResult({ problem: 'Primo.' }),
+    pecResult({ mailboxId: 2, name: 'Studio di Prova', problem: 'Secondo.' }),
+  ]);
+  await settle();
   const [first] = await api.mailboxes();
   api.mailboxes.mockResolvedValue([first!]);
   api.resetSettings.mockRejectedValue({ code: 'pec_portachiavi', message: 'Caselle rimaste: «Ditta Titolare».' });
   await click(inDialog('Ripristina impostazioni predefinite'));
   await click(answer('Ripristina'));
-  expect(within(dialog()).getByRole('alert').textContent).toContain('Caselle rimaste');
+  expect(within(dialog()).getByText(/Caselle rimaste/)).toBeTruthy();
+  expect(within(dialog()).getByText('Ditta Titolare: Primo.')).toBeTruthy();
+  expect(screen.queryByText('Studio di Prova: Secondo.')).toBeNull();
   expect(within(dialog()).queryByText('Studio di Prova')).toBeNull();
   expect(within(dialog()).getByText('Ditta Titolare')).toBeTruthy();
 });

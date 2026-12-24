@@ -1,8 +1,9 @@
+/// <reference types="node" />
 import { fireEvent, screen, within } from '@testing-library/svelte';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 
 import { createControl } from '../lib/mock';
-import { pecResult, renderApp, scriptedApi, settle, spyApi, stubLayout } from '../test/render';
+import { deferred, pecResult, renderApp, scriptedApi, settle, spyApi, stubLayout } from '../test/render';
 
 beforeEach(() => stubLayout());
 afterEach(() => vi.restoreAllMocks());
@@ -145,6 +146,86 @@ test('what the backend refuses is said in its own words', async () => {
   await click(inPanel('Riscarica tutto da «Ditta Titolare»'));
   await click(answer('Riscarica tutto'));
   expect(panel().getByRole('alert').textContent).toContain('Nessuna cartella aperta.');
+});
+
+test('what comes of an action after the settings are closed is said by the window', async () => {
+  const unhandled = vi.fn();
+  process.on('unhandledRejection', unhandled);
+  try {
+    const error = { code: 'pec_portachiavi', message: 'Portachiavi chiuso.' };
+    const warning = 'La password può esservi rimasta.';
+    const ask = async (name: string, confirm: string) => {
+      await click(inPanel(name));
+      await click(answer(confirm));
+    };
+    const cases = [
+      {
+        command: 'deleteMailbox',
+        start: () => ask('Rimuovi «Ditta Titolare»', 'Rimuovi'),
+        end: (wait: ReturnType<typeof deferred<any>>) => wait.resolve({ warning }),
+        said: { warning, problem: undefined },
+      },
+      {
+        command: 'deleteMailbox',
+        start: () => ask('Rimuovi «Ditta Titolare»', 'Rimuovi'),
+        end: (wait: ReturnType<typeof deferred<any>>) => wait.reject(error),
+        said: { warning: undefined, problem: error.message },
+      },
+      {
+        command: 'refetchAll',
+        start: () => ask('Riscarica tutto da «Ditta Titolare»', 'Riscarica tutto'),
+        end: (wait: ReturnType<typeof deferred<any>>) => wait.reject(error),
+        said: { warning: undefined, problem: error.message },
+      },
+      {
+        command: 'setSetting',
+        start: () => fireEvent.change(interval(), { target: { value: '60' } }),
+        end: (wait: ReturnType<typeof deferred<any>>) => wait.reject(error),
+        said: { warning: undefined, problem: error.message },
+      },
+    ] as const;
+    for (const { command, start, end, said } of cases) {
+      const { app, api, unmount } = await openSettings();
+      const wait = deferred<any>();
+      api[command].mockReturnValue(wait.promise);
+      await start();
+      await click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Chiudi' }));
+      expect(screen.queryByRole('dialog')).toBeNull();
+      end(wait);
+      await settle();
+      expect({ warning: app.warning, problem: app.problem }, command).toEqual(said);
+      expect(screen.getByRole('alert').textContent).toContain(said.warning ?? said.problem);
+      unmount();
+    }
+    expect(unhandled).not.toHaveBeenCalled();
+  } finally {
+    process.off('unhandledRejection', unhandled);
+  }
+});
+
+test('whether there is a password is read again after a download, and when the settings open', async () => {
+  const { api, events } = scriptedApi();
+  const all = await api.mailboxes();
+  const missing = all.map((mailbox) => ({ ...mailbox, hasPassword: false }));
+  api.mailboxes.mockResolvedValue(missing);
+  await openSettings(api);
+  const badges = () => panel().queryAllByText('Senza password').length;
+  expect(badges()).toBe(2);
+  api.mailboxes.mockResolvedValue([all[0]!, missing[1]!]);
+  events.pecFinished([pecResult()]);
+  await settle();
+  expect(badges()).toBe(1);
+
+  await click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Chiudi' }));
+  api.mailboxes.mockResolvedValue(all);
+  await click(screen.getByRole('button', { name: 'Impostazioni' }));
+  expect(badges()).toBe(0);
+  await click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Chiudi' }));
+
+  // If they cannot be read again, those known stay.
+  api.mailboxes.mockRejectedValue({ code: 'impostazioni', message: 'Archivio non leggibile.' });
+  await click(screen.getByRole('button', { name: 'Impostazioni' }));
+  expect(items()).toHaveLength(2);
 });
 
 test('the interval: 15 minutes unless it was chosen, or never', async () => {

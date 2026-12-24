@@ -23,18 +23,20 @@
     {app.fetching ? 'Ferma' : 'Scarica dalla PEC'}
   </button>
 {/if}
-{#if app.fetching}
+<!-- Always there: what appears in it is announced. The count is not in it. -->
+<span aria-live="polite" class="truncate text-sm">
+  {#if app.stopping}
+    Interruzione…
+  {:else if app.fetching && !app.pecProgress}
+    <!-- The scan that comes first has its own bar. -->
+    Aggiornamento dell'elenco…
+  {/if}
+</span>
+{#if app.pecProgress && !app.stopping}
+  {const { done, total } = $derived(app.pecProgress)}
   <div class="flex min-w-0 items-center gap-2 text-sm" title={label}>
-    {#if app.stopping}
-      <span class="truncate">Interruzione…</span>
-    {:else if app.pecProgress}
-      {const { done, total } = $derived(app.pecProgress)}
-      <progress class="progress progress-primary w-24 min-w-8 shrink" aria-label={label} value={done} max={total || 1}
-      ></progress>
-      <span class="whitespace-nowrap tabular-nums">{formatCount(done)}/{formatCount(total)}</span>
-    {:else}
-      <!-- The scan that comes first has its own bar. -->
-      <span class="truncate">Aggiornamento dell'elenco…</span>
-    {/if}
+    <progress class="progress progress-primary w-24 min-w-8 shrink" aria-label={label} value={done} max={total || 1}
+    ></progress>
+    <span class="whitespace-nowrap tabular-nums">{formatCount(done)}/{formatCount(total)}</span>
   </div>
 {/if}

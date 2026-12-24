@@ -96,7 +96,10 @@
     onconfirm={reset}
     oncancel={cancel}
   >
-    <p>L'app dimentica la cartella di lavoro e le preferenze: vista, zoom, tema e larghezza dei riquadri.</p>
+    <p>
+      L'app dimentica la cartella di lavoro e le preferenze: vista, zoom, tema, larghezza dei riquadri e
+      intervallo tra gli scaricamenti dalla PEC.
+    </p>
     <p>Vengono rimosse anche le caselle PEC con le loro password: i file già scaricati restano.</p>
     <p>
       Restano i fogli di stile importati, l'indice delle fatture e i contrassegni. I file delle fatture non

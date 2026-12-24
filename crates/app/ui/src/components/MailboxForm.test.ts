@@ -98,6 +98,21 @@ test('the password of a saved mailbox is not shown, nor sent if it is left empty
   expect(document.activeElement).toBe(opener('Modifica «Ditta»'));
 });
 
+test('a saved mailbox without a password: it is said, and the rest can be changed', async () => {
+  const api = spyApi();
+  const [first] = await api.mailboxes();
+  api.mailboxes.mockResolvedValue([{ ...first!, hasPassword: false }]);
+  await edit(api);
+  expect(said(password())).not.toContain('lascia vuoto');
+  expect(said(password())).toContain('Nessuna password salvata');
+  // The backend takes it: the keychain may only be closed.
+  expect(password().required).toBe(false);
+  await click(field('Attiva'));
+  await click(button('Salva'));
+  expect(api.saveMailbox).toHaveBeenCalledWith(expect.objectContaining({ id: 1, active: false }));
+  expect(form()).toBeNull();
+});
+
 test('another server, port or user wants the password again', async () => {
   const { api } = await edit();
   for (const name of ['Server', 'Porta', 'Utente']) {

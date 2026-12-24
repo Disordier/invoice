@@ -1,6 +1,6 @@
 <script lang="ts">
   // The PEC mailboxes: to add, to change, to remove, and how often to download.
-  import { onMount, tick } from 'svelte';
+  import { onDestroy, onMount, tick } from 'svelte';
 
   import { toAppError } from '../lib/answers';
   import type { AppState } from '../lib/state.svelte';
@@ -25,7 +25,9 @@
   /** What there is to know of the last thing done. */
   let warning: string | undefined = $state();
   let busy = $state(false);
-  let addButton: HTMLButtonElement;
+  let addButton: HTMLButtonElement | undefined;
+  /** Whether this is still on view. */
+  let open = true;
   /** The button that opened what is open. */
   let asker: HTMLButtonElement | undefined;
 
@@ -34,15 +36,23 @@
 
   onMount(() => {
     if (!app.mailboxes) void attempt(() => app.loadMailboxes());
+    // The keychain may be open now. Otherwise those known are good enough.
+    else app.loadMailboxes().catch(() => {});
   });
+  onDestroy(() => (open = false));
 
-  async function attempt(action: () => Promise<void>) {
+  /** The action gives what there is to know, if anything. After this is closed the window says it. */
+  async function attempt(action: () => Promise<string | void>) {
     busy = true;
     problem = warning = undefined;
     try {
-      await action();
+      const known = (await action()) ?? undefined;
+      if (open) warning = known;
+      else app.warning = known ?? app.warning;
     } catch (error) {
-      problem = toAppError(error).message;
+      const { message } = toAppError(error);
+      if (open) problem = message;
+      else app.problem = message;
     }
     busy = false;
   }
@@ -57,7 +67,7 @@
     asking = undefined;
     await tick();
     if (asker?.isConnected && !asker.disabled) asker.focus();
-    else addButton.focus();
+    else addButton?.focus();
   }
 
   async function confirm() {
@@ -65,8 +75,8 @@
     const { what, mailbox } = asking;
     asking = undefined;
     await attempt(async () => {
-      if (what === 'refetch') await app.refetchAll(mailbox.id);
-      else warning = (await app.deleteMailbox(mailbox.id)).warning;
+      if (what === 'remove') return (await app.deleteMailbox(mailbox.id)).warning;
+      await app.refetchAll(mailbox.id);
     });
     await close();
   }

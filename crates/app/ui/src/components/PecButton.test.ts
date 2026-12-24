@@ -155,6 +155,81 @@ test('a download that started by itself is noticed', async () => {
   expect(stop()).toBeTruthy();
 });
 
+/** A window opened while the first scan goes on; the backend starts the download only after its first answers. */
+async function openedDuringScan() {
+  const { api, events } = scriptedApi();
+  api.libraryState.mockResolvedValue({ folder: '/home/prova/Fatture', scanning: true });
+  api.pecState.mockResolvedValue({ fetching: false, lastResults: [] });
+  return { api, events };
+}
+
+test('the download at the start is noticed while the first scan goes on, also before the mailboxes are known', async () => {
+  const { api, events } = await openedDuringScan();
+  const mailboxes = await api.mailboxes();
+  const answer = deferred<typeof mailboxes>();
+  api.mailboxes.mockReturnValue(answer.promise);
+  await renderApp(api);
+  expect(stop()).toBeNull();
+  api.pecState.mockResolvedValue({ fetching: true, lastResults: [] });
+  events.progress({ done: 1, total: 900 });
+  await settle();
+  expect(stop()).toBeTruthy();
+  expect(screen.getByText("Aggiornamento dell'elenco…")).toBeTruthy();
+
+  answer.resolve(mailboxes);
+  await settle();
+  await click(screen.getByRole('button', { name: 'Impostazioni' }));
+  for (const action of ['Modifica', 'Riscarica tutto da', 'Rimuovi']) {
+    const name = `${action} «Ditta Titolare»`;
+    expect(screen.getByRole<HTMLButtonElement>('button', { name }).disabled, name).toBe(true);
+  }
+});
+
+test('during a scan it is asked at most once a second whether a download has started', async () => {
+  const { api, events } = await openedDuringScan();
+  await renderApp(api);
+  vi.useFakeTimers();
+  api.pecState.mockClear();
+  // Ten times a second, for five seconds.
+  for (let i = 1; i <= 50; i++) {
+    events.progress({ done: i, total: 900 });
+    await vi.advanceTimersByTimeAsync(100);
+  }
+  expect(api.pecState.mock.calls.length).toBeGreaterThanOrEqual(4);
+  expect(api.pecState.mock.calls.length).toBeLessThanOrEqual(5);
+
+  api.pecState.mockResolvedValue({ fetching: true, lastResults: [] });
+  await vi.advanceTimersByTimeAsync(1000);
+  events.progress({ done: 51, total: 900 });
+  await vi.advanceTimersByTimeAsync(100);
+  expect(stop()).toBeTruthy();
+  // Once it is known there is nothing to ask.
+  api.pecState.mockClear();
+  await vi.advanceTimersByTimeAsync(2000);
+  events.progress({ done: 52, total: 900 });
+  await vi.advanceTimersByTimeAsync(100);
+  expect(api.pecState).not.toHaveBeenCalled();
+});
+
+test('what the download is doing is announced, but not each message', async () => {
+  const { api, events } = scriptedApi();
+  api.fetchPec.mockImplementation(async () => {
+    api.pecState.mockResolvedValue({ fetching: true, lastResults: [] });
+  });
+  await renderApp(api);
+  // There before the text: what appears together with its region may not be announced.
+  const region = button()!.parentElement!.querySelector('[aria-live="polite"]')!;
+  expect(region.textContent).toBe('');
+  await click(button()!);
+  expect(region.textContent).toBe("Aggiornamento dell'elenco…");
+  events.pecProgress({ mailboxId: 1, done: 3, total: 9 });
+  await settle();
+  expect(screen.getByText('3/9').closest('[aria-live]')).toBeNull();
+  expect(region.textContent).toBe('');
+  await click(stop()!);
+  expect(region.textContent).toBe('Interruzione…');
+});
+
 test('at the start: a download already running, and what the last one said', async () => {
   const api = spyApi();
   api.pecState.mockResolvedValue({ fetching: true, lastResults: [pecResult({ problem: 'Non riuscito.' })] });

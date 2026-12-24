@@ -10,6 +10,9 @@ import type { Parts } from './parts';
 const DEFAULT_INTERVAL = 15;
 const MAX_INTERVAL = 1440;
 
+/** Least time between two questions, during a scan, whether a download has started. */
+const ASK_MS = 1000;
+
 /** How long the notice of the new invoices stays. */
 const NOTICE_MS = 8000;
 
@@ -39,6 +42,8 @@ export class PecPart {
   readonly #listed = new Latest();
   /** Times that `fetching` was told by something else than `#sync`. */
   #changes = 0;
+  /** When it was last asked during a scan. */
+  #asked = -Infinity;
   /** The question that starts a download, until it is answered. */
   #starting: Promise<void> | undefined;
   #timer: ReturnType<typeof setTimeout> | undefined;
@@ -56,7 +61,9 @@ export class PecPart {
 
   async loadMailboxes(): Promise<void> {
     const mailboxes = await this.#listed.ask(() => this.#parts.api.mailboxes());
-    if (mailboxes) this.mailboxes = mailboxes;
+    if (!mailboxes) return;
+    this.mailboxes = mailboxes;
+    this.problems = this.problems.filter(({ mailboxId }) => !this.#isGone(mailboxId));
   }
 
   /** Asks whether a download is running. Undefined if meanwhile it was told otherwise. */
@@ -78,9 +85,13 @@ export class PecPart {
     this.stopping = false;
   }
 
-  /** A scan has begun or ended: it may be that of a download that started by itself. */
-  onScan(): void {
-    if (this.fetching || !this.mailboxes?.length) return;
+  /**
+   * Nobody tells that a download has started by itself, which it does with a scan: its own, or
+   * one that was already going on. So it is asked now and then during a scan, and at its end.
+   */
+  onScan(ended: boolean): void {
+    if (this.fetching || (!ended && performance.now() - this.#asked < ASK_MS)) return;
+    this.#asked = performance.now();
     // If there is no answer, the progress will tell.
     this.#sync().catch(() => {});
   }
@@ -95,7 +106,10 @@ export class PecPart {
   onFinished(results: PecResult[]): void {
     this.#changes++;
     this.#set(false);
-    this.#tell(results.filter(({ mailboxId }) => !this.#isGone(mailboxId)));
+    const known = results.filter(({ mailboxId }) => !this.#isGone(mailboxId));
+    this.#tell(known);
+    // The keychain may have been opened for it: then there are passwords that were not seen before.
+    if (known.length > 0) this.loadMailboxes().catch(() => {});
   }
 
   /** What is heard of a mailbox after a reset does not matter any more. */

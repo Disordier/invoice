@@ -237,6 +237,8 @@
         {#if moved}
           <Icon name="alert" class={['size-3.5', errors.password === '' ? 'text-error' : 'text-warning'].join(' ')} />
           Server, porta o utente sono cambiati: inserisci di nuovo la password.
+        {:else if saved && !saved.hasPassword}
+          Nessuna password salvata: inseriscila per poter scaricare.
         {:else if saved}
           lascia vuoto per non cambiarla
         {:else}
