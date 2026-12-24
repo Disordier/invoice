@@ -42,3 +42,8 @@ zip = { version = "9.10.1", default-features = false, features = ["deflate-flate
 invoice-core = { path = ".", features = ["testing"] }
 rcgen = { version = "0.14.12", default-features = false, features = ["aws_lc_rs", "crypto"] }
 tempfile = "3.27.0"
+
+# With a `main` of its own: see the file.
+[[test]]
+name = "renderer"
+harness = false

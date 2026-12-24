@@ -6,9 +6,17 @@ use std::process::ExitCode;
 
 use invoice_app::backend::{AppError, Backend};
 use invoice_app::{logging, startup};
-use invoice_core::{Store, StoreError, default_store_path};
+use invoice_core::{
+    CappedAllocator, Store, StoreError, default_store_path, start_renderer_if_asked,
+};
+
+/// Caps the memory of the process that applies a stylesheet of the user.
+#[global_allocator]
+static ALLOCATOR: CappedAllocator = CappedAllocator;
 
 fn main() -> ExitCode {
+    // Before the log and the window, which that process must not touch.
+    start_renderer_if_asked();
     // Before anything that can panic: where the log is, is not known yet.
     logging::install_panic_hook(None);
     let store = default_store_path();

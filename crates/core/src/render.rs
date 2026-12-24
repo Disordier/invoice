@@ -3,7 +3,6 @@
 //! The engine choice is explained in `docs/decisions/xslt-engine.md`. Nothing
 //! outside this file knows which engine is used.
 
-use std::borrow::Cow;
 use std::path::Path;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -17,6 +16,7 @@ use oxslt::xslt::exec::{Limits, Transform};
 use oxslt::xslt::ir::{Method, Stylesheet};
 
 use crate::parse::{ParseError, extract_body, to_utf8, with_utf8_declaration};
+use crate::renderer;
 use crate::sanitize::{Unfit, content, sanitize};
 use crate::text::{decode, lines_lost};
 
@@ -31,7 +31,10 @@ const STACK: usize = 256 << 20;
 const STACK_LIMIT: usize = STACK / 8 * 7;
 /// Far above any real invoice; stops a custom stylesheet that never ends. The
 /// cleaning of its page has what is left of it.
-const TIMEOUT: Duration = Duration::from_secs(20);
+pub(crate) const TIMEOUT: Duration = Duration::from_secs(20);
+
+/// The largest page taken from the stylesheet of others, before it is cleaned.
+const MAX_PAGE: usize = 64 << 20;
 
 /// The engine accepts only self-contained stylesheets, so the part that the two
 /// views share is joined to each of them here.
@@ -67,6 +70,9 @@ pub enum RenderError {
     Stylesheet(String),
     #[error("trasformazione non riuscita: {0}")]
     Transform(String),
+    /// Of a [`View::Custom`]: the page, or the memory taken to make it.
+    #[error("Il foglio di stile produce un documento troppo grande.")]
+    TooLarge,
     #[error(transparent)]
     Parse(#[from] ParseError),
 }
@@ -80,24 +86,28 @@ pub enum RenderError {
 /// neither run nor load anything are left, under a policy that denies what its
 /// style asks for. Show it all the same in a sandboxed frame with scripts
 /// disabled. Details are in `docs/decisions/xslt-engine.md`.
+///
+/// Such a stylesheet is applied in a process of its own, with its memory capped,
+/// if the executable has called
+/// [`start_renderer_if_asked`](crate::start_renderer_if_asked).
 pub fn render(xml: &[u8], body_index: Option<u32>, view: &View) -> Result<String, RenderError> {
     let xml = match body_index {
         Some(index) => extract_body(xml, index)?,
         None => to_utf8(xml)?,
     };
-    let stylesheet = match view {
-        View::Semplificata => Cow::Borrowed(SEMPLIFICATA.as_bytes()),
-        View::Completa => Cow::Borrowed(COMPLETA.as_bytes()),
-        View::Custom(text) => Cow::Borrowed(text.as_bytes()),
-    };
-    on_engine_thread(|| {
+    let own = |stylesheet: &str| {
         let deadline = Instant::now() + TIMEOUT;
-        let page = transform(&xml, &stylesheet, deadline)?;
-        match view {
-            View::Semplificata | View::Completa => Ok(page),
-            View::Custom(_) => sanitize(&page, deadline).map_err(unfit),
+        on_engine_thread(|| transform(&xml, stylesheet.as_bytes(), deadline, || ()))
+    };
+    match view {
+        View::Semplificata => own(SEMPLIFICATA),
+        View::Completa => own(COMPLETA),
+        View::Custom(text) => {
+            let deadline = Instant::now() + TIMEOUT;
+            let page = renderer::apply(&xml, text.as_bytes())?;
+            on_engine_thread(|| sanitize(&page, deadline).map_err(unfit))
         }
-    })
+    }
 }
 
 /// What is inside a page of [`render`] made with `view`, to be put in another
@@ -150,22 +160,46 @@ pub fn validate_stylesheet(xsl: &[u8]) -> Result<(), RenderError> {
     on_engine_thread(|| compile(xsl, &mut NamePool::new(), &ResourceLoader::none()).map(|_| ()))
 }
 
-fn on_engine_thread<T: Send>(
+pub(crate) fn on_engine_thread<T: Send>(
     work: impl FnOnce() -> Result<T, RenderError> + Send,
 ) -> Result<T, RenderError> {
-    let failed = || RenderError::Transform("errore interno del motore XSLT".into());
     std::thread::scope(|scope| {
         std::thread::Builder::new()
             .name("xslt".into())
             .stack_size(STACK)
             .spawn_scoped(scope, work)
-            .map_err(|_| failed())?
+            .map_err(|_| engine_error())?
             .join()
-            .map_err(|_| failed())?
+            .map_err(|_| engine_error())?
     })
 }
 
-fn transform(xml: &[u8], xsl: &[u8], deadline: Instant) -> Result<String, RenderError> {
+/// The engine failed in a way that is not of the stylesheet, as far as known.
+pub(crate) fn engine_error() -> RenderError {
+    RenderError::Transform("errore interno del motore XSLT".into())
+}
+
+/// As [`transform`], with a limit on the size of the page.
+pub(crate) fn transform_custom(
+    xml: &[u8],
+    xsl: &[u8],
+    deadline: Instant,
+    before_running: impl FnOnce(),
+) -> Result<String, RenderError> {
+    let page = transform(xml, xsl, deadline, before_running)?;
+    if page.len() > MAX_PAGE {
+        return Err(RenderError::TooLarge);
+    }
+    Ok(page)
+}
+
+/// Calls `before_running` when invoice and stylesheet are read.
+fn transform(
+    xml: &[u8],
+    xsl: &[u8],
+    deadline: Instant,
+    before_running: impl FnOnce(),
+) -> Result<String, RenderError> {
     // The engine's own messages are in English and may quote the invoice.
     let failed =
         || RenderError::Transform("il foglio di stile non è applicabile a questa fattura".into());
@@ -180,6 +214,7 @@ fn transform(xml: &[u8], xsl: &[u8], deadline: Instant) -> Result<String, Render
         stack: Some(STACK_LIMIT),
         ..Limits::default()
     };
+    before_running();
     let result = Transform::run(
         &stylesheet,
         names,
@@ -309,6 +344,7 @@ mod tests {
                     &to_utf8(invoice).unwrap(),
                     sheet.as_bytes(),
                     Instant::now() + TIMEOUT,
+                    || (),
                 )
                 .unwrap();
                 let clean = render(invoice, None, &View::Custom(sheet.into())).unwrap();

@@ -100,6 +100,8 @@ impl From<RenderError> for AppError {
         let code = match error {
             RenderError::Stylesheet(_) => "foglio",
             RenderError::Transform(_) => "trasformazione",
+            // Already a sentence.
+            RenderError::TooLarge => return AppError::new("trasformazione", error.to_string()),
             RenderError::Parse(_) => "fattura",
         };
         AppError::new(code, sentence(&error))

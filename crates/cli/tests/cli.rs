@@ -589,6 +589,32 @@ fn render_with_a_stylesheet_of_the_user() {
 }
 
 #[test]
+fn render_with_a_stylesheet_that_takes_too_much_memory() {
+    let temp = tempfile::tempdir().unwrap();
+    let xsl = temp.path().join("raddoppia.xsl");
+    // Each step holds twice the text of the one before.
+    fs::write(
+        &xsl,
+        r#"<xsl:stylesheet version="1.0" xmlns:xsl="http://www.w3.org/1999/XSL/Transform">
+<xsl:template match="/"><xsl:call-template name="t"><xsl:with-param name="s" select="'x'"/><xsl:with-param name="n" select="30"/></xsl:call-template></xsl:template>
+<xsl:template name="t"><xsl:param name="s"/><xsl:param name="n"/><xsl:choose>
+<xsl:when test="$n > 0"><xsl:call-template name="t"><xsl:with-param name="s"><xsl:value-of select="$s"/><xsl:value-of select="$s"/></xsl:with-param><xsl:with-param name="n" select="$n - 1"/></xsl:call-template></xsl:when>
+<xsl:otherwise><p><xsl:value-of select="string-length($s)"/></p></xsl:otherwise>
+</xsl:choose></xsl:template></xsl:stylesheet>"#,
+    )
+    .unwrap();
+    let file = fixture("ordinaria.xml");
+    let output = on_file("render", &file, &["--xsl", xsl.to_str().unwrap()]);
+    assert_eq!(code(&output), 1, "{}", err(&output));
+    assert!(
+        err(&output).contains("Il foglio di stile produce un documento troppo grande."),
+        "{}",
+        err(&output)
+    );
+    assert!(output.stdout.is_empty());
+}
+
+#[test]
 fn render_with_a_stylesheet_that_cannot_be_read() {
     let temp = tempfile::tempdir().unwrap();
     let missing = temp.path().join("manca.xsl");

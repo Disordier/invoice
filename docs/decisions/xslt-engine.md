@@ -1,6 +1,7 @@
 # Motore XSLT e foglio di stile ministeriale
 
-Deciso il 2026-12-23. Riguarda `crates/core/src/render.rs`.
+Deciso il 2026-12-23. Riguarda `crates/core/src/render.rs`. Il tetto alla memoria, del 2026-12-24, è in
+`crates/core/src/renderer.rs`.
 
 ## Decisione
 
@@ -90,7 +91,7 @@ libxslt. Resta l'alternativa se `oxslt` venisse abbandonato.
   i test e riprovare a mano i fogli ufficiali.
 - **Note di licenza**: `oxslt` riprende parti di libxml2, libxslt e libexslt (MIT). I pacchetti distribuiti devono
   riportare il suo `THIRD-PARTY-NOTICES.md`.
-- **Memoria**: il tempo è limitato a 20 secondi, la memoria no. Un foglio personalizzato ostile può consumarne molta.
+- **Memoria**: il motore non ha un limite. Per i fogli personalizzati lo mette il programma: vedi "Tetto alla memoria".
 
 ## Limiti applicati ai fogli
 
@@ -160,6 +161,49 @@ perde prima: il motore ne scrive solo il tag di apertura.
 
 Le viste Semplificata e Completa non passano di qui: sono scritte da noi e non mettono dati in quei punti.
 
+## Tetto alla memoria di un foglio personalizzato
+
+Un foglio che raddoppia un testo a ogni passo arriva a oltre 6 GB in 5 secondi, ben prima della scadenza. Per `View::Custom`,
+`render` dà l'errore «Il foglio di stile produce un documento troppo grande.» quando la trasformazione alloca più di 256 MiB
+oltre alla fattura e al foglio già letti, o quando la pagina supera 64 MiB. La pulizia ha poi i suoi limiti, più bassi.
+
+**Scelta: il foglio si applica in un processo figlio, che è lo stesso eseguibile riavviato.** Alternative, nell'ordine in cui
+sono state provate:
+
+| Strada | Esito |
+|---|---|
+| (a) limiti di `oxslt` 0.1.3 | **non basta.** `Limits` ha lavoro, tempo, profondità, variabili e stack, ma né memoria né dimensione del risultato. `max_work` conta i byte solo di `concat()`: con 4.194.304 unità (256 MiB) ferma il raddoppio con `concat($s, $s)`, ma quello con due `xsl:value-of` in una variabile, 31 volte, finisce senza errore a 6,3 GB. Inoltre la stessa unità conta i nodi visitati, quindi fermerebbe anche fogli onesti su fatture grandi |
+| (b) allocatore che conta, sul thread della trasformazione | **non si può fare in modo pulito.** Un allocatore può solo restituire nullo, e la libreria standard interrompe il processo (provato: `memory allocation of … bytes failed`, SIGABRT), oppure uscire con un panic, che la documentazione di `GlobalAlloc` dichiara comportamento indefinito, anche se in una prova sembra funzionare. Il motore non offre un punto in cui controllare tra un passo e l'altro |
+| (c) processo figlio | **scelta.** Un processo può sempre finire, e il sistema ne riprende la memoria |
+
+Come funziona:
+
+- `main` di `invoice` e di `invoice-app` chiama per prima cosa `start_renderer_if_asked`. Con il solo argomento
+  `--invoice-renderer` l'eseguibile legge foglio e fattura dallo standard input, scrive la pagina non ancora pulita o l'errore
+  sullo standard output e finisce, senza aprire finestre, registro o archivio. Non c'è un secondo programma da distribuire o
+  da trovare, e nessun dato passa dagli argomenti o dal disco.
+- Il limite non usa `setrlimit` né i Job Object di Windows, diversi su ogni sistema: lo tiene `CappedAllocator`, l'allocatore
+  globale dei due eseguibili. Conta solo nel processo figlio, dal momento in cui la trasformazione comincia; negli altri legge
+  un indicatore e passa la richiesta al sistema. La richiesta di troppo non viene servita: il thread resta fermo e un altro
+  thread chiude il processo entro 5 ms. Un figlio senza `CappedAllocator` si rifiuta di lavorare.
+- Il figlio finisce comunque 2 secondi dopo la scadenza, anche se il motore è fermo in un'operazione che non la controlla. Se
+  cade per un altro motivo, `render` dà «errore interno del motore XSLT» e il programma prosegue.
+- Le viste proprie restano nel processo del chiamante, senza limite.
+
+Misure su Linux: picco di memoria residente del figlio tra 221 e 287 MB con tre modi di raddoppiare, 7 MB nel processo
+chiamante. Un processo in più costa circa 2 ms per `invoice` e 25 ms per `invoice-app` (che carica le librerie di WebKit), per
+ogni fattura mostrata o stampata con un foglio importato.
+
+Limiti che restano:
+
+- lo stack (al più 256 MiB) non è contato nei 256 MiB, e nemmeno la lettura della fattura e la compilazione del foglio;
+- chi usa `invoice-core` senza chiamare `start_renderer_if_asked`, come quasi tutte le prove automatiche, applica il foglio
+  nel proprio processo, con il solo limite sulla pagina, controllato a trasformazione finita;
+- su Windows e macOS il riavvio dell'eseguibile non è stato provato.
+
+Le prove sono in `crates/core/tests/renderer.rs`, che ha un `main` proprio: così è un eseguibile che ospita il motore come gli
+altri due, e nessun'altra prova altera la misura (`VmHWM` del processo e, letto ogni millisecondo, dei figli).
+
 ## Verifica sui tre sistemi
 
 Provato **solo su Linux x86_64**. **Windows e macOS non sono verificati**: il repository non ha ancora un remoto e la CI
@@ -169,4 +213,6 @@ non è mai stata eseguita. Al primo push controllare, su `windows-latest` e `mac
 2. `ricorsione_infinita`: il thread ha 256 MiB di stack e il motore deve fermarsi con un errore, non far cadere il
    processo;
 3. `foglio_non_legge_file` e `foglio_non_scrive_file`, che usano percorsi del sistema;
-4. a mano, `invoice render --xsl` con il foglio ufficiale.
+4. `crates/core/tests/renderer.rs` e `crates/app/tests/renderer.rs`: l'eseguibile che riavvia sé stesso; su Windows, che
+   non compaia una console, su macOS che non compaia una seconda icona nel Dock;
+5. a mano, `invoice render --xsl` con il foglio ufficiale.

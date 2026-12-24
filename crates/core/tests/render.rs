@@ -327,6 +327,24 @@ fn ricorsione_infinita() {
     ));
 }
 
+/// The limit on memory needs a `main`: it is tested in `renderer.rs`.
+#[test]
+fn risultato_troppo_grande() {
+    let xml = String::from_utf8(fx("ordinaria.xml"))
+        .unwrap()
+        .replace("Y2lhbw==", &"A".repeat(7_000_000));
+    let copy = r#"<xsl:value-of select="//Attachment"/>"#;
+    let error = render_custom(
+        xml.as_bytes(),
+        &sheet(&format!("<p>{}</p>", copy.repeat(10))),
+    );
+    assert!(matches!(error, Err(RenderError::TooLarge)));
+    assert_eq!(
+        error.unwrap_err().to_string(),
+        "Il foglio di stile produce un documento troppo grande."
+    );
+}
+
 #[test]
 fn allegato_grande() {
     // Larger than the engine's default limit for one text node.

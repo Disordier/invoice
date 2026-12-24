@@ -16,7 +16,12 @@ use clap::FromArgMatches;
 use clap::error::ErrorKind;
 
 use args::{Cli, Command};
+use invoice_core::{CappedAllocator, start_renderer_if_asked};
 use terminal::{Out, clean, warn};
+
+/// Caps the memory of the process that applies a stylesheet of the user.
+#[global_allocator]
+static ALLOCATOR: CappedAllocator = CappedAllocator;
 
 /// Exit codes, as documented in `--help` and in the README.
 const RUNTIME_ERROR: u8 = 1;
@@ -54,6 +59,7 @@ impl From<std::io::Error> for Failure {
 }
 
 fn main() -> ExitCode {
+    start_renderer_if_asked();
     // A panic message may quote an invoice: it must never reach the terminal.
     // The hook does nothing else, so that a panic on a thread of the library
     // still becomes its error.
