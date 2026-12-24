@@ -200,10 +200,14 @@ il resto.
   conclusione del comando: il messaggio si salta. Senza quella riga è una caduta della connessione, e il messaggio si
   riprende la volta dopo.
 - Se il server rifiuta (`NO` o `BAD`) un messaggio, si riprova una volta con una nuova connessione, controllando che
-  `UIDVALIDITY` sia la stessa; al secondo rifiuto il messaggio conta tra i saltati e si va avanti, altrimenti bloccherebbe
-  per sempre tutti i seguenti. Se è rifiutata la domanda su un blocco, la si ripete messaggio per messaggio. Con
-  «Riscarica tutto» i messaggi saltati si chiedono di nuovo. Una connessione caduta o un'attesa scaduta fermano invece lo
-  scaricamento, che riprende da quel messaggio.
+  `UIDVALIDITY` sia la stessa; al secondo rifiuto il messaggio conta tra i saltati e si va avanti, altrimenti
+  bloccherebbe per sempre tutti i seguenti. Se è rifiutata la domanda su un blocco, la si ripete messaggio per
+  messaggio. Con «Riscarica tutto» i messaggi saltati si chiedono di nuovo. Al quinto messaggio perso per colpa del
+  server (rifiutato, non dato o illeggibile) senza che ne sia arrivato uno in mezzo, il guasto è del server: lo
+  scaricamento si ferma con «non disponibile in questo momento» e il progresso resta prima del primo dei cinque. Così
+  non si salta tutta la casella e non si rifà l'accesso migliaia di volte. I messaggi che non sono buste, le buste
+  troppo grandi e quelle rovinate non contano e non azzerano il conto. Una connessione caduta o un'attesa scaduta
+  fermano invece lo scaricamento, che riprende da quel messaggio.
 - Un `OK` senza il messaggio chiesto, o senza dire di quale messaggio parla, conta tra i saltati. Può essere un messaggio
   tolto nel frattempo, ma l'utente lo deve sapere.
 - Un `NO` a `LOGIN` vuol dire password sbagliata, salvo i codici `UNAVAILABLE`, `ALERT`, `INUSE`, `LIMIT` e `SERVERBUG`:

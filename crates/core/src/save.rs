@@ -42,13 +42,31 @@ fn write_temporary(dir: &Path, bytes: &[u8]) -> io::Result<PathBuf> {
             Err(_) if path.symlink_metadata().is_ok() => continue,
             Err(error) => return Err(error),
         };
-        let written = file.write_all(bytes).and_then(|()| file.sync_all());
+        let written = file
+            .write_all(bytes)
+            .and_then(|()| if_supported(file.sync_all()));
         drop(file);
         if let Err(error) = written {
             let _ = fs::remove_file(&path);
             return Err(error);
         }
         return Ok(path);
+    }
+}
+
+/// Takes as done what a disk cannot do, as some shared folders with waiting for
+/// a file to be on the disk; some systems call it an argument that is not valid.
+fn if_supported(done: io::Result<()>) -> io::Result<()> {
+    match done {
+        Err(error)
+            if matches!(
+                error.kind(),
+                ErrorKind::Unsupported | ErrorKind::InvalidInput
+            ) =>
+        {
+            Ok(())
+        }
+        done => done,
     }
 }
 
@@ -88,16 +106,15 @@ fn give_name(
 }
 
 /// Removes from `dir` the files that [`write_new_file`] was writing when the
-/// program was killed. To be called when nobody is writing there.
-pub(crate) fn remove_leftovers(dir: &Path) -> io::Result<()> {
-    for entry in fs::read_dir(dir)? {
-        let entry = entry?;
+/// program was killed. To be called when nobody is writing there. One that
+/// cannot be removed stays: it does no harm.
+pub(crate) fn remove_leftovers(dir: &Path) {
+    for entry in fs::read_dir(dir).into_iter().flatten().flatten() {
         let ours = entry.file_name().to_str().is_some_and(is_temporary);
-        if ours && entry.file_type()?.is_file() {
-            fs::remove_file(entry.path())?;
+        if ours && entry.file_type().is_ok_and(|kind| kind.is_file()) {
+            let _ = fs::remove_file(entry.path());
         }
     }
-    Ok(())
 }
 
 fn is_temporary(name: &str) -> bool {
@@ -156,11 +173,23 @@ mod tests {
     }
 
     #[test]
+    fn only_a_sync_that_is_not_supported_is_passed_over() {
+        assert!(if_supported(Ok(())).is_ok());
+        for kind in [ErrorKind::Unsupported, ErrorKind::InvalidInput] {
+            assert!(if_supported(Err(kind.into())).is_ok(), "{kind:?}");
+        }
+        for kind in [ErrorKind::StorageFull, ErrorKind::PermissionDenied] {
+            let error = if_supported(Err(kind.into())).unwrap_err();
+            assert_eq!(error.kind(), kind);
+        }
+    }
+
+    #[test]
     fn a_file_being_written_is_told_by_its_name() {
         let temp = tempfile::tempdir().unwrap();
         let path = write_temporary(temp.path(), b"x").unwrap();
         assert!(is_temporary(path.file_name().unwrap().to_str().unwrap()));
-        remove_leftovers(temp.path()).unwrap();
+        remove_leftovers(temp.path());
         assert!(!path.exists());
         for name in [
             ".invoice-1-.tmp",

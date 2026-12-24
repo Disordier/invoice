@@ -567,6 +567,109 @@ fn un_messaggio_rifiutato_una_volta_si_salva() {
     assert_eq!(env.files(), downloaded(1..=3));
 }
 
+/// Refuses the bodies of the messages at these positions, always.
+fn refuse(server: &ImapServer, positions: impl IntoIterator<Item = usize>) {
+    for position in positions {
+        server.state().messages[position].refusals.body = ALWAYS;
+    }
+}
+
+#[test]
+fn un_server_che_rifiuta_tutto_si_lascia() {
+    for head in [false, true] {
+        let server = deliveries(1..=2);
+        let env = Env::new(&server);
+        assert_eq!(env.fetch(), report(2, 0, 0));
+        for n in 3..=20 {
+            server.add(delivery(n));
+        }
+        for message in &mut server.state().messages[2..] {
+            match head {
+                true => message.refusals.head = ALWAYS,
+                false => message.refusals.body = ALWAYS,
+            }
+        }
+        for _ in 0..2 {
+            server.take_commands();
+            let before = server.connections();
+            let error = env.try_fetch().unwrap_err();
+            assert!(matches!(error, PecError::Unavailable), "{error:?}");
+            // The first, and another to try again each of the 5 messages.
+            assert_eq!(server.connections() - before, 6, "{head}");
+            let commands = server.take_commands();
+            let mut tried: Vec<&str> = commands
+                .iter()
+                .filter_map(|command| command.strip_prefix("UID FETCH "))
+                .map(|rest| rest.split_once(' ').unwrap().0)
+                .filter(|set| !set.contains(','))
+                .collect();
+            assert_eq!(tried.len(), 10);
+            tried.dedup();
+            assert_eq!(tried, ["3", "4", "5", "6", "7"]);
+            assert_eq!(env.last_uid(), Some(2));
+        }
+        // Nothing has been lost.
+        for message in &mut server.state().messages {
+            message.refusals = Default::default();
+        }
+        assert_eq!(env.fetch(), report(18, 0, 0));
+    }
+}
+
+#[test]
+fn quattro_rifiutati_di_seguito_si_saltano() {
+    let server = deliveries(1..=12);
+    // The last ones too, with nothing after them.
+    refuse(&server, (0..4).chain(5..9).chain(10..12));
+    let env = Env::new(&server);
+    assert_eq!(env.fetch(), report(2, 0, 10));
+    assert_eq!(env.files(), downloaded([5, 10]));
+    assert_eq!(env.last_uid(), Some(12));
+    assert_eq!(env.fetch(), report(0, 0, 0));
+}
+
+#[test]
+fn i_rifiuti_si_contano_anche_attraverso_altri_messaggi() {
+    let server = deliveries([1]);
+    let ordinary = || message("", "x", &[]);
+    // The refusals are in two blocks.
+    for _ in 2..=48 {
+        server.add(ordinary());
+    }
+    server.add(delivery(49));
+    server.add(ordinary());
+    server.add(delivery(51));
+    let large = server.add(delivery(52));
+    server.state().messages[large as usize - 1].declared_size = Some(u64::from(u32::MAX));
+    server.add(delivery(53));
+    // Delivered as it should be, but damaged.
+    server.add(pec_envelope(&[attachment(&name(54), b"<rotto")]));
+    server.add(delivery(55));
+    server.add(delivery(56));
+    server.add(delivery(57));
+    refuse(&server, [48, 50, 52, 54, 55]);
+    let env = Env::new(&server);
+    let error = env.try_fetch().unwrap_err();
+    assert!(matches!(error, PecError::Unavailable), "{error:?}");
+    // Before the first refused, and with what was saved before it.
+    assert_eq!(env.last_uid(), Some(48));
+    assert_eq!(env.files(), downloaded([1]));
+}
+
+#[test]
+fn una_caduta_dopo_un_rifiuto_non_lo_fa_saltare() {
+    let server = deliveries(1..=5);
+    refuse(&server, [1, 2]);
+    // The first is 1, and those refused are not sent.
+    server.state().drop_at_body = Some(2);
+    let env = Env::new(&server);
+    let error = env.try_fetch().unwrap_err();
+    assert!(matches!(error, PecError::Connection), "{error:?}");
+    assert_eq!(env.last_uid(), Some(1));
+    assert_eq!(env.fetch(), report(2, 0, 2));
+    assert_eq!(env.last_uid(), Some(5));
+}
+
 #[test]
 fn uidvalidity_cambiata_durante_il_nuovo_tentativo() {
     let server = deliveries(1..=3);
@@ -732,6 +835,24 @@ fn i_resti_di_uno_scaricamento_caduto_si_tolgono() {
     }
     expected.sort();
     assert_eq!(env.files(), expected);
+}
+
+/// Here because of the folder; on Windows, another program that has it open.
+#[cfg(unix)]
+#[test]
+fn un_resto_che_non_si_toglie_non_ferma() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let server = deliveries([1]);
+    let env = Env::new(&server);
+    env.fetch();
+    let folder = env.root().join("PEC/Casella");
+    fs::write(folder.join(".invoice-1-1.tmp"), b"x").unwrap();
+    let set = |mode| fs::set_permissions(&folder, fs::Permissions::from_mode(mode)).unwrap();
+    set(0o500);
+    let result = env.try_fetch();
+    set(0o700);
+    assert_eq!(result.unwrap(), report(0, 0, 0));
 }
 
 /// Neither the user, nor the server, nor what it has said.

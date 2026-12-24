@@ -70,7 +70,8 @@ pub enum PecError {
     Certificate,
     #[error("il server della casella ha rifiutato l'utente o la password")]
     Login,
-    /// It refuses everybody, or this user, only for now.
+    /// It refuses everybody, or this user, only for now; or it lets the user in
+    /// and then gives none of the messages.
     #[error("il server della casella non è disponibile in questo momento")]
     Unavailable,
     #[error("la cartella indicata non esiste nella casella o non si può aprire")]
@@ -135,6 +136,11 @@ impl<E: Into<PecError>> From<E> for Halt {
 /// How many messages are looked at together.
 const BLOCK: usize = 50;
 
+/// After so many messages given up because of the server, with none delivered in
+/// between, the fault is not of the messages: going on would skip them all, and
+/// log in again for each.
+const MAX_GIVEN_UP: u32 = 5;
+
 /// How many messages the folder has: logs in, opens it for reading only, logs
 /// out.
 pub fn test_connection(mailbox: &Mailbox, password: &Password) -> Result<u32, PecError> {
@@ -151,6 +157,10 @@ pub fn test_connection(mailbox: &Mailbox, password: &Password) -> Result<u32, Pe
 /// start, if there are messages, and after each. How far the download has arrived
 /// is kept in `store` after each message, once its files are on the disk: also
 /// after an error, the next download goes on from there.
+///
+/// A message that the server will not give is skipped; after several with none
+/// delivered in between this fails with [`PecError::Unavailable`], and the next
+/// download starts again from the first of them.
 ///
 /// `index` tells which invoices the work folder has. It is not updated: that is
 /// for a scan, to be done also after an error.
@@ -288,6 +298,8 @@ fn fetch_through<S: Stream>(
         on_progress,
         report: FetchReport::default(),
         found: HashSet::new(),
+        given_up: 0,
+        unsaved: None,
     }
     .run()
 }
@@ -306,6 +318,10 @@ struct Download<'a, S> {
     report: FetchReport,
     /// The contents that this download has met, which the index may not have.
     found: HashSet<String>,
+    /// How many messages have been given up since the last delivered.
+    given_up: u32,
+    /// The last message dealt with, if this has not been kept yet.
+    unsaved: Option<u32>,
 }
 
 impl<'a, S: Stream> Download<'a, S> {
@@ -314,7 +330,7 @@ impl<'a, S: Stream> Download<'a, S> {
         fs::read_dir(self.work_folder)?;
         // Before asking anything of the server.
         if self.has_folder()? {
-            remove_leftovers(&self.folder())?;
+            remove_leftovers(&self.folder());
         }
         match self.messages() {
             Ok(()) => {}
@@ -341,6 +357,13 @@ impl<'a, S: Stream> Download<'a, S> {
         let mut result = Ok(());
         for block in uids.chunks(BLOCK) {
             result = self.block(&mut client, folder, block, &mut done, total);
+            // Those given up last are passed over only at the end of them all.
+            let mut saved = Ok(());
+            if self.given_up == 0 || result.is_ok() && done == total {
+                saved = self.save_progress(folder);
+            }
+            // What stopped the messages comes first.
+            result = result.and(saved.map_err(Halt::from));
             if result.is_err() || self.report.interrupted {
                 break;
             }
@@ -376,36 +399,42 @@ impl<'a, S: Stream> Download<'a, S> {
         self.check_stop()?;
         // Without them, each message is asked about alone.
         let heads = self.connected(client, folder)?.heads(uids)?;
-        // The last message dealt with, if this has not been kept yet. Those that
-        // are not downloaded are kept together: they can be thousands.
-        let mut unsaved = None;
-        let mut result = Ok(());
         for &uid in uids {
             let head = heads.as_ref().map(|heads| heads.get(&uid).copied());
-            match self.message(client, folder, uid, head) {
-                Ok(Handled::Passed) => unsaved = Some(uid),
-                Ok(Handled::Downloaded) => {
-                    unsaved = None;
-                    if !self.save_progress(folder, uid)? {
-                        return Ok(());
-                    }
-                }
-                Err(halt) => {
-                    result = Err(halt);
-                    break;
-                }
+            let handled = self.message(client, folder, uid, head)?;
+            self.take_note(folder, uid, handled)?;
+            if self.report.interrupted {
+                return Ok(());
             }
             *done += 1;
             (self.on_progress)(FetchProgress { done: *done, total });
         }
-        if let Some(uid) = unsaved {
-            let saved = self.save_progress(folder, uid);
-            // What stopped the messages is what matters.
-            result?;
-            saved?;
-            return Ok(());
+        Ok(())
+    }
+
+    /// Counts the messages given up one after the other, and keeps the progress.
+    /// While there are some it stays before the first: whether they are to be
+    /// passed over is known only when another is delivered, or none is left.
+    fn take_note(&mut self, folder: Folder, uid: u32, handled: Handled) -> Result<(), Halt> {
+        match handled {
+            Handled::Delivered => self.given_up = 0,
+            Handled::Passed | Handled::Unfit => {}
+            Handled::GivenUp => {
+                if self.given_up == 0 {
+                    self.save_progress(folder)?;
+                }
+                self.given_up += 1;
+                if self.given_up == MAX_GIVEN_UP {
+                    return Err(PecError::Unavailable.into());
+                }
+            }
         }
-        result
+        self.unsaved = Some(uid);
+        // The messages of no interest are kept together: they can be thousands.
+        if self.given_up == 0 && !matches!(handled, Handled::Passed) {
+            self.save_progress(folder)?;
+        }
+        Ok(())
     }
 
     fn check_stop(&self) -> Result<(), Halt> {
@@ -431,19 +460,24 @@ impl<'a, S: Stream> Download<'a, S> {
         };
         let Some(head) = head else {
             self.report.skipped += 1;
-            return Ok(Handled::Passed);
+            return Ok(Handled::GivenUp);
         };
         if !head.envelope {
             return Ok(Handled::Passed);
         }
-        let body = match head.size > self.limits.message {
-            true => None,
-            false => self.body(client, folder, uid)?,
-        };
-        let Some(delivery) = body.and_then(|body| sdi::delivery(&body).ok()) else {
+        if head.size > self.limits.message {
             self.report.skipped += 1;
-            return Ok(Handled::Downloaded);
+            return Ok(Handled::Unfit);
+        }
+        let Some(body) = self.body(client, folder, uid)? else {
+            self.report.skipped += 1;
+            return Ok(Handled::GivenUp);
         };
+        let Ok(delivery) = sdi::delivery(&body) else {
+            self.report.skipped += 1;
+            return Ok(Handled::Unfit);
+        };
+        drop(body);
         for invoice in &delivery.invoices {
             if self.save(invoice)? {
                 self.report.saved += 1;
@@ -451,8 +485,11 @@ impl<'a, S: Stream> Download<'a, S> {
                 self.report.already_there += 1;
             }
         }
-        self.report.skipped += u64::from(delivery.unreadable);
-        Ok(Handled::Downloaded)
+        if delivery.unreadable {
+            self.report.skipped += 1;
+            return Ok(Handled::Unfit);
+        }
+        Ok(Handled::Delivered)
     }
 
     /// Asks about a message alone, twice if the first time is of no use; `None`
@@ -495,18 +532,22 @@ impl<'a, S: Stream> Download<'a, S> {
         Ok(None)
     }
 
-    /// Keeps `uid` as the last message dealt with. `false`, and the download is
-    /// interrupted, if the mailbox is no longer the one that it started with.
-    fn save_progress(&mut self, folder: Folder, uid: u32) -> Result<bool, PecError> {
+    /// Keeps which message was dealt with last, if it has not been done yet. The
+    /// download is interrupted if the mailbox is no longer the one that it
+    /// started with.
+    fn save_progress(&mut self, folder: Folder) -> Result<(), PecError> {
+        let Some(last_uid) = self.unsaved.take() else {
+            return Ok(());
+        };
         let progress = Progress {
             uid_validity: folder.uid_validity,
-            last_uid: uid,
+            last_uid,
         };
         let same = self
             .store
             .save_pec_progress(self.mailbox, self.work_folder, progress)?;
         self.report.interrupted |= !same;
-        Ok(same)
+        Ok(())
     }
 
     /// The client, connecting again if needed.
@@ -593,11 +634,18 @@ impl<'a, S: Stream> Download<'a, S> {
 }
 
 /// What was done with a message.
+#[derive(Clone, Copy)]
 enum Handled {
-    /// Nothing: it is of no interest, or nothing is known of it.
+    /// Nothing: it is not a PEC envelope.
     Passed,
-    /// It was a PEC envelope, and what could be had is in the work folder.
-    Downloaded,
+    /// The server has delivered the envelope, and what was in it is in the work
+    /// folder.
+    Delivered,
+    /// The envelope is skipped for what it is: too large, or damaged.
+    Unfit,
+    /// The message is skipped because of the server, which has refused it, not
+    /// given it or answered in a way that cannot be read.
+    GivenUp,
 }
 
 /// Closes a connection that may still be good.
