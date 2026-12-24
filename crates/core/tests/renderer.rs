@@ -35,7 +35,11 @@ fn main() {
         return;
     }
     for (name, test) in [
-        ("foglio_che_raddoppia", foglio_che_raddoppia as fn()),
+        (
+            "memoria_azzerata_dal_sistema",
+            memoria_azzerata_dal_sistema as fn(),
+        ),
+        ("foglio_che_raddoppia", foglio_che_raddoppia),
         ("fogli_enormi_da_compilare", fogli_enormi_da_compilare),
         ("importazione", importazione),
         ("pagina_ed_errori_come_prima", pagina_ed_errori_come_prima),
@@ -85,6 +89,19 @@ fn doubling(step: &str) -> Result<String, RenderError> {
         </xsl:choose></xsl:template></xsl:stylesheet>"#
     );
     render(INVOICE.as_bytes(), None, &View::Custom(sheet.into()))
+}
+
+/// Outside a renderer the allocator is that of the system, also for memory
+/// asked already zeroed: its pages are there only once they are used.
+fn memoria_azzerata_dal_sistema() {
+    let before = memory::own_resident();
+    let zeros = std::hint::black_box(vec![0u8; 512 << 20]);
+    let after = memory::own_resident();
+    assert!(
+        after.saturating_sub(before) < 100_000,
+        "{before} kB, then {after} kB"
+    );
+    drop(zeros);
 }
 
 fn foglio_che_raddoppia() {
@@ -184,6 +201,9 @@ const DEPTH: usize = if cfg!(debug_assertions) { 100 } else { 340 };
 /// A large invoice, and a stylesheet that takes at the same time all it can of
 /// the stack, of small blocks, which occupy more than they hold, and of large
 /// ones.
+/// A large invoice, and a stylesheet that takes at the same time all it can of
+/// the stack, of small blocks, which occupy more than they hold, and of large
+/// ones.
 fn tutta_la_memoria_insieme() {
     let (start, end) = ("<Allegati>", "</Allegati>");
     let (before, rest) = INVOICE.split_once(start).unwrap();
@@ -232,13 +252,12 @@ fn tutta_la_memoria_insieme() {
         let result = render(xml.as_bytes(), None, &View::Custom(sheet.into()));
         let child = peak.finish();
         println!(
-            "all together, {rounds} rounds: {:?}, {child} kB, {:?}",
-            start.elapsed(),
-            result
-                .as_ref()
-                .map(String::len)
-                .map_err(ToString::to_string)
+            "all together, {rounds} rounds: {:?}, {child} kB",
+            start.elapsed()
         );
+        // It is the memory that stops it, and only once it is nearly all taken.
+        assert_eq!(result.unwrap_err().to_string(), TOO_LARGE, "{rounds}");
+        memory::assert_child_filled_its_memory(child);
         memory::assert_child_within_its_memory(child);
     }
 }
@@ -558,6 +577,16 @@ mod memory {
         assert_child_within_its_memory(child);
     }
 
+    /// The resident memory of this process now.
+    pub fn own_resident() -> u64 {
+        status("self", "VmRSS:").unwrap()
+    }
+
+    /// Most of the block of a renderer of a large invoice.
+    pub fn assert_child_filled_its_memory(child: u64) {
+        assert!(child > 600_000, "{child} kB");
+    }
+
     pub fn assert_child_within_its_memory(child: u64) {
         // Also that there is a child, and that the measure is of its work.
         assert!((10_000..RENDERER).contains(&child), "{child} kB");
@@ -585,8 +614,12 @@ mod memory {
     }
 
     fn high_water_mark(process: &str) -> Option<u64> {
+        status(process, "VmHWM:")
+    }
+
+    fn status(process: &str, field: &str) -> Option<u64> {
         let status = fs::read_to_string(format!("/proc/{process}/status")).ok()?;
-        let line = status.lines().find_map(|l| l.strip_prefix("VmHWM:"))?;
+        let line = status.lines().find_map(|l| l.strip_prefix(field))?;
         line.trim().strip_suffix(" kB")?.parse().ok()
     }
 }
@@ -621,4 +654,10 @@ mod memory {
     pub fn assert_under_a_gigabyte(_child: u64) {}
 
     pub fn assert_child_within_its_memory(_child: u64) {}
+
+    pub fn own_resident() -> u64 {
+        0
+    }
+
+    pub fn assert_child_filled_its_memory(_child: u64) {}
 }

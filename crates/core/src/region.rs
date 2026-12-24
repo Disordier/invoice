@@ -90,7 +90,23 @@ unsafe impl GlobalAlloc for CappedAllocator {
         new
     }
 
-    // `alloc_zeroed` is the default one: `alloc`, then zeros.
+    #[inline]
+    unsafe fn alloc_zeroed(&self, layout: Layout) -> *mut u8 {
+        if block().is_empty() {
+            // SAFETY: the caller keeps the contract of `alloc_zeroed`. The
+            // system gives pages that are zero without writing them.
+            return unsafe { System.alloc_zeroed(layout) };
+        }
+        // The heap of a block does not know what is zero in it.
+        // SAFETY: the same contract, and `new` holds `layout.size()` bytes.
+        unsafe {
+            let new = self.alloc(layout);
+            if !new.is_null() {
+                new.write_bytes(0, layout.size());
+            }
+            new
+        }
+    }
 
     #[inline]
     unsafe fn dealloc(&self, old: *mut u8, layout: Layout) {
