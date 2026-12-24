@@ -7,7 +7,9 @@ use std::time::{Duration, Instant};
 use invoice_app::backend::{Event, FacetKind, Filter, Row};
 use serde_json::json;
 
-use common::{App, FIXTURES, Lab, code, copy_fixture, copy_folder, index_path, load_gen};
+use common::{
+    App, FIXTURES, Lab, code, copy_fixture, copy_folder, index_path, load_gen, write_message,
+};
 
 #[test]
 fn apre_e_scandisce() {
@@ -628,6 +630,54 @@ fn la_prima_copia_che_esiste_ancora() {
     assert_eq!(session.source(&hash).unwrap_err().code, "file_assente");
     let unknown = session.source(&"0".repeat(64)).unwrap_err();
     assert_eq!(unknown.code, "file_assente");
+}
+
+#[test]
+fn preferisce_il_file_sciolto() {
+    let lab = Lab::empty();
+    write_message(&lab.root().join("a.eml"), &[("ordinaria.xml", "uno.xml")]);
+    copy_fixture("ordinaria.xml", &lab.root().join("z/sciolta.xml"));
+    let app = lab.app();
+    app.open(&lab.root());
+    app.wait_finished();
+    let row = app.row("sciolta.xml");
+    assert_eq!(
+        (row.path.as_str(), &row.inside_email),
+        ("z/sciolta.xml", &None)
+    );
+    let session = app.backend.session().unwrap();
+    let real = fs::canonicalize(lab.root()).unwrap();
+    let source = session.source(&row.id.hash).unwrap();
+    assert_eq!(source.path, real.join("z/sciolta.xml"));
+    assert_eq!(source.inside_email, None);
+    let both = [real.join("z/sciolta.xml"), real.join("a.eml")];
+    assert_eq!(session.copies(&row.id.hash).unwrap(), both);
+
+    // Without it, the one in the message is as good.
+    fs::remove_file(lab.root().join("z/sciolta.xml")).unwrap();
+    let source = session.source(&row.id.hash).unwrap();
+    assert_eq!(source.path, real.join("a.eml"));
+    assert_eq!(source.file_name, "uno.xml");
+    assert_eq!(source.inside_email.as_deref(), Some("a.eml"));
+    let content = fs::read(Path::new(FIXTURES).join("ordinaria.xml")).unwrap();
+    assert_eq!(source.bytes, content);
+}
+
+#[test]
+fn la_riga_dice_in_quale_messaggio_e_il_file() {
+    let lab = Lab::empty();
+    write_message(
+        &lab.root().join("posta/a.eml"),
+        &[("ordinaria.xml", "uno.xml")],
+    );
+    copy_fixture("lotto.xml", &lab.root().join("lotto.xml"));
+    let app = lab.app();
+    app.open(&lab.root());
+    app.wait_finished();
+    let row = json!(app.row("uno.xml"));
+    assert_eq!(row["path"], "posta/a.eml");
+    assert_eq!(row["insideEmail"], "a.eml");
+    assert!(json!(app.row("lotto.xml")).get("insideEmail").is_none());
 }
 
 /// What was listed is not there any more, even if a file has its name.

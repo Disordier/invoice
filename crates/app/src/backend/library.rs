@@ -12,7 +12,7 @@ use std::sync::{Arc, Mutex, MutexGuard};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
-use invoice_core::{Index, IndexError, ReadError, content_hash, read_invoice_file, scan_until};
+use invoice_core::{Index, IndexError, ReadError, find_content, read_invoice_file, scan_until};
 
 use super::dto::{
     Event, Facet, FacetKind, Filter, InvoicePage, LibraryState, MonthCount, ScanError, ScanReport,
@@ -105,13 +105,16 @@ const SCANNING: u8 = 1;
 /// The scan is to stop, but has not yet.
 const CANCELLED: u8 = 2;
 
-/// The file of an invoice.
+/// The file of an invoice, on its own or attached to a message.
 #[derive(Debug, Clone)]
 pub struct Source {
-    /// Its real path: without links, and on Windows in the `\\?\` form.
+    /// The real path of the file on disk: without links, and on Windows in the `\\?\` form.
     pub path: PathBuf,
+    /// Of the attached file, if it is inside a message.
     pub file_name: String,
     pub bytes: Vec<u8>,
+    /// The name of the message, which is then the file at `path`.
+    pub inside_email: Option<String>,
 }
 
 impl Library {
@@ -530,19 +533,23 @@ impl Session {
         Ok(copies.collect())
     }
 
-    /// Reads a file of the index; `None` if it is not there any more or holds
-    /// something else than when it was scanned.
+    /// Reads a file of the index, or what is attached to it; `None` if it is not
+    /// there any more or does not hold this content as when it was scanned.
     fn read_copy(&self, hash: &str, relative: &Path) -> Result<Option<Source>, AppError> {
         let Some(path) = file_inside(&self.folder, relative) else {
             return Ok(None);
         };
         match read_invoice_file(&path) {
-            Ok(bytes) if content_hash(&bytes) == hash => Ok(Some(Source {
-                path,
-                file_name: file_name(relative),
-                bytes,
-            })),
-            Ok(_) => Ok(None),
+            Ok(bytes) => {
+                let on_disk = file_name(relative);
+                let found = find_content(&on_disk, bytes, hash);
+                Ok(found.map(|found| Source {
+                    path,
+                    file_name: found.file_name,
+                    bytes: found.bytes,
+                    inside_email: found.inside_email.then_some(on_disk),
+                }))
+            }
             Err(ReadError::Io(error)) if error.kind() == ErrorKind::NotFound => Ok(None),
             Err(ReadError::Io(error)) => Err(error.into()),
             Err(error @ ReadError::TooLarge) => Err(AppError::new("file", error.to_string())),

@@ -5,6 +5,7 @@
 
   import { keyOf, type AppState } from '../lib/state.svelte';
   import Attachments from './Attachments.svelte';
+  import FileName from './FileName.svelte';
   import Icon from './Icon.svelte';
   import SignaturePanel from './SignaturePanel.svelte';
   import ViewSelect from './ViewSelect.svelte';
@@ -41,11 +42,13 @@
 </script>
 
 {#if app.current}
-  {const { fileName, path, signed, timestamped, attachments } = $derived(app.current)}
+  {const { fileName, insideEmail, path, signed, timestamped, attachments } = $derived(app.current)}
   <div class="flex h-full flex-col">
     <div class="shrink-0 border-b border-base-300 bg-base-100 px-4 py-2">
       <!-- During a scan the name can be missing for a moment. -->
-      <h2 class="truncate text-sm font-medium" title={path}>{fileName || 'Fattura'}</h2>
+      <h2 class="text-sm font-medium" title={path}>
+        <FileName name={fileName || 'Fattura'} inside={insideEmail} title={path} />
+      </h2>
       <div class="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1.5">
         <div class="flex min-w-0 items-center gap-1">
           <ViewSelect {preview} />

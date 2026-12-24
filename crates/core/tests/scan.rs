@@ -1331,6 +1331,17 @@ fn only_in() {
     assert_eq!(count(&["a.eml"], &[&hash2]), 1);
     assert_eq!(count(&["a.eml"], &[&hash1, &hash2]), 0);
     assert_eq!(count(&["assente.eml"], &[]), 0);
+    let mut contents = env.ix.contents(Path::new("a.eml")).unwrap();
+    let mut both = [hash1.clone(), hash2.clone()];
+    contents.sort();
+    both.sort();
+    assert_eq!(contents, both);
+    assert!(
+        env.ix
+            .contents(Path::new("assente.eml"))
+            .unwrap()
+            .is_empty()
+    );
 
     env.write("altrove.eml", &eml_with(&[("due.xml", &two)]));
     env.scan();

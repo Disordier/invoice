@@ -135,7 +135,8 @@ export function createControl(query = ''): MockControl {
   };
 }
 
-type File = { copies: number; signatures: number };
+/** `message` is the path of the one that the file is attached to, instead of being in the folder. */
+type File = { copies: number; signatures: number; message?: string };
 type Library = { rows: Row[]; files: Map<string, File>; flagged: Set<string> };
 
 function generate(): Library {
@@ -210,7 +211,26 @@ function generate(): Library {
   // As the engine does: newest first, without a date last.
   const descending = (a = '', b = '') => b.localeCompare(a, 'it', { numeric: true });
   rows.sort((a, b) => descending(a.date, b.date) || descending(a.number, b.number));
+  attach(rows, files);
   return { rows, files, flagged };
+}
+
+/** Puts some of the files, along the list, inside messages: two in one, then one alone. */
+function attach(rows: Row[], files: Map<string, File>): void {
+  const hashes = [...new Set(rows.map((row) => row.id.hash))];
+  hashes.forEach((hash, i) => {
+    const place = i % 12;
+    if (hash === BROKEN_HASH || ![4, 6, 8].includes(place)) return;
+    const number = Math.floor(i / 12) + 1;
+    const message = `Posta/${place === 8 ? `Inoltro ${number}.msg` : `Fatture del mese ${number}.eml`}`;
+    files.set(hash, { ...files.get(hash)!, copies: 1, message });
+  });
+  for (const row of rows) {
+    const { message } = files.get(row.id.hash)!;
+    if (message === undefined) continue;
+    row.path = message;
+    row.insideEmail = message.replace(/^.*\//, '');
+  }
 }
 
 function words(text = ''): string[] {
@@ -382,18 +402,35 @@ export function createMock(control: MockControl = createControl()): Api {
     for (const handler of onChanged) handler();
   }
 
-  function countFiles(hashes: string[]): FileCount {
-    const wanted = [...new Set(hashes)];
-    const stuck = wanted.filter((hash) => control.unreadable.has(hash));
-    const movable = new Set(wanted.filter((hash) => !control.unreadable.has(hash)));
-    const copies = (hash: string) => files.get(hash)?.copies ?? 0;
-    const rows = available().filter((row) => movable.has(row.id.hash));
+  const copiesOf = (hash: string) => files.get(hash)?.copies ?? 0;
+
+  /** What goes with these invoices: a message is one file, with all that is in it. */
+  function leaving(hashes: string[]) {
+    const movable = new Set(hashes.filter((hash) => !control.unreadable.has(hash)));
+    const messages = new Set([...movable].flatMap((hash) => files.get(hash)?.message ?? []));
+    const inMessages = [...files].filter(([, { message }]) => message !== undefined && messages.has(message));
+    const loose = [...movable].filter((hash) => files.get(hash)?.message === undefined);
     return {
-      files: [...movable].reduce((sum, hash) => sum + copies(hash), 0),
-      invoices: rows.length,
-      copied: rows.filter((row) => copies(row.id.hash) > 1).length,
+      movable,
+      files: loose.reduce((sum, hash) => sum + copiesOf(hash), messages.size),
+      emails: messages.size,
+      others: new Set(inMessages.map(([hash]) => hash).filter((hash) => !movable.has(hash))),
+    };
+  }
+
+  function countFiles(hashes: string[]): FileCount {
+    const { movable, files, emails, others } = leaving(hashes);
+    const invoicesOf = (wanted: Set<string>) => available().filter((row) => wanted.has(row.id.hash));
+    const chosen = invoicesOf(movable);
+    const alsoGone = invoicesOf(others).length;
+    return {
+      files,
+      invoices: chosen.length + alsoGone,
+      copied: chosen.filter((row) => copiesOf(row.id.hash) > 1).length,
+      emails,
+      alsoGone,
       gone: [],
-      stuck,
+      stuck: [...new Set(hashes)].filter((hash) => control.unreadable.has(hash)),
     };
   }
 
@@ -496,19 +533,11 @@ export function createMock(control: MockControl = createControl()): Api {
         const message = 'Nel frattempo i file delle fatture sono cambiati: controlla i nuovi numeri e conferma di nuovo.';
         throw { code: 'conferma_superata', message } satisfies AppError;
       }
-      let trashed = 0;
-      let failed = 0;
-      const removed: string[] = [];
-      for (const hash of new Set(hashes)) {
-        const copies = files.get(hash)?.copies ?? 0;
-        if (control.unreadable.has(hash)) {
-          failed += copies;
-          continue;
-        }
-        trashed += copies;
-        removed.push(hash);
-        files.delete(hash);
-      }
+      const { movable, files: trashed, others } = leaving(hashes);
+      const removed = [...movable, ...others];
+      const stay = [...new Set(hashes)].filter((hash) => !removed.includes(hash));
+      const failed = stay.reduce((sum, hash) => sum + copiesOf(hash), 0);
+      for (const hash of removed) files.delete(hash);
       all = all.filter((row) => files.has(row.id.hash));
       for (const handler of onChanged) handler();
       const reasons = failed > 0 ? ['Impossibile leggere il file: non è stato spostato nel cestino.'] : [];

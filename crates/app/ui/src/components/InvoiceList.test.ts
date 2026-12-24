@@ -290,13 +290,21 @@ test('the indicators have a name, also as a tooltip', async () => {
     signed: true,
     timestamped: true,
     fromPec: true,
+    insideEmail: 'a.eml',
     attachments: 2,
     bodyCount: 3,
   };
   api.listInvoices.mockResolvedValue({ total: 1, rows: [full] });
   await renderApp(api);
   const icons = within(rows()[0]!).getAllByRole('img');
-  const names = ['Documento 2 del lotto', 'Firmata', 'Marcata temporalmente', 'Ricevuta da PEC', '2 allegati'];
+  const names = [
+    'Documento 2 del lotto',
+    'Firmata',
+    'Marcata temporalmente',
+    'Ricevuta da PEC',
+    'Nel messaggio a.eml',
+    '2 allegati',
+  ];
   expect(icons.map((icon) => icon.getAttribute('aria-label'))).toEqual(names);
   expect(icons.map((icon) => icon.getAttribute('title'))).toEqual(names);
 });

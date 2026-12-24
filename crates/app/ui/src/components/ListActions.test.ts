@@ -1,7 +1,7 @@
 import { fireEvent, screen, within } from '@testing-library/svelte';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 
-import { BROKEN_HASH } from '../lib/mock';
+import { BROKEN_HASH, createMock } from '../lib/mock';
 import type { FileCount } from '../lib/types';
 import { deferred, renderApp, rows, settle, spyApi, stubLayout } from '../test/render';
 
@@ -25,6 +25,8 @@ const counted = (files: number, invoices: number, more: Partial<FileCount> = {})
   files,
   invoices,
   copied: 0,
+  emails: 0,
+  alsoGone: 0,
   gone: [],
   stuck: [],
   ...more,
@@ -78,6 +80,69 @@ test('the question tells of the invoices that go with the chosen ones', async ()
   await click(trash());
   expect(question()).toContain('Spostare nel cestino 1 file di 3 fatture?');
   expect(question()).toContain('anche quelle non selezionate');
+});
+
+test('without messages the question does not speak of them', async () => {
+  await selected(2, counted(2, 2));
+  await click(trash());
+  expect(question()).not.toContain('messagg');
+});
+
+test('the question tells how many files are messages', async () => {
+  await selected(3, counted(3, 3, { emails: 2 }));
+  await click(trash());
+  expect(question()).toContain('3 file, di cui 2 messaggi email.');
+  expect(question()).not.toContain('nel cestino anche');
+  expect(question()).not.toContain('non selezionate');
+});
+
+test('the question tells of the other invoices of the messages', async () => {
+  const { app, api } = await selected(2, counted(1200, 5, { emails: 2, alsoGone: 3 }));
+  const hashes = app.selection.map(({ hash }) => hash);
+  await click(trash());
+  expect(question()).toContain('Spostare nel cestino 1.200 file di 5 fatture?');
+  expect(question()).toContain(
+    '1.200 file, di cui 2 messaggi email. Con i messaggi vanno nel cestino anche altre 3 fatture che contengono.',
+  );
+  // They are of messages, not of a file with several invoices.
+  expect(question()).not.toContain('non selezionate');
+  await click(inDialog('Sposta nel cestino'));
+  expect(api.deleteInvoices).toHaveBeenCalledExactlyOnceWith(hashes, { files: 1200, invoices: 5 });
+});
+
+test.each([
+  [1, 1, '1 file, di cui 1 messaggio email. Con il messaggio va nel cestino anche 1 altra fattura che contiene.'],
+  [1, 2, '1 file, di cui 1 messaggio email. Con il messaggio vanno nel cestino anche altre 2 fatture che contiene.'],
+  [2, 1, '2 file, di cui 2 messaggi email. Con i messaggi va nel cestino anche 1 altra fattura che contengono.'],
+])('%i messages with %i other invoices', async (emails, alsoGone, text) => {
+  await selected(1, counted(emails, 1 + alsoGone, { emails, alsoGone }));
+  await click(trash());
+  expect(question()).toContain(text);
+});
+
+test('both a file with several invoices and a message with others', async () => {
+  await selected(2, counted(2, 6, { emails: 1, alsoGone: 1 }));
+  await click(trash());
+  expect(question()).toContain('anche quelle non selezionate');
+  expect(question()).toContain('anche 1 altra fattura che contiene.');
+});
+
+test('in the mock an invoice goes with its message and the others in it', async () => {
+  const api = createMock();
+  const { rows } = await api.listInvoices({}, 0, 500);
+  const inside = rows.filter(({ insideEmail }) => insideEmail);
+  const shared = inside.find((row) => inside.some((other) => other.path === row.path && other.id.hash !== row.id.hash))!;
+  const hash = shared.id.hash;
+  const together = inside.filter(({ path }) => path === shared.path);
+  const others = together.filter((row) => row.id.hash !== hash);
+  const count = await api.countFiles([hash]);
+  expect(count).toMatchObject({ files: 1, emails: 1, alsoGone: others.length, invoices: together.length });
+
+  const { trashed, removed } = await api.deleteInvoices([hash], count);
+  expect(trashed).toBe(1);
+  expect(new Set(removed)).toEqual(new Set(together.map((row) => row.id.hash)));
+  const left = await api.listInvoices({}, 0, 500);
+  expect(left.rows.some(({ path }) => path === shared.path)).toBe(false);
 });
 
 test('it starts on Annulla, and neither that nor Esc deletes anything', async () => {

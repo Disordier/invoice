@@ -22,13 +22,14 @@ const drawn = (source: string) =>
 test('the legend explains every icon of the list', async () => {
   const icons = [...new Set([...drawn(indicators), ...drawn(row)])].sort();
   // What is found in the sources: a change of their form must not empty the test.
-  expect(icons).toEqual(expect.arrayContaining(['attachment', 'batch', 'mail', 'signed', 'star', 'timestamped']));
+  expect(icons).toEqual(expect.arrayContaining(['attachment', 'batch', 'mail', 'message', 'signed', 'star', 'timestamped']));
 
   const { dialog } = await openDialog('Legenda');
   const entries = within(dialog).getAllByRole('listitem');
   const explained = entries.map((entry) => entry.querySelector('[data-icon]')!.getAttribute('data-icon'));
   expect(explained.sort()).toEqual(icons);
   for (const entry of entries) expect(entry.textContent!.trim().length).toBeGreaterThan(10);
+  expect(dialog.textContent).toContain('messaggio email');
 
   await fireEvent.click(within(dialog).getByRole('button', { name: 'Chiudi' }));
   await settle();

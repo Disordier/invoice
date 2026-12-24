@@ -1,16 +1,18 @@
 //! What is done with the files of the invoices: replaced by an export, shown in
 //! their folder, counted and moved to the trash.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs::{self, OpenOptions};
 use std::io::{self, ErrorKind, Write};
 use std::path::{Component, Path, PathBuf};
 use std::process;
 use std::sync::atomic::{AtomicU32, Ordering};
 
-use invoice_core::{ReadError, content_hash, read_invoice_file, safe_file_name};
+use invoice_core::{
+    ReadError, content_hash, invoice_files, is_email_name, read_invoice_file, safe_file_name,
+};
 
-use super::dto::{Confirmation, DeleteReport, FileCount};
+use super::dto::{Confirmation, DeleteReport, FileCount, file_name};
 use super::{AppError, Backend, Session};
 use crate::logging::{log_path, write_to};
 
@@ -172,15 +174,23 @@ pub fn plain_path(path: &Path) -> PathBuf {
 }
 
 /// What is now at a path of the index.
+#[derive(Debug, PartialEq, Eq)]
 enum Found {
     Gone,
-    /// The real path of a file that still holds the content.
-    Here(PathBuf),
+    /// A file that still holds some of the contents that were looked for.
+    Here {
+        /// Its real path.
+        path: PathBuf,
+        /// All that it holds: a message can have several, and have lost some
+        /// of those that were looked for.
+        held: BTreeSet<String>,
+    },
     /// Something that is not to be touched, and why.
     Refused(&'static str),
 }
 
-fn look(folder: &Path, relative: &Path, hash: &str) -> Found {
+/// Looks in a file, or in what is attached to it, for these contents.
+fn look(folder: &Path, relative: &Path, wanted: &BTreeSet<&str>) -> Found {
     let mut parts = relative.components();
     if !parts.all(|part| matches!(part, Component::Normal(_))) {
         return Found::Refused(OUTSIDE);
@@ -206,79 +216,152 @@ fn look(folder: &Path, relative: &Path, hash: &str) -> Found {
         return Found::Refused(CHANGED);
     }
     match read_invoice_file(&real) {
-        Ok(bytes) if content_hash(&bytes) == hash => Found::Here(real),
-        Ok(_) | Err(ReadError::TooLarge) => Found::Refused(CHANGED),
+        Ok(bytes) => {
+            // What cannot be read as a message any more holds nothing.
+            let files = invoice_files(&file_name(relative), bytes).unwrap_or_default();
+            let hashes = files.iter().map(|file| content_hash(&file.bytes));
+            let held: BTreeSet<_> = hashes.collect();
+            if held.iter().any(|hash| wanted.contains(hash.as_str())) {
+                Found::Here { path: real, held }
+            } else {
+                Found::Refused(CHANGED)
+            }
+        }
+        Err(ReadError::TooLarge) => Found::Refused(CHANGED),
         Err(ReadError::Io(error)) if error.kind() == ErrorKind::NotFound => Found::Gone,
         Err(ReadError::Io(_)) => Found::Refused(UNREADABLE),
     }
 }
 
-/// What is on disk of one content, at the paths that the index has for it.
-struct Survey<'a> {
+/// One of the contents to delete.
+struct Content<'a> {
     hash: &'a str,
-    paths: Vec<(PathBuf, Found)>,
-    /// The invoices that the content holds, as far as the index knows.
+    /// The paths that the index has for it.
+    paths: Vec<PathBuf>,
+    /// The invoices that it holds, as far as the index knows.
     invoices: u64,
 }
 
+/// What is on disk of the contents to delete.
+struct Survey<'a> {
+    contents: Vec<Content<'a>>,
+    /// The files at all their paths. The same message can be of several.
+    files: BTreeMap<PathBuf, Found>,
+    /// The invoices of other contents that have no copy but in those files.
+    also_gone: u64,
+}
+
 impl Survey<'_> {
-    /// The files that can be moved, once each however many paths lead to them.
-    fn movable(&self) -> BTreeSet<&Path> {
-        let found = self.paths.iter();
+    /// The files to move for a content, once each however many paths lead to them.
+    fn movable(&self, content: &Content) -> BTreeSet<&Path> {
+        let found = content.paths.iter().map(|path| &self.files[path]);
         found
-            .filter_map(|(_, found)| match found {
-                Found::Here(real) => Some(real.as_path()),
+            .filter_map(|found| match found {
+                Found::Here { path, held } if held.contains(content.hash) => Some(path.as_path()),
                 _ => None,
             })
             .collect()
     }
+
+    /// Whether no file holds a content any more, nor will be left at its paths:
+    /// a message that has lost it may have to go for another one.
+    fn is_gone(&self, content: &Content) -> bool {
+        let mut found = content.paths.iter().map(|path| &self.files[path]);
+        !content.paths.is_empty()
+            && found.all(|found| match found {
+                Found::Gone => true,
+                Found::Here { held, .. } => !held.contains(content.hash),
+                Found::Refused(_) => false,
+            })
+    }
+}
+
+/// The contents to look for at each path: a message is read once for all those
+/// that are in it.
+fn wanted_at<'a>(contents: &[Content<'a>]) -> BTreeMap<PathBuf, BTreeSet<&'a str>> {
+    let mut wanted: BTreeMap<_, BTreeSet<_>> = BTreeMap::new();
+    for content in contents {
+        for path in &content.paths {
+            wanted.entry(path.clone()).or_default().insert(content.hash);
+        }
+    }
+    wanted
 }
 
 /// Looks at every file of these contents, moving nothing.
-fn survey<'a>(session: &Session, hashes: &'a [String]) -> Result<Vec<Survey<'a>>, AppError> {
+fn survey<'a>(session: &Session, hashes: &'a [String]) -> Result<Survey<'a>, AppError> {
     let folder = session.folder();
-    let mut surveys = Vec::new();
+    let mut contents = Vec::new();
     for hash in hashes.iter().collect::<BTreeSet<_>>() {
-        let paths = session.index().paths(hash)?;
-        let paths = paths.into_iter().map(|relative| {
-            let found = look(folder, &relative, hash);
-            (relative, found)
-        });
-        let paths = paths.collect();
-        let row = session.index().get(hash, 0)?;
-        surveys.push(Survey {
+        let index = session.index();
+        let row = index.get(hash, 0)?;
+        contents.push(Content {
             hash,
-            paths,
+            paths: index.paths(hash)?,
             invoices: row.map_or(0, |row| u64::from(row.summary.body_count)),
         });
     }
-    Ok(surveys)
+    let mut files = BTreeMap::new();
+    for (path, wanted) in wanted_at(&contents) {
+        let found = look(folder, &path, &wanted);
+        files.insert(path, found);
+    }
+    let also_gone = also_gone(session, &files, hashes)?;
+    Ok(Survey {
+        contents,
+        files,
+        also_gone,
+    })
+}
+
+/// The invoices not `chosen` that moving these files takes away. A file that is
+/// gone already is not a copy that is left, nor takes away anything.
+fn also_gone(
+    session: &Session,
+    files: &BTreeMap<PathBuf, Found>,
+    chosen: &[String],
+) -> Result<u64, AppError> {
+    let at = |is_wanted: fn(&Found) -> bool| -> Vec<PathBuf> {
+        let wanted = files.iter().filter(|(_, found)| is_wanted(found));
+        wanted.map(|(path, _)| path.clone()).collect()
+    };
+    let gone = at(|found| matches!(found, Found::Gone));
+    let leaving = at(|found| !matches!(found, Found::Refused(_)));
+    let index = session.index();
+    let without_any = index.only_in(&leaving, chosen)?;
+    // A scan can write between the two.
+    Ok(without_any.saturating_sub(index.only_in(&gone, chosen)?))
 }
 
 /// What the user is told before deleting.
-fn tally(surveys: &[Survey]) -> FileCount {
+fn tally(survey: &Survey) -> FileCount {
     let mut count = FileCount {
         files: 0,
-        invoices: 0,
+        invoices: survey.also_gone,
         copied: 0,
+        emails: 0,
+        also_gone: survey.also_gone,
         gone: Vec::new(),
         stuck: Vec::new(),
     };
-    for survey in surveys {
-        let files = survey.movable().len() as u64;
-        let gone = |(_, found): &(PathBuf, Found)| matches!(found, Found::Gone);
-        if files > 0 {
-            count.files += files;
-            count.invoices += survey.invoices;
-            if files > 1 {
-                count.copied += survey.invoices;
+    let mut files = BTreeSet::new();
+    for content in &survey.contents {
+        let movable = survey.movable(content);
+        if !movable.is_empty() {
+            count.invoices += content.invoices;
+            if movable.len() > 1 {
+                count.copied += content.invoices;
             }
-        } else if !survey.paths.is_empty() && survey.paths.iter().all(gone) {
-            count.gone.push(survey.hash.to_owned());
+            files.extend(movable);
+        } else if survey.is_gone(content) {
+            count.gone.push(content.hash.to_owned());
         } else {
-            count.stuck.push(survey.hash.to_owned());
+            count.stuck.push(content.hash.to_owned());
         }
     }
+    let emails = files.iter().filter(|path| is_email_name(&file_name(path)));
+    count.emails = emails.count() as u64;
+    count.files = files.len() as u64;
     count
 }
 
@@ -295,9 +378,64 @@ impl DeleteReport {
     }
 }
 
+/// Moving the files that were counted, each once: a message can be of several of
+/// the contents.
+struct Removal<'a> {
+    bin: &'a dyn Bin,
+    folder: &'a Path,
+    wanted: BTreeMap<PathBuf, BTreeSet<&'a str>>,
+    counted: &'a BTreeMap<PathBuf, Found>,
+    /// Whether there is nothing any more at the paths already seen.
+    left: BTreeMap<PathBuf, bool>,
+    /// The real paths of the files that could not be moved.
+    stayed: BTreeSet<PathBuf>,
+}
+
+impl Removal<'_> {
+    /// Whether there is nothing any more at this path, after moving its file if
+    /// it is still what was counted. If not, the report says why.
+    fn remove(&mut self, relative: &Path, report: &mut DeleteReport) -> bool {
+        if let Some(&left) = self.left.get(relative) {
+            return left;
+        }
+        let left = match look(self.folder, relative, &self.wanted[relative]) {
+            // An unplugged drive too looks like this.
+            Found::Gone if fs::read_dir(self.folder).is_err() => {
+                report.refuse(UNREADABLE);
+                false
+            }
+            Found::Gone => true,
+            // Another path to a file that stayed.
+            Found::Here { path, .. } if self.stayed.contains(&path) => false,
+            found @ Found::Here { .. } if found != self.counted[relative] => {
+                report.refuse(CHANGED);
+                false
+            }
+            Found::Here { path, .. } => match self.bin.trash(&plain_path(&path)) {
+                Ok(()) => {
+                    report.trashed += 1;
+                    true
+                }
+                Err(_) => {
+                    report.refuse(NO_BIN);
+                    self.stayed.insert(path);
+                    false
+                }
+            },
+            Found::Refused(reason) => {
+                report.refuse(reason);
+                false
+            }
+        };
+        self.left.insert(relative.to_owned(), left);
+        left
+    }
+}
+
 impl Backend {
-    /// Gives to `show` the file of an invoice, to be shown in its folder: a copy
-    /// that was just checked, and never one that the interface names.
+    /// Gives to `show` the file of an invoice, or the message that it is
+    /// attached to, to be shown in its folder: a copy that was just checked, and
+    /// never one that the interface names.
     pub fn reveal<E>(
         &self,
         hash: &str,
@@ -315,19 +453,19 @@ impl Backend {
     }
 
     /// Moves to the trash every copy of these files, and takes from the list
-    /// the invoices of those that have no copy left. Nothing is moved unless
-    /// the numbers are still those that the user `confirmed`, and then only
-    /// what was counted, each file checked right before. It can take long: no
-    /// lock is held meanwhile.
+    /// the invoices of those that have no copy left. A copy attached to a message
+    /// goes with the whole message, and so do the other invoices in it. Nothing
+    /// is moved unless the numbers are still those that the user `confirmed`,
+    /// and then only what was counted, each file checked right before. It can
+    /// take long: no lock is held meanwhile.
     pub fn delete_invoices(
         &self,
         hashes: &[String],
         confirmed: Confirmation,
     ) -> Result<DeleteReport, AppError> {
         let session = self.session()?;
-        let folder = session.folder();
-        let surveys = survey(&session, hashes)?;
-        let now = tally(&surveys);
+        let survey = survey(&session, hashes)?;
+        let now = tally(&survey);
         if (now.files, now.invoices) != (confirmed.files, confirmed.invoices) {
             return Err(AppError::new(
                 "conferma_superata",
@@ -337,50 +475,57 @@ impl Backend {
         }
         let mut report = DeleteReport::default();
         let mut found_meanwhile = 0;
-        for survey in &surveys {
-            let hash = survey.hash;
+        let mut removal = Removal {
+            bin: &*self.bin,
+            folder: session.folder(),
+            wanted: wanted_at(&survey.contents),
+            counted: &survey.files,
+            left: BTreeMap::new(),
+            stayed: BTreeSet::new(),
+        };
+        // What else was in the files that are not there any more.
+        let mut others = BTreeSet::new();
+        for content in &survey.contents {
+            let hash = content.hash;
             // Where its files are is not known: nothing can be said of them.
-            if survey.paths.is_empty() {
+            if content.paths.is_empty() {
                 report.refuse(NOT_LISTED);
                 continue;
             }
-            let failed = report.failed;
-            let counted = survey.movable();
-            let mut tried = BTreeSet::new();
             let mut gone = Vec::new();
-            for (relative, _) in &survey.paths {
-                match look(folder, relative, hash) {
-                    // An unplugged drive too looks like this.
-                    Found::Gone if fs::read_dir(folder).is_err() => report.refuse(UNREADABLE),
-                    Found::Gone => gone.push(relative.clone()),
-                    // Another path to a file that stayed.
-                    Found::Here(path) if tried.contains(&path) => {}
-                    Found::Here(path) if counted.contains(path.as_path()) => {
-                        match self.bin.trash(&plain_path(&path)) {
-                            Ok(()) => {
-                                report.trashed += 1;
-                                gone.push(relative.clone());
-                            }
-                            Err(_) => report.refuse(NO_BIN),
-                        }
-                        tried.insert(path);
-                    }
-                    // It was not so when the files were counted.
-                    Found::Here(_) => report.refuse(CHANGED),
-                    Found::Refused(reason) => report.refuse(reason),
+            for relative in &content.paths {
+                if removal.remove(relative, &mut report) {
+                    gone.push(relative.clone());
                 }
             }
             // A scan can take from the index a file that was just refused.
-            let refused = report.failed > failed;
+            let refused = gone.len() < content.paths.len();
             // What fails from here on is told in the report, which also says
             // what was already done.
             let index = session.index();
-            match index.forget(hash, &gone).and_then(|()| index.paths(hash)) {
+            let mut forget = || {
+                for relative in &gone {
+                    others.extend(index.contents(relative)?);
+                }
+                index.forget(hash, &gone)?;
+                index.paths(hash)
+            };
+            match forget() {
                 // Why it stays is said already.
                 Ok(_) if refused => {}
                 Ok(left) if left.is_empty() => report.removed.push(hash.to_owned()),
                 // A scan has added these meanwhile.
                 Ok(left) => found_meanwhile += left.len() as u64,
+                Err(_) => report.explain(NO_INDEX),
+            }
+        }
+        for content in &survey.contents {
+            others.remove(content.hash);
+        }
+        for hash in &others {
+            match session.index().contains(hash) {
+                Ok(true) => {}
+                Ok(false) => report.removed.push(hash.clone()),
                 Err(_) => report.explain(NO_INDEX),
             }
         }
@@ -419,8 +564,9 @@ mod tests {
         fs::write(temp.path().join("fuori.xml"), "uguale").unwrap();
         fs::write(folder.join("dentro.xml"), "uguale").unwrap();
         let hash = content_hash(b"uguale");
-        let look = |relative: &str| look(&folder, Path::new(relative), &hash);
-        assert!(matches!(look("dentro.xml"), Found::Here(_)));
+        let wanted = BTreeSet::from([hash.as_str()]);
+        let look = |relative: &str| look(&folder, Path::new(relative), &wanted);
+        assert!(matches!(look("dentro.xml"), Found::Here { .. }));
         assert!(matches!(look("../fuori.xml"), Found::Refused(_)));
         assert!(matches!(look("sub/../dentro.xml"), Found::Refused(_)));
         let outside = temp.path().join("fuori.xml");

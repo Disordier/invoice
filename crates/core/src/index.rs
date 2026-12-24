@@ -448,6 +448,13 @@ impl Index {
         Ok(statement.query_row([content_hash], |row| row.get(0))?)
     }
 
+    /// The contents of a file on disk: its own or, if it is a message, those of
+    /// the invoice files attached to it.
+    pub fn contents(&self, path: &Path) -> Result<Vec<String>, IndexError> {
+        path.to_str()
+            .map_or(Ok(Vec::new()), |path| self.hashes_of(path))
+    }
+
     /// How many invoices, of contents other than `except`, would be left without
     /// a copy if these files were removed: a message can hold several.
     pub fn only_in(&self, paths: &[PathBuf], except: &[String]) -> Result<u64, IndexError> {

@@ -10,7 +10,7 @@ use invoice_app::backend::{AppError, Filter, InvoiceId, ViewRef};
 use invoice_core::{View, render};
 use serde_json::json;
 
-use common::{App, FIXTURES, Lab, code, copy_fixture};
+use common::{App, FIXTURES, Lab, code, copy_fixture, write_message};
 
 const OWN_VIEWS: [ViewRef; 2] = [ViewRef::Semplificata, ViewRef::Completa];
 
@@ -312,4 +312,65 @@ fn durante_una_trasformazione_lenta_il_resto_risponde() {
     assert!(backend.render_invoice(&id, &ViewRef::Semplificata).is_ok());
     // Not waited for: the process ends without it.
     assert!(!rendering.is_finished());
+}
+
+/// Whatever is done with an invoice is done with the file attached to the message.
+#[test]
+fn sorgente_da_messaggio() {
+    let files = [
+        ("ordinaria.xml", "una.xml"),
+        ("ordinaria.xml.p7m", "firmata.xml.p7m"),
+        ("allegati.xml", "allegati.xml"),
+    ];
+    let loose = Lab::empty();
+    for (fixture, name) in files {
+        copy_fixture(fixture, &loose.root().join(name));
+    }
+    let inside = Lab::empty();
+    write_message(&inside.root().join("a.eml"), &files);
+    let (loose_app, inside_app) = (open(&loose), open(&inside));
+
+    for (_, name) in files {
+        let id = id(&inside_app, name);
+        assert_eq!(id, self::id(&loose_app, name));
+        let [one, other] = [&loose_app, &inside_app].map(|app| {
+            let page = app.backend.render_invoice(&id, &OWN_VIEWS[0]).unwrap();
+            let signatures = json!(app.backend.signatures(&id.hash).unwrap());
+            let attachments = json!(app.backend.attachments(&id).unwrap());
+            (page, signatures, attachments)
+        });
+        assert_eq!(one, other, "{name}");
+    }
+    let signed = id(&inside_app, "firmata.xml.p7m");
+    let signatures = inside_app.backend.signatures(&signed.hash).unwrap();
+    assert_eq!(signatures.signatures.len(), 1);
+
+    let target = inside.temp.path().join("esportata.html");
+    let path = target.to_str().unwrap();
+    let exported = inside_app.backend.export_html(&signed, &OWN_VIEWS[0], path);
+    exported.unwrap();
+    assert!(fs::read_to_string(&target).unwrap().contains("ALFA SRL"));
+}
+
+#[test]
+fn messaggio_cambiato_dopo_la_scansione() {
+    let lab = Lab::empty();
+    let message = lab.root().join("a.eml");
+    write_message(&message, &[("ordinaria.xml", "una.xml")]);
+    copy_fixture("lotto.xml", &lab.root().join("lotto.xml"));
+    let app = open(&lab);
+    let (lost, other) = (id(&app, "una.xml"), id(&app, "lotto.xml"));
+    let show = |id: &InvoiceId| app.backend.render_invoice(id, &OWN_VIEWS[0]);
+    show(&lost).unwrap();
+
+    write_message(&message, &[("semplificata.xml", "una.xml")]);
+    assert_eq!(code(show(&lost)), "file_assente");
+    fs::write(&message, "non e un messaggio").unwrap();
+    assert_eq!(code(show(&lost)), "file_assente");
+    assert_eq!(code(app.backend.signatures(&lost.hash)), "file_assente");
+    // The rest works as before.
+    show(&other).unwrap();
+    app.backend.start_scan().unwrap();
+    app.wait_finished();
+    assert_eq!(app.list(Filter::default()).total, 3);
 }

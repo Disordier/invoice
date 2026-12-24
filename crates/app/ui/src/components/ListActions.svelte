@@ -4,6 +4,7 @@
 
   import { formatCount } from '../lib/format';
   import type { AppState } from '../lib/state.svelte';
+  import type { FileCount } from '../lib/types';
   import ConfirmDialog from './ConfirmDialog.svelte';
   import Icon from './Icon.svelte';
 
@@ -29,6 +30,16 @@
   }
   const files = (count: number) => `${formatCount(count)} file`;
   const invoices = (count: number) => (count === 1 ? '1 fattura' : `${formatCount(count)} fatture`);
+
+  /** How many of the files are messages, and what else goes with them. */
+  function messages({ files: all, emails, alsoGone }: FileCount): string {
+    const one = emails === 1;
+    const count = `${files(all)}, di cui ${one ? '1 messaggio' : `${formatCount(emails)} messaggi`} email.`;
+    if (alsoGone === 0) return count;
+    const others =
+      alsoGone === 1 ? 'va nel cestino anche 1 altra fattura' : `vanno nel cestino anche altre ${formatCount(alsoGone)} fatture`;
+    return `${count} ${one ? 'Con il messaggio' : 'Con i messaggi'} ${others} che ${one ? 'contiene' : 'contengono'}.`;
+  }
 
   /** How many of the selected invoices are in these files. */
   const chosenIn = (hashes: string[]) => {
@@ -90,10 +101,13 @@
     {#if removal.outdated}
       <p class="font-medium">{removal.outdated}</p>
     {/if}
+    {#if removal.emails > 0}
+      <p>{messages(removal)}</p>
+    {/if}
     {#if removal.copied > 0}
       <p>Di alcune fatture esistono più copie nella cartella: saranno spostate tutte.</p>
     {/if}
-    {#if removal.invoices > removal.chosen.length - stuck - gone}
+    {#if removal.invoices - removal.alsoGone > removal.chosen.length - stuck - gone}
       <p>Alcuni file contengono più fatture: saranno eliminate anche quelle non selezionate.</p>
     {/if}
     {#if stuck > 0}

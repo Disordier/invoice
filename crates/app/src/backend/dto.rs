@@ -25,7 +25,7 @@ pub struct LibraryState {
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct InvoiceId {
-    /// SHA-256 of the file.
+    /// SHA-256 of the invoice file: the attached one, if it is inside a message.
     pub hash: String,
     /// Position of the invoice in the file.
     pub body: u32,
@@ -82,6 +82,7 @@ pub struct Row {
     /// Relative to the working folder, `/` separated; like `file_name`, it can
     /// be empty while a scan is moving things.
     pub path: String,
+    /// Of the attached file, if it is inside a message.
     pub file_name: String,
     pub number: String,
     /// YYYY-MM-DD
@@ -100,19 +101,28 @@ pub struct Row {
     pub timestamped: bool,
     pub from_pec: bool,
     pub flagged: bool,
+    /// The name of the message that the file is attached to, which is then the
+    /// file at `path`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub inside_email: Option<String>,
 }
 
 impl From<invoice_core::Row> for Row {
     fn from(row: invoice_core::Row) -> Row {
         let summary = row.summary;
         let title = invoice_core::doc_type_title(&summary.doc_type);
+        let on_disk = file_name(&row.path);
+        let (file_name, inside_email) = match row.member_name {
+            Some(attached) => (attached, Some(on_disk)),
+            None => (on_disk, None),
+        };
         Row {
             id: InvoiceId {
                 hash: row.content_hash,
                 body: summary.body_index,
             },
             path: row.path.to_string_lossy().into_owned(),
-            file_name: file_name(&row.path),
+            file_name,
             number: summary.number,
             date: summary.date.map(|date| date.to_string()),
             doc_type_title: title.map(str::to_owned),
@@ -126,6 +136,7 @@ impl From<invoice_core::Row> for Row {
             timestamped: row.timestamped,
             from_pec: row.from_pec,
             flagged: row.flagged,
+            inside_email,
         }
     }
 }
@@ -368,10 +379,15 @@ pub struct FailedAttachment {
 pub struct FileCount {
     /// Those that would be moved to the trash, copies included.
     pub files: u64,
-    /// All those of these files, chosen or not.
+    /// All those of these files, chosen or not: `also_gone` too.
     pub invoices: u64,
     /// How many of them are in more than one of the files.
     pub copied: u64,
+    /// How many of the files are email messages.
+    pub emails: u64,
+    /// How many of the invoices were not chosen, and go because they are in one
+    /// of those messages and in no other file.
+    pub also_gone: u64,
     /// The hashes whose files are not there any more: deleting takes their
     /// invoices off the list.
     pub gone: Vec<String>,

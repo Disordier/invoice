@@ -13,7 +13,7 @@ use invoice_app::backend::{
 };
 use invoice_core::{Index, View, render, scan};
 
-use common::{App, FIXTURES, Lab, code, copy_fixture, index_path};
+use common::{App, FIXTURES, Lab, code, copy_fixture, index_path, write_message};
 
 const CHANGED: &str = "Il file è cambiato: non è stato spostato nel cestino.";
 const OUTSIDE: &str = "Il file è fuori dalla cartella di lavoro: non è stato spostato nel cestino.";
@@ -95,6 +95,8 @@ fn si_contano_tutte_le_copie_e_tutte_le_fatture_dei_file() {
         files,
         invoices,
         copied,
+        emails: 0,
+        also_gone: 0,
         gone: Vec::new(),
         stuck: Vec::new(),
     };
@@ -121,6 +123,8 @@ fn si_dice_quali_fatture_non_hanno_piu_il_file_e_quali_non_si_possono_spostare()
         files: 0,
         invoices: 0,
         copied: 0,
+        emails: 0,
+        also_gone: 0,
         gone: vec![gone.clone()],
         stuck: vec![changed.clone(), "sconosciuta".into()],
     };
@@ -427,6 +431,226 @@ fn un_file_rifiutato_non_risulta_eliminato_anche_se_esce_dallindice() {
     assert_eq!(report.removed, [first]);
     assert_eq!(report.reasons, [CHANGED]);
     assert!(lab.root().join(name).exists());
+}
+
+/// A message with one invoice and a lot of three, which is chosen or not.
+fn message_with_two_files() -> (Lab, App, [String; 2]) {
+    let lab = Lab::empty();
+    write_message(
+        &lab.root().join("posta/a.eml"),
+        &[("ordinaria.xml", "uno.xml"), ("lotto.xml", "lotto.xml")],
+    );
+    copy_fixture("semplificata.xml", &lab.root().join("altra.xml"));
+    let app = lab.app();
+    app.open(&lab.root());
+    app.wait_finished();
+    let hashes = ["uno.xml", "lotto.xml"].map(|name| app.row(name).id.hash);
+    (lab, app, hashes)
+}
+
+#[test]
+fn conta_i_messaggi() {
+    let (lab, app, [single, lot]) = message_with_two_files();
+    let other = app.row("altra.xml").id.hash;
+    let of = |files, invoices, copied, emails, also_gone| FileCount {
+        files,
+        invoices,
+        copied,
+        emails,
+        also_gone,
+        gone: Vec::new(),
+        stuck: Vec::new(),
+    };
+    assert_eq!(count(&app, &[&single]), of(1, 4, 0, 1, 3));
+    assert_eq!(count(&app, &[&lot]), of(1, 4, 0, 1, 1));
+    // The message counts once, and what is chosen is not among the others.
+    assert_eq!(count(&app, &[&single, &lot]), of(1, 4, 0, 1, 0));
+    assert_eq!(count(&app, &[&single, &other]), of(2, 5, 0, 1, 3));
+    assert_eq!(count(&app, &[&other]), of(1, 1, 0, 0, 0));
+
+    // The lot has a copy that stays; the chosen one has two that go.
+    copy_fixture("lotto.xml", &lab.root().join("lotto.xml"));
+    copy_fixture("ordinaria.xml", &lab.root().join("uno.xml"));
+    scan_again(&app);
+    assert_eq!(count(&app, &[&single]), of(2, 1, 1, 1, 0));
+    assert!(taken(&lab).is_empty());
+}
+
+#[test]
+fn elimina_il_messaggio() {
+    let (lab, app, [single, lot]) = message_with_two_files();
+    let report = delete(&app, &[&single]);
+    let expected = DeleteReport {
+        trashed: 1,
+        removed: vec![single, lot],
+        failed: 0,
+        reasons: Vec::new(),
+    };
+    assert_eq!(report, expected);
+    assert_eq!(taken(&lab), [real(&lab, "posta/a.eml")]);
+    assert_eq!(total(&app), 1);
+}
+
+#[test]
+fn una_fattura_del_messaggio_con_un_altra_copia_resta() {
+    let (lab, app, [single, lot]) = message_with_two_files();
+    copy_fixture("lotto.xml", &lab.root().join("lotto.xml"));
+    scan_again(&app);
+    let report = delete(&app, &[&single]);
+    assert_eq!(report.removed, [single]);
+    assert_eq!(app.row("lotto.xml").id.hash, lot);
+    assert!(lab.root().join("lotto.xml").exists());
+}
+
+/// More invoices of the same message are one file, also when it stays.
+#[test]
+fn il_messaggio_di_piu_fatture_si_sposta_una_volta() {
+    let (lab, app, [single, lot]) = message_with_two_files();
+    lab.bin.broken.store(true, Ordering::Relaxed);
+    let report = delete(&app, &[&single, &lot]);
+    assert_eq!((report.trashed, report.failed), (0, 1));
+    assert_eq!(report.reasons, [NO_BIN]);
+    assert!(report.removed.is_empty());
+    assert_eq!(total(&app), 5);
+
+    lab.bin.broken.store(false, Ordering::Relaxed);
+    let mut report = delete(&app, &[&single, &lot]);
+    assert_eq!((report.trashed, report.failed), (1, 0));
+    report.removed.sort();
+    let mut both = [single, lot];
+    both.sort();
+    assert_eq!(report.removed, both);
+    assert_eq!(taken(&lab), [real(&lab, "posta/a.eml")]);
+}
+
+#[test]
+fn conferma_superata_se_il_messaggio_cambia() {
+    let (lab, app, [single, _]) = message_with_two_files();
+    let message = lab.root().join("posta/a.eml");
+    let hashes = owned(&[&single]);
+    let refused = |asked| {
+        let outcome = app.backend.delete_invoices(&hashes, asked);
+        assert_eq!(code(outcome), "conferma_superata");
+        assert!(taken(&lab).is_empty());
+    };
+
+    // Another invoice would go with it.
+    let asked = confirmed(&count(&app, &[&single]));
+    write_message(
+        &message,
+        &[
+            ("ordinaria.xml", "uno.xml"),
+            ("lotto.xml", "lotto.xml"),
+            ("win1252.xml", "nuova.xml"),
+        ],
+    );
+    scan_again(&app);
+    refused(asked);
+
+    // The chosen one is not in it any more, and no scan has seen it.
+    let asked = confirmed(&count(&app, &[&single]));
+    write_message(&message, &[("lotto.xml", "lotto.xml")]);
+    refused(asked);
+    assert!(message.exists());
+}
+
+#[test]
+fn un_messaggio_senza_piu_la_fattura_resta_dove_e() {
+    let (lab, app, [single, lot]) = message_with_two_files();
+    let message = lab.root().join("posta/a.eml");
+    write_message(&message, &[("lotto.xml", "lotto.xml")]);
+    let found = count(&app, &[&single]);
+    assert_eq!((found.files, found.stuck), (0, vec![single.clone()]));
+    let report = delete(&app, &[&single]);
+    assert_eq!((report.trashed, report.failed), (0, 1));
+    assert_eq!(report.reasons, [CHANGED]);
+    assert!(report.removed.is_empty());
+    assert!(message.exists());
+
+    // It goes for the other one: the lost one leaves the list with it.
+    let found = count(&app, &[&single, &lot]);
+    assert_eq!((found.files, found.invoices), (1, 3));
+    assert_eq!((found.gone, found.stuck), (vec![single.clone()], vec![]));
+    let report = delete(&app, &[&single, &lot]);
+    assert_eq!((report.trashed, report.failed), (1, 0));
+    assert_eq!(report.removed.len(), 2);
+    assert_eq!(total(&app), 1);
+}
+
+/// Each message is read again just before it is taken.
+#[test]
+fn un_messaggio_cambiato_mentre_si_cestina_non_si_tocca() {
+    let (lab, app, [single, _]) = message_with_two_files();
+    write_message(
+        &lab.root().join("posta/b.eml"),
+        &[("ordinaria.xml", "uno.xml")],
+    );
+    scan_again(&app);
+    let second = lab.root().join("posta/b.eml");
+    let other = second.clone();
+    *lab.bin.before.lock().unwrap() = Some(Box::new(move |_| {
+        write_message(&other, &[("semplificata.xml", "uno.xml")]);
+    }));
+    let report = delete(&app, &[&single]);
+    assert_eq!((report.trashed, report.failed), (1, 1));
+    assert_eq!(report.reasons, [CHANGED]);
+    assert!(second.exists());
+}
+
+/// What has arrived in it meanwhile was not in the numbers.
+#[test]
+fn un_messaggio_con_una_fattura_in_piu_mentre_si_cestina_non_si_tocca() {
+    let (lab, app, [single, _]) = message_with_two_files();
+    let second = lab.root().join("posta/b.eml");
+    write_message(&second, &[("ordinaria.xml", "uno.xml")]);
+    scan_again(&app);
+    let other = second.clone();
+    *lab.bin.before.lock().unwrap() = Some(Box::new(move |_| {
+        let attached = [("ordinaria.xml", "uno.xml"), ("win1252.xml", "nuova.xml")];
+        write_message(&other, &attached);
+    }));
+    let report = delete(&app, &[&single]);
+    assert_eq!((report.trashed, report.failed), (1, 1));
+    assert_eq!(report.reasons, [CHANGED]);
+    assert!(second.exists());
+}
+
+#[test]
+fn un_messaggio_gia_sparito_porta_via_tutte_le_sue_fatture() {
+    let (lab, app, [single, lot]) = message_with_two_files();
+    fs::remove_file(lab.root().join("posta/a.eml")).unwrap();
+    let found = count(&app, &[&single]);
+    assert_eq!((found.files, found.emails, found.also_gone), (0, 0, 0));
+    assert_eq!(found.gone, owned(&[&single]));
+    let report = delete(&app, &[&single]);
+    assert_eq!((report.trashed, report.failed), (0, 0));
+    assert_eq!(report.removed, [single, lot]);
+    assert_eq!(total(&app), 1);
+}
+
+#[cfg(unix)]
+#[test]
+fn un_messaggio_fuori_dalla_cartella_non_si_tocca() {
+    let (lab, app, [single, _]) = message_with_two_files();
+    let outside = lab.temp.path().join("fuori");
+    fs::rename(lab.root().join("posta"), &outside).unwrap();
+    std::os::unix::fs::symlink(&outside, lab.root().join("posta")).unwrap();
+    let report = delete(&app, &[&single]);
+    assert_eq!((report.trashed, report.failed), (0, 1));
+    assert_eq!(report.reasons, [OUTSIDE]);
+    assert!(outside.join("a.eml").exists());
+}
+
+#[test]
+fn di_una_fattura_in_un_messaggio_si_mostra_il_messaggio() {
+    let (lab, app, [single, _]) = message_with_two_files();
+    let mut shown = None;
+    let show = |path: &Path| {
+        shown = Some(path.to_owned());
+        Ok::<(), ()>(())
+    };
+    app.backend.reveal(&single, show).unwrap();
+    assert_eq!(shown, Some(real(&lab, "posta/a.eml")));
 }
 
 fn expected_page(fixture: &str, body: u32, view: &View) -> String {

@@ -21,6 +21,7 @@ export type Party = { name: string; vatId?: string; taxCode?: string };
 export type Row = {
   id: InvoiceId;
   path: string;
+  /** Of the attached file, if it is inside a message. */
   fileName: string;
   number: string;
   /** YYYY-MM-DD */
@@ -36,6 +37,8 @@ export type Row = {
   timestamped: boolean;
   fromPec: boolean;
   flagged: boolean;
+  /** The name of the message that the file is attached to, which is then the file at `path`. */
+  insideEmail?: string;
 };
 
 export type FacetKind = 'supplier' | 'customer';
@@ -106,10 +109,17 @@ export type InvoicePage = { total: number; rows: Row[] };
 export type FileCount = {
   /** Those that would be moved, copies included. */
   files: number;
-  /** All those of these files, chosen or not. */
+  /** All those of these files, chosen or not: `alsoGone` too. */
   invoices: number;
   /** How many of them are in more than one of the files. */
   copied: number;
+  /** How many of the files are email messages. */
+  emails: number;
+  /**
+   * How many of the invoices were not chosen, and go because they are in one of those messages
+   * and in no other file.
+   */
+  alsoGone: number;
   /** The hashes whose files are not there any more: deleting takes their invoices off the list. */
   gone: string[];
   /** The hashes of which nothing can be moved: they stay. */

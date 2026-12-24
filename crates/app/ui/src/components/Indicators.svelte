@@ -15,6 +15,7 @@
     if (row.signed) all.push({ icon: 'signed', label: 'Firmata' });
     if (row.timestamped) all.push({ icon: 'timestamped', label: 'Marcata temporalmente' });
     if (row.fromPec) all.push({ icon: 'mail', label: 'Ricevuta da PEC' });
+    if (row.insideEmail) all.push({ icon: 'message', label: `Nel messaggio ${row.insideEmail}` });
     if (row.attachments > 0) {
       const label = row.attachments === 1 ? '1 allegato' : `${row.attachments} allegati`;
       all.push({ icon: 'attachment', label, text: row.attachments });

@@ -11,6 +11,7 @@
     { icon: 'signed', name: 'Firmata', meaning: "Il file ha una firma digitale: l'esito della verifica è in «Firma»." },
     { icon: 'timestamped', name: 'Marcata temporalmente', meaning: 'Il file ha una marca temporale.' },
     { icon: 'mail', name: 'Da PEC', meaning: 'La fattura è stata ricevuta per posta certificata.' },
+    { icon: 'message', name: 'In un messaggio', meaning: 'Il file della fattura è allegato a un messaggio email della cartella.' },
     { icon: 'attachment', name: 'Allegati', meaning: 'La fattura ha allegati: il numero dice quanti.' },
   ];
 </script>

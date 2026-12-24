@@ -16,6 +16,9 @@ use tempfile::{TempDir, tempdir};
 #[path = "../../../core/tests/common/load_gen.rs"]
 pub mod load_gen;
 
+#[path = "../../../core/tests/common/eml.rs"]
+pub mod eml;
+
 /// How long to wait for what must happen sooner or later.
 pub const PATIENCE: Duration = Duration::from_secs(60);
 
@@ -152,6 +155,19 @@ pub fn index_path(data: &Path, folder: &Path) -> Result<PathBuf, IndexError> {
 pub fn copy_fixture(fixture: &str, to: &Path) {
     fs::create_dir_all(to.parent().unwrap()).unwrap();
     fs::copy(Path::new(FIXTURES).join(fixture), to).unwrap();
+}
+
+/// Writes an `.eml` message with these fixtures attached, each with its name.
+pub fn write_message(to: &Path, attached: &[(&str, &str)]) {
+    let parts: Vec<String> = attached
+        .iter()
+        .map(|(fixture, name)| {
+            let bytes = fs::read(Path::new(FIXTURES).join(fixture)).unwrap();
+            eml::attachment(name, &bytes)
+        })
+        .collect();
+    fs::create_dir_all(to.parent().unwrap()).unwrap();
+    fs::write(to, eml::message("", "confine", &parts)).unwrap();
 }
 
 pub fn copy_folder(from: &Path, to: &Path) {

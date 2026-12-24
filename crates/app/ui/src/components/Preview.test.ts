@@ -1,4 +1,4 @@
-import { fireEvent, screen } from '@testing-library/svelte';
+import { fireEvent, screen, within } from '@testing-library/svelte';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 
 import { BROKEN_HASH, createControl, createMock } from '../lib/mock';
@@ -80,6 +80,22 @@ test('the name of the file is above the preview', async () => {
   const heading = screen.getByRole('heading', { name: app.current!.fileName });
   expect(pane().contains(heading)).toBe(true);
   expect(heading.title).toBe(app.current!.path);
+});
+
+test('of a file attached to a message the name tells also which message', async () => {
+  const api = spyApi();
+  const row = (await api.listInvoices({}, 0, 2)).rows[1]!;
+  const inside = { ...row, fileName: 'IT99999999999_00001.xml', path: 'posta/a.eml', insideEmail: 'a.eml' };
+  api.listInvoices.mockResolvedValue({ total: 1, rows: [inside] });
+  await renderApp(api);
+  await open(rows()[0]!);
+  const heading = within(pane()).getByRole('heading');
+  expect(heading.textContent).toBe('IT99999999999_00001.xml (in a.eml)');
+  expect(heading.title).toBe('posta/a.eml');
+  // Exported, it is the invoice and not the message.
+  await fireEvent.click(screen.getByRole('button', { name: 'Esporta HTML' }));
+  await settle();
+  expect(api.htmlName).toHaveBeenCalledWith('IT99999999999_00001.xml');
 });
 
 test('an error is told in place of the invoice, and another view can be tried', async () => {
