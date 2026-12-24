@@ -1,15 +1,28 @@
 name: CI
 
+# Only by hand: the minutes of the runners are few, and those of Windows and
+# macOS cost several times those of Linux. Before a push the same checks are run
+# on the machine of who develops.
 on:
-  push:
-  pull_request:
+  workflow_dispatch:
+    inputs:
+      systems:
+        description: Sistemi su cui provare
+        type: choice
+        default: linux
+        options: [linux, tutti]
+
+# A newer run of a branch takes the place of the one in progress.
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
 
 jobs:
   test:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, windows-latest, macos-latest]
+        os: ${{ fromJSON(inputs.systems == 'tutti' && '["ubuntu-latest", "windows-latest", "macos-latest"]' || '["ubuntu-latest"]') }}
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
@@ -21,7 +34,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, windows-latest, macos-latest]
+        os: ${{ fromJSON(inputs.systems == 'tutti' && '["ubuntu-latest", "windows-latest", "macos-latest"]' || '["ubuntu-latest"]') }}
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
