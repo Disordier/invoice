@@ -400,6 +400,24 @@ impl Index {
         Ok(rows.collect::<Result<_, _>>()?)
     }
 
+    /// The years with invoices selected by the filter, whatever its `year` and
+    /// `month`, latest first.
+    pub fn years_of(&self, f: &Filter) -> Result<Vec<i32>, IndexError> {
+        let filter = Filter {
+            year: None,
+            month: None,
+            ..f.clone()
+        };
+        let (condition, values) = where_clause(&filter);
+        let sql = format!(
+            "SELECT DISTINCT i.year FROM invoices i \
+             WHERE {condition} AND i.year IS NOT NULL ORDER BY i.year DESC"
+        );
+        let mut statement = self.connection.prepare(&sql)?;
+        let rows = statement.query_map(params_from_iter(values), |row| row.get(0))?;
+        Ok(rows.collect::<Result<_, _>>()?)
+    }
+
     /// The months of a year with invoices, in calendar order.
     pub fn months(&self, year: i32) -> Result<Vec<u32>, IndexError> {
         let mut statement = self

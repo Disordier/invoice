@@ -240,7 +240,7 @@ export class AppState {
     await this.#loadLibrary();
     if (this.library?.folder === undefined) return;
     this.listing++;
-    await this.#reload(true);
+    await this.#reload();
   }
 
   /** If it is asked again meanwhile, all wait for the last answer. */
@@ -306,7 +306,7 @@ export class AppState {
     // What is not in view must not be printed or deleted.
     this.#forgetSelection();
     this.listing++;
-    void this.#reload(false);
+    void this.#reload();
   }
 
   /** The text typed: the list follows when the typing stops. */
@@ -350,7 +350,7 @@ export class AppState {
   }
 
   async #loadYears(): Promise<void> {
-    const years = await this.#questions.years.ask(() => this.#api.years());
+    const years = await this.#questions.years.ask(() => this.#api.years(this.filter));
     if (years) this.years = years;
   }
 
@@ -367,7 +367,7 @@ export class AppState {
   /** Asks again for what is in view, which stays where it is. */
   async refresh(): Promise<void> {
     if (this.library?.folder === undefined) return;
-    await this.#reload(true);
+    await this.#reload();
   }
 
   /** The row at this position, if its page is there. */
@@ -385,14 +385,14 @@ export class AppState {
     if (!this.loading) void this.#guard(() => this.#fetchVisible());
   }
 
-  async #reload(everything: boolean): Promise<void> {
+  async #reload(): Promise<void> {
     this.#refreshed = performance.now();
     await Promise.all([
       this.#guard(() => this.#loadList()),
       this.#guard(() => this.#loadParties('supplier')),
       this.#guard(() => this.#loadParties('customer')),
       this.#guard(() => this.#loadMonths()),
-      everything && this.#guard(() => this.#loadYears()),
+      this.#guard(() => this.#loadYears()),
     ]);
   }
 

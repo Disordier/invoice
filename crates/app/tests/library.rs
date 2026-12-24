@@ -472,7 +472,7 @@ fn filtri_e_faccette() {
     let year: i32 = date[..4].parse().unwrap();
     let month: u32 = date[5..7].parse().unwrap();
 
-    let years = app.backend.years().unwrap();
+    let years = app.backend.years(Filter::default()).unwrap();
     assert_eq!(years, index.years().unwrap());
     assert!(years.contains(&year));
     let of_year = || Filter {

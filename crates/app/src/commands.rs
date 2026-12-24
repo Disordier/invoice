@@ -59,8 +59,8 @@ pub fn list_invoices(
 }
 
 #[tauri::command(async)]
-pub fn years(backend: State<'_, Backend>) -> Result<Vec<i32>> {
-    backend.years()
+pub fn years(backend: State<'_, Backend>, filter: Filter) -> Result<Vec<i32>> {
+    backend.years(filter)
 }
 
 #[tauri::command(async)]

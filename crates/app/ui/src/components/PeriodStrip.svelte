@@ -6,6 +6,12 @@
 
   let { app }: { app: AppState } = $props();
 
+  /** The choice is always there, also if the other filters leave it out. */
+  const years = $derived.by(() => {
+    const { year } = app.filter;
+    if (year === undefined || app.years.includes(year)) return app.years;
+    return [...app.years, year].sort((a, b) => b - a);
+  });
   const counts = $derived(new Map(app.months.map(({ month, count }) => [month, count])));
   const most = $derived(Math.max(1, ...counts.values()));
   const focus = 'focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-primary';
@@ -28,7 +34,7 @@
 <div class="@container flex flex-col gap-1.5 border-b border-base-300 bg-base-200 px-2 pt-2 pb-1.5">
   <div role="group" aria-label="Anni" class="flex gap-0.5 self-start overflow-x-auto rounded-field bg-base-300 p-0.5 max-w-full">
     {@render year('Tutti', undefined)}
-    {#each app.years as value (value)}
+    {#each years as value (value)}
       {@render year(String(value), value)}
     {/each}
   </div>

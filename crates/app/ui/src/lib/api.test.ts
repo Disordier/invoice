@@ -193,7 +193,9 @@ test('mock: the facets count what the filter would select', async () => {
 });
 
 test('mock: years, months and words', async () => {
-  expect(await mock.years()).toEqual([2026, 2025, 2024, 2023, 2022]);
+  expect(await mock.years({})).toEqual([2026, 2025, 2024, 2023, 2022]);
+  expect(await mock.years({ year: 2024, month: 3 })).toEqual([2026, 2025, 2024, 2023, 2022]);
+  expect(await mock.years({ text: 'nessuna fattura ha queste parole' })).toEqual([]);
   const months = await mock.months({ year: 2024, month: 3 });
   expect(months.map(({ month }) => month)).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]);
   const all = await mock.listInvoices({ year: 2024 }, 0, 0);
@@ -343,7 +345,7 @@ test('mock: without settings there is no folder and no invoice', async () => {
   await mock.resetSettings();
   expect(await mock.libraryState()).toEqual({ scanning: false });
   expect((await mock.listInvoices({}, 0, 50)).total).toBe(0);
-  expect(await mock.years()).toEqual([]);
+  expect(await mock.years({})).toEqual([]);
   expect(await mock.facets('supplier', {})).toEqual([]);
   await expect(mock.startScan()).rejects.toMatchObject({ code: 'cartella' });
 });

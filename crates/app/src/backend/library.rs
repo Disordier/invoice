@@ -377,8 +377,10 @@ impl Backend {
         })
     }
 
-    pub fn years(&self) -> Result<Vec<i32>, AppError> {
-        Ok(self.session()?.index().years()?)
+    /// The years with invoices: the filter counts, except for the year and
+    /// the month already chosen.
+    pub fn years(&self, filter: Filter) -> Result<Vec<i32>, AppError> {
+        Ok(self.session()?.index().years_of(&filter.into())?)
     }
 
     /// The months with invoices and how many each has: the filter counts,

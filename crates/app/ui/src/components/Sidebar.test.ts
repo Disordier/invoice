@@ -45,6 +45,12 @@ test('years and months; the months are those of the year', async () => {
   await fireEvent.click(group('Cedenti').getAllByRole('button')[1]!);
   await settle();
   expect(api.months).toHaveBeenLastCalledWith(app.filter);
+  expect(api.years).toHaveBeenLastCalledWith(app.filter);
+  // The year chosen stays, also if those invoices have none in it.
+  api.years.mockResolvedValueOnce([2026]);
+  await fireEvent.click(group('Cedenti').getAllByRole('button')[2]!);
+  await settle();
+  expect(names('Anni')).toEqual(['Tutti', '2026', '2025']);
   expect(app.filter.supplierId).toBeDefined();
   await fireEvent.click(button('Cedenti', 'Tutti'));
 

@@ -320,8 +320,27 @@ fn anni_e_mesi() {
         }
     }
 
+    assert_eq!(env.ix.years_of(&Filter::default()).unwrap(), [2026, 2025]);
     // The counts follow the other filters, and not the month chosen.
     for supplier in env.ix.suppliers(&Filter::default(), None).unwrap() {
+        let of_supplier = Filter {
+            supplier_id: Some(supplier.id.clone()),
+            ..Filter::default()
+        };
+        let period = Filter {
+            year: Some(1999),
+            month: Some(7),
+            ..of_supplier.clone()
+        };
+        let years = env.ix.years_of(&period).unwrap();
+        assert!(!years.is_empty());
+        for year in [2026, 2025, 2024] {
+            let filter = Filter {
+                year: Some(year),
+                ..of_supplier.clone()
+            };
+            assert_eq!(years.contains(&year), env.ix.count(&filter).unwrap() > 0);
+        }
         let chosen = Filter {
             year: Some(2026),
             month: Some(3),

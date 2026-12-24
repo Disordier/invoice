@@ -429,8 +429,9 @@ export function createMock(control: MockControl = createControl()): Api {
         rows: page.map((row) => ({ ...row, flagged: flagged.has(row.id.hash) })),
       };
     },
-    years: async () => {
-      const years = new Set(available().flatMap(({ date }) => (date ? [Number(date.slice(0, 4))] : [])));
+    years: async (filter) => {
+      const others = { ...filter, year: undefined, month: undefined };
+      const years = new Set(select(others).flatMap(({ date }) => (date ? [Number(date.slice(0, 4))] : [])));
       return [...years].sort((a, b) => b - a);
     },
     months: async (filter) => {
