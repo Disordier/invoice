@@ -1,6 +1,6 @@
 # Licenze di terze parti
 <!-- Generato da tools/third-party-notices.py: non modificare a mano. -->
-<!-- inputs: 184801eb3596590db85d8a97468dffcbe092964bee64fe6043f876bd473eeb19 -->
+<!-- inputs: 1779e76b9abdcafea39a7f09d71f5dcc4f2b54a642ce4c159ebbbe9879afe6ec -->
 
 Componenti di altri autori contenuti nell'applicazione e nel programma a riga di comando, con le loro licenze.
 
@@ -10,9 +10,10 @@ Copyright (c) 2026 invoice contributors. A scelta, sotto licenza MIT oppure Apac
 
 ## Componenti Rust
 
-395 crate, collegati nei programmi su almeno uno dei sistemi. Per ciascuno: nome, versione, licenza dichiarata e avvisi di copyright (dove il pacchetto non ne riporta, gli autori dichiarati). I sorgenti di ogni crate sono su `https://crates.io/crates/<nome>/<versione>`.
+415 crate, collegati nei programmi su almeno uno dei sistemi. Per ciascuno: nome, versione, licenza dichiarata e avvisi di copyright (dove il pacchetto non ne riporta, gli autori dichiarati). I sorgenti di ogni crate sono su `https://crates.io/crates/<nome>/<versione>`.
 
 - **adler2 2.0.1** (0BSD OR MIT OR Apache-2.0). Copyright (C) Jonas Schievink <jonasschievink@gmail.com>
+- **aes 0.9.4** (MIT OR Apache-2.0). Copyright (c) 2018-2024 The RustCrypto Project Developers; Copyright (c) 2018 Artyom Pavlov
 - **aho-corasick 1.1.5** (Unlicense OR MIT). Copyright (c) 2015 Andrew Gallant
 - **alloc-no-stdlib 3.0.0** (BSD-3-Clause). Copyright (c) 2016 Dropbox, Inc
 - **alloc-stdlib 0.3.0** (BSD-3-Clause). autori: Daniel Reiter Horn <danielrh@dropbox.com>
@@ -22,6 +23,7 @@ Copyright (c) 2026 invoice contributors. A scelta, sotto licenza MIT oppure Apac
 - **anstyle-query 1.1.6** (MIT OR Apache-2.0). Copyright (c) Individual contributors
 - **anstyle-wincon 3.0.12** (MIT OR Apache-2.0). Copyright (c) Individual contributors
 - **anyhow 1.0.105** (MIT OR Apache-2.0). autori: David Tolnay <dtolnay@gmail.com>
+- **apple-native-keyring-store 1.0.3** (MIT OR Apache-2.0). Copyright [2017] [keyring developers]; Copyright (c) 2016 keyring Developers
 - **async-broadcast 0.7.2** (MIT OR Apache-2.0). Copyright 2020 Yoshua Wuyts; Copyright (c) 2020 Yoshua Wuyts
 - **async-channel 2.5.0** (Apache-2.0 OR MIT). autori: Stjepan Glavina <stjepang@gmail.com>
 - **async-executor 1.14.1** (Apache-2.0 OR MIT). autori: Stjepan Glavina <stjepang@gmail.com>, John Nunley <dev@notgull.net>
@@ -42,6 +44,7 @@ Copyright (c) 2026 invoice contributors. A scelta, sotto licenza MIT oppure Apac
 - **bit-vec 0.10.2** (Apache-2.0 OR MIT). Copyright (c) 2023 The Rust Project Developers
 - **bitflags 2.13.2** (MIT OR Apache-2.0). Copyright (c) 2014 The Rust Project Developers
 - **block-buffer 0.12.3** (MIT OR Apache-2.0). Copyright (c) 2018-2025 The RustCrypto Project Developers
+- **block-padding 0.4.2** (MIT OR Apache-2.0). Copyright (c) 2018-2025 The RustCrypto Project Developers
 - **block2 0.6.2** (MIT). autori: Mads Marquart <mads@marquart.dk>
 - **blocking 1.7.0** (Apache-2.0 OR MIT). autori: vedi https://github.com/smol-rs/blocking
 - **brotli 9.1.6** (BSD-3-Clause AND MIT). Copyright (c) 2016 Dropbox, Inc; Copyright (c) 2009, 2010, 2013-2016 by the Brotli Authors
@@ -53,10 +56,12 @@ Copyright (c) 2026 invoice contributors. A scelta, sotto licenza MIT oppure Apac
 - **camino 1.2.6** (MIT OR Apache-2.0). autori: Without Boats <saoirse@without.boats>, Ashley Williams <ashley666ashley@gmail.com>, Steve Klabnik <steve@steveklabnik.com>, Rain <rain@sunshowers.io>
 - **cargo-platform 0.3.3** (MIT OR Apache-2.0). autori: vedi https://github.com/rust-lang/cargo
 - **cargo_metadata 0.23.1** (MIT). autori: Oliver Schneider <git-spam-no-reply9815368754983@oli-obk.de>
+- **cbc 0.2.1** (MIT OR Apache-2.0). Copyright (c) 2018-2022 RustCrypto Developers; Copyright (c) 2018 Artyom Pavlov
 - **cfb 0.14.0** (MIT). Copyright (c) 2017 Matthew D. Steele
 - **cfb 0.17.0** (MIT). Copyright (c) 2017 Matthew D. Steele
 - **cfg-if 1.0.5** (MIT OR Apache-2.0). Copyright (c) 2014 Alex Crichton
 - **chrono 0.4.46** (MIT OR Apache-2.0). Copyright (c) 2014, Kang Seonghoon
+- **cipher 0.5.3** (MIT OR Apache-2.0). Copyright (c) 2016-2025 RustCrypto Developers
 - **clap 4.6.10** (MIT OR Apache-2.0). Copyright Individual contributors; Copyright (c) Individual contributors
 - **clap_builder 4.6.10** (MIT OR Apache-2.0). Copyright Individual contributors; Copyright (c) Individual contributors
 - **clap_derive 4.6.9** (MIT OR Apache-2.0). Copyright Individual contributors; Copyright (c) Individual contributors
@@ -171,6 +176,7 @@ Copyright (c) 2026 invoice contributors. A scelta, sotto licenza MIT oppure Apac
 - **hashlink 0.12.3** (MIT OR Apache-2.0). autori: vedi https://github.com/djc/hashlink
 - **heck 0.5.0** (MIT OR Apache-2.0). Copyright (c) 2015 The Rust Project Developers
 - **hex 0.4.3** (MIT OR Apache-2.0). Copyright (c) 2013-2014 The Rust Project Developers; Copyright (c) 2015-2020 The rust-hex Developers
+- **hkdf 0.13.0** (MIT OR Apache-2.0). Copyright (c) 2015-2018 Vlad Filippov; Copyright (c) 2018-2021 RustCrypto Developers
 - **hmac 0.13.0** (MIT OR Apache-2.0). Copyright (c) 2017 Artyom Pavlov
 - **html5ever 0.40.1** (MIT OR Apache-2.0). Copyright (c) 2014 The html5ever Project Developers
 - **http 1.6.0** (MIT OR Apache-2.0). Copyright 2017 http-rs authors; Copyright (c) 2017 http-rs authors
@@ -189,6 +195,7 @@ Copyright (c) 2026 invoice contributors. A scelta, sotto licenza MIT oppure Apac
 - **indexmap 1.9.3** (Apache-2.0 OR MIT). Copyright (c) 2016--2017
 - **indexmap 2.15.0** (Apache-2.0 OR MIT). Copyright (c) 2016--2017
 - **infer 0.22.0** (MIT). Copyright (c) 2019 Bojan
+- **inout 0.2.6** (MIT OR Apache-2.0). Copyright (c) 2022-2025 The RustCrypto Project Developers; Copyright (c) 2022 Artyom Pavlov
 - **is-docker 0.2.0** (MIT). Copyright (c) 2023 Sean Larkin
 - **is-wsl 0.4.0** (MIT). Copyright (c) 2023 Sean Larkin
 - **is_terminal_polyfill 1.70.2** (MIT OR Apache-2.0). Copyright (c) Individual contributors
@@ -200,6 +207,8 @@ Copyright (c) 2026 invoice contributors. A scelta, sotto licenza MIT oppure Apac
 - **json-patch 5.0.0** (MIT/Apache-2.0). Copyright (c) 2017 Ivan Dubrov
 - **jsonptr 0.8.2** (MIT OR Apache-2.0). Copyright 2024 Chance Dinkins; Copyright (c) 2022 Chance Dinkins
 - **keyboard-types 0.8.3** (MIT OR Apache-2.0). Copyright (c) 2017 Pyfisch
+- **keyring 4.2.0** (MIT OR Apache-2.0). Copyright [2017] [keyring developers]; Copyright (c) 2016 keyring Developers
+- **keyring-core 1.1.0** (MIT OR Apache-2.0). Copyright [2017] [keyring developers]; Copyright (c) 2016 keyring Developers
 - **libc 0.2.192** (MIT OR Apache-2.0). Copyright (c) The Rust Project Developers
 - **libdbus-sys 0.2.7** (Apache-2.0/MIT). Copyright 2014-2018 David Henningsson <diwic@ubuntu.com> and other contributors; Copyright (c) 2014-2018 David Henningsson <diwic@ubuntu.com> and other contributors
 - **libsqlite3-sys 0.41.0** (MIT). Copyright (c) 2014 The rusqlite developers
@@ -218,7 +227,13 @@ Copyright (c) 2026 invoice contributors. A scelta, sotto licenza MIT oppure Apac
 - **multiversion_no_op 1.0.0** (Apache-2.0 OR MIT). Copyright Mozilla Foundation
 - **new_debug_unreachable 1.0.6** (MIT). Copyright (c) 2015 Jonathan Reem
 - **nix 0.32.0** (MIT). Copyright (c) 2015 Carl Lerche + nix-rust Authors
+- **num 0.4.3** (MIT OR Apache-2.0). Copyright (c) 2014 The Rust Project Developers
+- **num-bigint 0.4.8** (MIT OR Apache-2.0). Copyright (c) 2014 The Rust Project Developers
+- **num-complex 0.4.6** (MIT OR Apache-2.0). Copyright (c) 2014 The Rust Project Developers
 - **num-conv 0.2.2** (MIT OR Apache-2.0). Copyright (c) Jacob Pratt
+- **num-integer 0.1.47** (MIT OR Apache-2.0). Copyright (c) 2014 The Rust Project Developers
+- **num-iter 0.1.46** (MIT OR Apache-2.0). Copyright (c) 2014 The Rust Project Developers
+- **num-rational 0.4.2** (MIT OR Apache-2.0). Copyright (c) 2014 The Rust Project Developers
 - **num-traits 0.2.19** (MIT OR Apache-2.0). Copyright (c) 2014 The Rust Project Developers
 - **objc2 0.6.5** (MIT). autori: Mads Marquart <mads@marquart.dk>
 - **objc2-app-kit 0.3.2** (Zlib OR Apache-2.0 OR MIT). autori: vedi https://github.com/madsmtm/objc2
@@ -282,6 +297,9 @@ Copyright (c) 2026 invoice contributors. A scelta, sotto licenza MIT oppure Apac
 - **schemars_derive 0.8.22** (MIT). Copyright (c) 2019 Graham Esau
 - **scopeguard 1.2.0** (MIT OR Apache-2.0). Copyright (c) 2016-2019 Ulrik Sverdrup "bluss" and scopeguard developers
 - **sec1 0.8.1** (Apache-2.0 OR MIT). Copyright (c) 2021-2026 The RustCrypto Project Developers
+- **secret-service 5.2.0** (MIT OR Apache-2.0). Copyright (c) 2025 secret-service Developers
+- **security-framework 3.7.0** (MIT OR Apache-2.0). Copyright (c) 2015 Steven Fackler
+- **security-framework-sys 2.17.0** (MIT OR Apache-2.0). Copyright (c) 2015 Steven Fackler
 - **selectors 0.41.0** (MPL-2.0). autori: The Servo Project Developers
 - **semver 1.0.28** (MIT OR Apache-2.0). autori: David Tolnay <dtolnay@gmail.com>
 - **serde 1.0.230** (MIT OR Apache-2.0). autori: Erick Tryzelaar <erick.tryzelaar@gmail.com>, David Tolnay <dtolnay@gmail.com>
@@ -374,6 +392,7 @@ Copyright (c) 2026 invoice contributors. A scelta, sotto licenza MIT oppure Apac
 - **windows-interface 0.59.3** (MIT OR Apache-2.0). Copyright (c) Microsoft Corporation
 - **windows-link 0.101.0** (MIT OR Apache-2.0). Copyright (c) Microsoft Corporation
 - **windows-link 0.2.1** (MIT OR Apache-2.0). Copyright (c) Microsoft Corporation
+- **windows-native-keyring-store 1.1.0** (MIT OR Apache-2.0). Copyright [2017] [keyring developers]; Copyright (c) 2016 keyring Developers
 - **windows-numerics 0.3.1** (MIT OR Apache-2.0). Copyright (c) Microsoft Corporation
 - **windows-result 0.4.1** (MIT OR Apache-2.0). Copyright (c) Microsoft Corporation
 - **windows-strings 0.5.1** (MIT OR Apache-2.0). Copyright (c) Microsoft Corporation
@@ -391,6 +410,7 @@ Copyright (c) 2026 invoice contributors. A scelta, sotto licenza MIT oppure Apac
 - **yoke 0.8.4** (Unicode-3.0). Copyright © 2020-2024 Unicode, Inc
 - **yoke-derive 0.8.4** (Unicode-3.0). Copyright © 2020-2024 Unicode, Inc
 - **zbus 5.19.0** (MIT). Copyright (c) 2024 Zeeshan Ali Khan & zbus contributors
+- **zbus-secret-service-keyring-store 1.0.1** (MIT OR Apache-2.0). Copyright [2017] [keyring developers]; Copyright (c) 2016 keyring Developers
 - **zbus_macros 5.19.0** (MIT). Copyright (c) 2024 Zeeshan Ali Khan & zbus contributors
 - **zbus_names 4.3.5** (MIT). Copyright (c) 2024 Zeeshan Ali Khan & zbus contributors
 - **zcheapstr 1.4.0** (MIT). Copyright (c) 2026 Zeeshan Ali Khan & zcheapstr contributors

@@ -18,6 +18,7 @@ mod location;
 mod model;
 mod msg;
 mod parse;
+pub mod pec;
 mod render;
 mod sanitize;
 mod save;

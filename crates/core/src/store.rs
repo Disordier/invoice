@@ -1,6 +1,7 @@
-//! What the application keeps from one run to the next: its settings and the
-//! stylesheets that the user has imported. Unlike the index, nothing here can be
-//! rebuilt, so nothing is ever dropped.
+//! What the application keeps from one run to the next: its settings, the
+//! stylesheets that the user has imported, the PEC mailboxes and how far their
+//! download has arrived. Unlike the index, nothing here can be rebuilt, so
+//! nothing is dropped unless asked for.
 
 use std::collections::BTreeMap;
 use std::fs;
@@ -10,11 +11,12 @@ use std::sync::Arc;
 
 use rusqlite::{Connection, OptionalExtension, Transaction, TransactionBehavior, params};
 
-use crate::attachments::{safe_file_name, seen};
+use crate::attachments::{is_control_or_bidi, safe_file_name, seen};
 use crate::index::{
     BUSY_TIMEOUT, Found, IndexError, Registration, look_at, open_databases, open_to_identify,
     use_write_ahead_log,
 };
+use crate::pec::{Mailbox, NewMailbox, Progress};
 use crate::render::{RenderError, stylesheet_text, validate_stylesheet};
 
 /// Marks a database as a store of ours ("FPAs"); never to be changed.
@@ -26,12 +28,23 @@ pub const MAX_STYLESHEET: usize = 1024 * 1024;
 /// Longest name of a stylesheet, in characters, its number included.
 const MAX_STYLESHEET_NAME: usize = 80;
 
+/// Longest name of a mailbox, in characters.
+const MAX_MAILBOX_NAME: usize = 60;
+
 // The ids are never reused: a setting may still name a removed stylesheet.
 const SCHEMA: &str = "
     CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);
     CREATE TABLE IF NOT EXISTS stylesheets (
         id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL UNIQUE,
         content TEXT NOT NULL, added INTEGER NOT NULL);
+    CREATE TABLE IF NOT EXISTS mailboxes (
+        id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL UNIQUE,
+        host TEXT NOT NULL, port INTEGER NOT NULL, user TEXT NOT NULL,
+        folder TEXT NOT NULL, active INTEGER NOT NULL);
+    CREATE TABLE IF NOT EXISTS pec_progress (
+        mailbox INTEGER NOT NULL, work_folder BLOB NOT NULL,
+        uid_validity INTEGER NOT NULL, last_uid INTEGER NOT NULL,
+        PRIMARY KEY (mailbox, work_folder));
 ";
 
 #[derive(Debug, thiserror::Error)]
@@ -52,6 +65,14 @@ pub enum StoreError {
     /// A stylesheet with the same content is there, with this name.
     #[error("il foglio di stile è già importato con il nome «{0}»")]
     Duplicate(String),
+    /// A mailbox has this name already, perhaps with another case.
+    #[error("esiste già una casella con il nome «{0}»")]
+    DuplicateMailbox(String),
+    /// What is wrong with a mailbox, for the user.
+    #[error("{0}")]
+    InvalidMailbox(&'static str),
+    #[error("la casella non esiste")]
+    NoSuchMailbox,
 }
 
 /// A stylesheet imported by the user.
@@ -140,7 +161,7 @@ impl Store {
     }
 
     /// Puts in place of the settings what `change` makes of them, all of it or
-    /// nothing; the stylesheets stay.
+    /// nothing; the stylesheets and the mailboxes stay.
     pub fn reset(
         &self,
         change: impl FnOnce(BTreeMap<String, String>) -> BTreeMap<String, String>,
@@ -225,6 +246,217 @@ impl Store {
             .execute("DELETE FROM stylesheets WHERE id = ?1", [id])?;
         Ok(())
     }
+
+    /// The PEC mailboxes, by name.
+    pub fn mailboxes(&self) -> Result<Vec<Mailbox>, StoreError> {
+        let mut statement = self.connection.prepare(
+            "SELECT id, name, host, port, user, folder, active FROM mailboxes
+             ORDER BY name COLLATE NOCASE, id",
+        )?;
+        let rows = statement.query_map([], |row| {
+            Ok(Mailbox {
+                id: row.get(0)?,
+                name: row.get(1)?,
+                host: row.get(2)?,
+                port: row.get(3)?,
+                user: row.get(4)?,
+                folder: row.get(5)?,
+                active: row.get(6)?,
+            })
+        })?;
+        Ok(rows.collect::<Result<_, _>>()?)
+    }
+
+    /// Adds a mailbox, after checking its fields.
+    pub fn add_mailbox(&self, new: &NewMailbox) -> Result<Mailbox, StoreError> {
+        let mut mailbox = Mailbox {
+            id: 0,
+            name: new.name.clone(),
+            host: new.host.clone(),
+            port: new.port,
+            user: new.user.clone(),
+            folder: new.folder.clone(),
+            active: new.active,
+        };
+        check_mailbox(&mailbox)?;
+        // Another process must not take the name between the search and the insert.
+        let behavior = TransactionBehavior::Immediate;
+        let transaction = Transaction::new_unchecked(&self.connection, behavior)?;
+        self.check_name_is_free(&mailbox.name, None)?;
+        transaction.execute(
+            "INSERT INTO mailboxes (name, host, port, user, folder, active)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+            params![
+                mailbox.name,
+                mailbox.host,
+                mailbox.port,
+                mailbox.user,
+                mailbox.folder,
+                mailbox.active
+            ],
+        )?;
+        mailbox.id = transaction.last_insert_rowid();
+        transaction.commit()?;
+        Ok(mailbox)
+    }
+
+    /// Writes the fields of the mailbox with this `id`. Another server, user or
+    /// folder has other messages: the progress of the download is then dropped.
+    pub fn update_mailbox(&self, mailbox: &Mailbox) -> Result<(), StoreError> {
+        check_mailbox(mailbox)?;
+        let behavior = TransactionBehavior::Immediate;
+        let transaction = Transaction::new_unchecked(&self.connection, behavior)?;
+        let sql = "SELECT host, user, folder FROM mailboxes WHERE id = ?1";
+        let before = transaction.query_row(sql, [mailbox.id], |row| {
+            Ok((
+                row.get::<_, String>(0)?,
+                row.get::<_, String>(1)?,
+                row.get::<_, String>(2)?,
+            ))
+        });
+        let Some((host, user, folder)) = before.optional()? else {
+            return Err(StoreError::NoSuchMailbox);
+        };
+        self.check_name_is_free(&mailbox.name, Some(mailbox.id))?;
+        transaction.execute(
+            "UPDATE mailboxes SET name = ?2, host = ?3, port = ?4, user = ?5,
+             folder = ?6, active = ?7 WHERE id = ?1",
+            params![
+                mailbox.id,
+                mailbox.name,
+                mailbox.host,
+                mailbox.port,
+                mailbox.user,
+                mailbox.folder,
+                mailbox.active
+            ],
+        )?;
+        if (&host, &user, &folder) != (&mailbox.host, &mailbox.user, &mailbox.folder) {
+            let sql = "DELETE FROM pec_progress WHERE mailbox = ?1";
+            transaction.execute(sql, [mailbox.id])?;
+        }
+        transaction.commit()?;
+        Ok(())
+    }
+
+    /// Removes a mailbox and the progress of its download, not its password nor
+    /// what has been downloaded. Does nothing if there is no such mailbox.
+    pub fn remove_mailbox(&self, id: i64) -> Result<(), StoreError> {
+        let behavior = TransactionBehavior::Immediate;
+        let transaction = Transaction::new_unchecked(&self.connection, behavior)?;
+        transaction.execute("DELETE FROM pec_progress WHERE mailbox = ?1", [id])?;
+        transaction.execute("DELETE FROM mailboxes WHERE id = ?1", [id])?;
+        transaction.commit()?;
+        Ok(())
+    }
+
+    /// How far the download of a mailbox into a work folder has arrived. It holds
+    /// only while the UIDVALIDITY of the IMAP folder is the one given with it.
+    pub fn pec_progress(
+        &self,
+        mailbox: i64,
+        work_folder: &Path,
+    ) -> Result<Option<Progress>, StoreError> {
+        let sql = "SELECT uid_validity, last_uid FROM pec_progress
+                   WHERE mailbox = ?1 AND work_folder = ?2";
+        let key = folder_key(work_folder);
+        let progress = self
+            .connection
+            .query_row(sql, params![mailbox, key], |row| {
+                Ok(Progress {
+                    uid_validity: row.get(0)?,
+                    last_uid: row.get(1)?,
+                })
+            });
+        Ok(progress.optional()?)
+    }
+
+    /// Fails with [`StoreError::NoSuchMailbox`] if the mailbox has been removed.
+    pub fn set_pec_progress(
+        &self,
+        mailbox: i64,
+        work_folder: &Path,
+        progress: Progress,
+    ) -> Result<(), StoreError> {
+        // One statement: the mailbox cannot go away in between.
+        let sql = "INSERT OR REPLACE INTO pec_progress
+                   (mailbox, work_folder, uid_validity, last_uid)
+                   SELECT id, ?2, ?3, ?4 FROM mailboxes WHERE id = ?1";
+        let written = self.connection.execute(
+            sql,
+            params![
+                mailbox,
+                folder_key(work_folder),
+                progress.uid_validity,
+                progress.last_uid
+            ],
+        )?;
+        if written == 0 {
+            return Err(StoreError::NoSuchMailbox);
+        }
+        Ok(())
+    }
+
+    /// Forgets how far the download into a work folder has arrived.
+    pub fn clear_pec_progress(&self, mailbox: i64, work_folder: &Path) -> Result<(), StoreError> {
+        let sql = "DELETE FROM pec_progress WHERE mailbox = ?1 AND work_folder = ?2";
+        let key = folder_key(work_folder);
+        self.connection.execute(sql, params![mailbox, key])?;
+        Ok(())
+    }
+
+    /// Refuses a name that a mailbox other than `own` has, regardless of case.
+    fn check_name_is_free(&self, name: &str, own: Option<i64>) -> Result<(), StoreError> {
+        // Not by the database, which tells the cases apart beyond ASCII.
+        let name = name.to_lowercase();
+        let taken = self
+            .mailboxes()?
+            .into_iter()
+            .find(|other| Some(other.id) != own && other.name.to_lowercase() == name);
+        match taken {
+            Some(other) => Err(StoreError::DuplicateMailbox(other.name)),
+            None => Ok(()),
+        }
+    }
+}
+
+/// Whether the fields of a mailbox can be used, its name apart from the others'.
+fn check_mailbox(mailbox: &Mailbox) -> Result<(), StoreError> {
+    let Mailbox {
+        name,
+        host,
+        port,
+        user,
+        folder,
+        ..
+    } = mailbox;
+    // A line break would start another command to the server.
+    let blank = |text: &str| text.trim().is_empty() || text.chars().any(is_control_or_bidi);
+    let problem = if name.trim().is_empty() {
+        "manca il nome della casella"
+    } else if name.chars().count() > MAX_MAILBOX_NAME {
+        "il nome della casella supera i 60 caratteri"
+    } else if *name != safe_file_name(name, None, u32::MAX) {
+        "il nome della casella non può essere il nome di una cartella"
+    } else if blank(host) || host.contains(|c: char| c.is_whitespace() || c == '/') {
+        "il server non è valido"
+    } else if *port == 0 {
+        "la porta non è valida"
+    } else if blank(user) {
+        "l'utente non è valido"
+    } else if blank(folder) {
+        "la cartella della casella non è valida"
+    } else {
+        return Ok(());
+    };
+    Err(StoreError::InvalidMailbox(problem))
+}
+
+/// What tells one work folder from another: its canonical path or, if it cannot
+/// be had now, the path as it is.
+fn folder_key(work_folder: &Path) -> Vec<u8> {
+    let path = fs::canonicalize(work_folder).unwrap_or_else(|_| work_folder.to_owned());
+    path.into_os_string().into_encoded_bytes()
 }
 
 /// Whether the database is a store already; `false` if it is empty and can
@@ -242,20 +474,32 @@ fn is_built(connection: &Connection) -> Result<bool, StoreError> {
     Err(StoreError::NotAStore)
 }
 
-/// Creates the tables of an empty database. Returns whether it had to.
+/// Whether a store has the tables that came after the first ones.
+fn is_current(connection: &Connection) -> Result<bool, StoreError> {
+    let sql = "SELECT count(*) FROM sqlite_master
+               WHERE type = 'table' AND name IN ('mailboxes', 'pec_progress')";
+    let tables: i64 = connection.query_row(sql, [], |row| row.get(0))?;
+    Ok(tables == 2)
+}
+
+/// Creates the tables of an empty database, and those that a store of an earlier
+/// version does not have. Returns whether the database has just become a store.
 fn prepare(connection: &Connection) -> Result<bool, StoreError> {
-    if is_built(&*connection.unchecked_transaction()?)? {
-        return Ok(false);
+    {
+        let transaction = connection.unchecked_transaction()?;
+        if is_built(&transaction)? && is_current(&transaction)? {
+            return Ok(false);
+        }
     }
     // Locked before looking again: another process may be doing the same.
     let transaction = Transaction::new_unchecked(connection, TransactionBehavior::Immediate)?;
-    if is_built(&transaction)? {
-        return Ok(false);
-    }
+    let built = is_built(&transaction)?;
     transaction.execute_batch(SCHEMA)?;
-    transaction.pragma_update(None, "application_id", APPLICATION_ID)?;
+    if !built {
+        transaction.pragma_update(None, "application_id", APPLICATION_ID)?;
+    }
     transaction.commit()?;
-    Ok(true)
+    Ok(!built)
 }
 
 /// `name` followed by `tail`, with as much of `name` as fits.

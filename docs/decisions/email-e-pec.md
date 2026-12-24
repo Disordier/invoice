@@ -104,3 +104,58 @@ allegato di un `.msg` e ogni parte MIME di un `.eml` che contiene), ciò che si 
 |---|---|---|
 | Flusso di un nome di allegato | 64 KiB | `Malformed` |
 | Flusso dichiarato più lungo del file, o di quanto il file contiene | - | `Malformed` |
+
+## Portachiavi
+
+Deciso il 2026-12-24. Riguarda `crates/core/src/pec/secrets.rs`.
+
+### Libreria
+
+**`keyring` 4.2.0** (MIT o Apache-2.0, di open-source-cooperative), l'ultima stabile, con la funzionalità predefinita
+`v1`. La 5.0.0-alpha.1, uscita il giorno della scelta, è un'anteprima e non si usa. È un involucro sottile: il codice
+che parla con il sistema sta in `keyring-core` e in una libreria per sistema.
+
+| Sistema | Portachiavi | Libreria usata |
+|---|---|---|
+| Linux | Secret Service (GNOME Keyring, KWallet) | `zbus-secret-service-keyring-store` 1.0.1, con `secret-service` 5.2.0 e `zbus` |
+| Windows | Gestione credenziali | `windows-native-keyring-store` 1.1.0 |
+| macOS | Accesso Portachiavi | `apple-native-keyring-store` 1.0.3 |
+
+**Nessuna libreria di sistema in più su Linux.** `zbus` è il protocollo D-Bus scritto in Rust e la sessione con il
+servizio è cifrata con le librerie RustCrypto (`crypto-rust`): niente `libdbus` né OpenSSL. La libreria in C
+(`dbus-secret-service-keyring-store`) è tra le funzionalità facoltative, che non si accendono.
+
+**Che cosa costa.** `zbus` è asincrono e porta il suo piccolo esecutore (`async-io`, `async-executor` e simili, non
+`tokio`); il programma lo usa con chiamate che bloccano. Nell'applicazione c'era già, per Tauri; nel programma a riga di
+comando è nuovo. In tutto venti crate nuovi in `Cargo.lock`, tutti MIT o Apache-2.0 (`zbus` solo MIT); `keyring` con
+le sue dipendenze, da zero, si compila in circa 12 secondi (18 ottimizzato) su 16 processori.
+
+Si aggiunge `zeroize` (Apache-2.0 o MIT, di RustCrypto, già tra le dipendenze indirette) per cancellare le password
+dalla memoria: una sovrascrittura scritta a mano può essere tolta dal compilatore.
+
+**Manutenzione**, controllata il 2026-12-24 su crates.io e GitHub.
+
+| Repository | Versione usata | Ultimo invio | Voci aperte |
+|---|---|---|---|
+| `keyring-rs` | 4.2.0, 29 agosto 2026 | 24 dicembre 2026 | 3 |
+| `keyring-core` | 1.1.0, 20 novembre 2026 | 20 novembre 2026 | 3 |
+| `zbus-secret-service-keyring-store` | 1.0.1, 15 agosto 2026 (la 2.0.0 è del 23 dicembre) | 23 dicembre 2026 | 3 |
+| `secret-service-rs` | 5.2.0, 29 agosto 2026 | 22 dicembre 2026 | 6 |
+| `apple-native-keyring-store` | 1.0.3, 22 novembre 2026 | 24 dicembre 2026 | 3 |
+| `windows-native-keyring-store` | 1.1.0, 24 maggio 2026 | 24 dicembre 2026 | 18, quasi tutte su Windows Hello, che non si usa |
+
+Nessuno è archiviato. `keyring` ha circa 4,8 milioni di scaricamenti per la sola 4.2.0.
+
+**Da sapere (Linux).** Il portachiavi si cerca al primo uso: se il servizio dei segreti non c'è, resta «non
+disponibile» fino al riavvio del programma (richiesta di modifica 389 di `keyring-rs`). Se il servizio viene riavviato
+mentre il programma è aperto, la sessione va persa allo stesso modo (segnalazione 48 di
+`zbus-secret-service-keyring-store`).
+
+### Uso
+
+Servizio `invoice-pec`, una voce `casella-<numero>` per casella. I numeri delle caselle non si riusano: una casella
+nuova non eredita la password di una tolta. Degli errori del sistema non si tiene il testo, solo se il portachiavi manca
+(`Unavailable`) o ha rifiutato (`Refused`).
+
+Il portachiavi vero non si prova in automatico. A mano, in una sessione che ne ha uno:
+`cargo test -p invoice-core --test pec_store -- --ignored`.

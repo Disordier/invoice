@@ -162,6 +162,15 @@ fn errors_have_a_code_and_a_message_for_the_user() {
         (AppError::from(IndexError::NotAnIndex), "indice"),
         (AppError::from(StoreError::TooLarge), "foglio_troppo_grande"),
         (AppError::from(StoreError::NotAStore), "impostazioni"),
+        (
+            AppError::from(StoreError::DuplicateMailbox("a".into())),
+            "casella_doppia",
+        ),
+        (
+            AppError::from(StoreError::InvalidMailbox("a")),
+            "casella_non_valida",
+        ),
+        (AppError::from(StoreError::NoSuchMailbox), "casella_assente"),
     ] {
         let json = serde_json::to_value(&error).unwrap();
         assert_eq!(json["code"], code);

@@ -49,6 +49,9 @@ impl From<StoreError> for AppError {
             StoreError::Invalid(_) => "foglio_non_valido",
             StoreError::TooLarge => "foglio_troppo_grande",
             StoreError::Duplicate(_) => "foglio_gia_importato",
+            StoreError::DuplicateMailbox(_) => "casella_doppia",
+            StoreError::InvalidMailbox(_) => "casella_non_valida",
+            StoreError::NoSuchMailbox => "casella_assente",
         };
         AppError::new(code, sentence(&error))
     }

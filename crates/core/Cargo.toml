@@ -13,6 +13,8 @@ der = { version = "0.7.10", features = ["oid"] }
 encoding_rs = "0.8.44"
 etcetera = "0.11.0"
 html5ever = "0.40.1"
+# The keychain of the system, see docs/decisions/email-e-pec.md.
+keyring = "4.2.0"
 # New major line, see docs/decisions/email-e-pec.md.
 mail-parser = "1.0.6"
 # Pinned: young crate, see docs/decisions/xslt-engine.md before updating.
@@ -25,6 +27,7 @@ rusqlite = { version = "0.44.0", features = ["bundled"] }
 sha2 = "0.11.3"
 thiserror = "2.0.23"
 walkdir = "3.1.1"
+zeroize = "1.9.1"
 zip = { version = "9.10.1", default-features = false, features = ["deflate-flate2-zlib-rs"] }
 
 [dev-dependencies]
