@@ -4,6 +4,32 @@
   logs: false;
 }
 
+/* The colours of the app: cold white and grey-blue, with a cyan accent. What
+   is not said here is of the themes of daisyUI with the same names. */
+@plugin 'daisyui/theme' {
+  name: 'light';
+  default: true;
+  color-scheme: light;
+  --color-base-100: #ffffff;
+  --color-base-200: #f1f6f9;
+  --color-base-300: #d9e6ec;
+  --color-base-content: #0e1c24;
+  --color-primary: #0e7490;
+  --color-primary-content: #ffffff;
+}
+
+@plugin 'daisyui/theme' {
+  name: 'dark';
+  prefersdark: true;
+  color-scheme: dark;
+  --color-base-100: #111b21;
+  --color-base-200: #0c1419;
+  --color-base-300: #1f2e37;
+  --color-base-content: #e2edf2;
+  --color-primary: #5cc8e6;
+  --color-primary-content: #04222c;
+}
+
 html,
 body,
 #app {
