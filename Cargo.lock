@@ -2273,6 +2273,7 @@ dependencies = [
  "html5ever",
  "invoice-core",
  "keyring",
+ "libc",
  "mail-parser",
  "oxslt",
  "p256",
@@ -2287,6 +2288,7 @@ dependencies = [
  "tempfile",
  "thiserror 2.0.23",
  "walkdir 3.1.1",
+ "windows-sys 0.61.2",
  "zeroize",
  "zip",
 ]

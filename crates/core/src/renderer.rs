@@ -10,7 +10,7 @@
 use std::ffi::OsStr;
 use std::io::{self, Read, Write};
 use std::path::PathBuf;
-use std::process::{Child, ChildStdin, Command, Stdio, exit};
+use std::process::{Child, ChildStdin, Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Condvar, Mutex, PoisonError, mpsc};
 use std::thread::{Builder, sleep};
@@ -88,7 +88,7 @@ pub fn start_renderer_if_asked() {
     if arguments.next().as_deref() == Some(OsStr::new(ARGUMENT)) && arguments.next().is_none() {
         // The message of a panic may quote the invoice.
         std::panic::set_hook(Box::new(|_| {}));
-        exit(serve().map_or(FAILED, |()| 0));
+        end(serve().map_or(FAILED, |()| 0));
     }
     AVAILABLE.store(true, Ordering::Relaxed);
 }
@@ -376,7 +376,7 @@ fn serve() -> io::Result<()> {
     let for_invoice = xml_size.saturating_mul(MEMORY_FOR_INVOICE);
     if !region::enclose(MEMORY + for_invoice.min(MAX_FOR_INVOICE)) {
         // The executable may lack the allocator: better no page than no limit.
-        exit(FAILED);
+        end(FAILED);
     }
     Builder::new().spawn(move || watch(deadline + HARD_STOP))?;
     let mut xsl = vec![0; xsl_size];
@@ -395,11 +395,11 @@ fn serve() -> io::Result<()> {
         Ok(page) => (PAGE, page),
         Err(RenderError::Stylesheet(why)) => (STYLESHEET_ERROR, why),
         Err(RenderError::Transform(why)) => (TRANSFORM_ERROR, why),
-        Err(RenderError::TooLarge) => exit(TOO_LARGE),
-        Err(RenderError::TooSlow) => exit(TOO_SLOW),
+        Err(RenderError::TooLarge) => end(TOO_LARGE),
+        Err(RenderError::TooSlow) => end(TOO_SLOW),
         // None of these can come from here.
         Err(RenderError::Parse(_) | RenderError::Unavailable | RenderError::Cancelled) => {
-            exit(FAILED)
+            end(FAILED)
         }
     };
     let mut output = io::stdout().lock();
@@ -409,14 +409,36 @@ fn serve() -> io::Result<()> {
     output.flush()
 }
 
+/// Ends a renderer at once. An orderly exit runs code of the libraries, which may
+/// need the memory: on Windows after the other threads are gone, perhaps one that
+/// was using the heap of the block, and then it would wait for ever, with nobody
+/// left to notice. Nothing is lost: an answer has been flushed already.
+fn end(code: i32) -> ! {
+    #[cfg(unix)]
+    // SAFETY: it ends the process, whatever its state.
+    unsafe {
+        libc::_exit(code)
+    }
+    #[cfg(windows)]
+    {
+        use windows_sys::Win32::System::Threading::{GetCurrentProcess, TerminateProcess};
+        // SAFETY: the handle is always valid, and is not to be closed.
+        unsafe { TerminateProcess(GetCurrentProcess(), code as u32) };
+        // Only if it was refused, which is not expected.
+        std::process::abort()
+    }
+    #[cfg(not(any(unix, windows)))]
+    std::process::exit(code)
+}
+
 /// Ends the process when it exceeds its memory, or at `last`.
 fn watch(last: Instant) {
     loop {
         if region::exceeded() {
-            exit(TOO_LARGE);
+            end(TOO_LARGE);
         }
         if Instant::now() > last {
-            exit(TOO_SLOW);
+            end(TOO_SLOW);
         }
         sleep(Duration::from_millis(5));
     }
@@ -426,7 +448,7 @@ fn watch(last: Instant) {
 /// if only by ending. Nothing else comes after the request.
 fn end_with_the_host() {
     let _ = io::stdin().lock().read(&mut [0]);
-    exit(FAILED);
+    end(FAILED);
 }
 
 /// The side of the host, for the tests of this and of the other crates: with any

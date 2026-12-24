@@ -149,7 +149,7 @@ unsafe impl GlobalAlloc for CappedAllocator {
 }
 
 /// The first thread that finds no room stays here until the process ends. The
-/// others, which are few and small, go on: the process has to end in order.
+/// others, which are few and small, go on: one of them ends the process.
 #[cold]
 fn wait_for_the_end() {
     if !EXCEEDED.swap(true, Ordering::Relaxed) {

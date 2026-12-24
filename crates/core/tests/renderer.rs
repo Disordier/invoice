@@ -30,7 +30,7 @@ fn main() {
         misbehaving::renderer(&role);
     }
     start_renderer_if_asked();
-    if role == "slow host" {
+    if role == "slow host" || role == misbehaving::STUCK_AT_EXIT {
         let _ = slow();
         return;
     }
@@ -356,14 +356,21 @@ fn al_piu_due_alla_volta() {
     custom(INVOICE, "<p>pagina</p>").unwrap();
 }
 
-/// Whoever closes the application does not leave a renderer at work.
+/// Whoever closes the application does not leave a renderer at work, not even one
+/// that would never get to the end of an orderly exit.
 fn finisce_con_chi_lo_ha_avviato() {
     // There is no way to see it elsewhere.
     if !cfg!(target_os = "linux") {
         return;
     }
+    for role in ["slow host", misbehaving::STUCK_AT_EXIT] {
+        ends_with_its_host(role);
+    }
+}
+
+fn ends_with_its_host(role: &str) {
     let mut host = Command::new(std::env::current_exe().unwrap())
-        .env(ROLE, "slow host")
+        .env(ROLE, role)
         .spawn()
         .unwrap();
     let start = Instant::now();
@@ -381,7 +388,10 @@ fn finisce_con_chi_lo_ha_avviato() {
     host.wait().unwrap();
     let start = Instant::now();
     while memory::is_running(&renderer) {
-        assert!(start.elapsed() < Duration::from_secs(3), "still there");
+        if start.elapsed() > Duration::from_secs(3) {
+            let _ = Command::new("kill").args(["-9", &renderer]).status();
+            panic!("still there: {role}");
+        }
         std::thread::sleep(Duration::from_millis(5));
     }
 }
@@ -397,6 +407,27 @@ mod misbehaving {
 
     use super::*;
 
+    /// The role of a renderer whose orderly exit never ends, as when what runs at
+    /// the exit needs the memory while a thread that is gone was using it. Its
+    /// host is a slow one.
+    pub const STUCK_AT_EXIT: &str = "stuck at exit";
+
+    #[cfg(target_os = "linux")]
+    fn stay_at_exit() {
+        unsafe extern "C" {
+            fn atexit(work: extern "C" fn()) -> std::ffi::c_int;
+        }
+        extern "C" fn stay() {
+            loop {
+                sleep(Duration::from_secs(1));
+            }
+        }
+        // SAFETY: the C library has this function, and `stay` does not unwind.
+        assert_eq!(unsafe { atexit(stay) }, 0);
+    }
+    #[cfg(not(target_os = "linux"))]
+    fn stay_at_exit() {}
+
     /// What a renderer with this role does, if it is not an ordinary one.
     pub fn renderer(role: &str) {
         match role {
@@ -411,6 +442,7 @@ mod misbehaving {
             "unknown" => {
                 let _ = stdout().write_all(b"?\x03\0\0\0\0\0\0\0abc");
             }
+            STUCK_AT_EXIT => return stay_at_exit(),
             _ => return,
         }
         std::process::exit(0);
@@ -510,6 +542,10 @@ mod misbehaving {
             // Sooner than what comes next would have done: the renderer that ends
             // by itself after 1.5 s, the host after 3.5 s.
             assert!(time < Duration::from_millis(limit), "{time:?}");
+            // The same if it cannot exit in order: no exit of its own does.
+            let (result, time) = by(STUCK_AT_EXIT, half, &sheet);
+            assert_eq!(result.unwrap_err().to_string(), TOO_SLOW);
+            assert!(time < Duration::from_millis(limit), "stuck: {time:?}");
         }
     }
 }

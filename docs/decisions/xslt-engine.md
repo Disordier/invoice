@@ -194,7 +194,9 @@ Come funziona:
   il thread resta fermo e un altro thread chiude il processo entro 5 ms. Un figlio senza `CappedAllocator` si rifiuta di
   lavorare. Negli altri processi l'allocatore legge un numero che resta zero e passa la richiesta al sistema.
 - Il figlio finisce da sé 1 secondo dopo la scadenza, anche se il motore è fermo in un'operazione che non la controlla, e
-  quando si chiude il suo standard input, cioè appena finisce chi lo ha avviato.
+  quando si chiude il suo standard input, cioè appena finisce chi lo ha avviato. Finisce di colpo (`_exit`, su Windows
+  `TerminateProcess`), senza il codice di uscita delle librerie: quello può chiedere memoria, e su Windows, dove gli altri
+  thread a quel punto non ci sono più, aspetterebbe per sempre se uno di loro la stava usando.
 - Chi lo ha avviato non si fida: legge al più 64 MiB, dopo altri 2 secondi lo chiude, e lo chiude comunque a risposta ricevuta.
   Se il figlio cade, `render` dà «errore interno del motore XSLT» e il programma prosegue.
 - Lavorano al più 2 figli alla volta per processo. Gli altri aspettano il turno, al più 20 secondi: poi «Il foglio di stile
