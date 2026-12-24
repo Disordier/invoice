@@ -228,6 +228,7 @@ export class AppState {
   get pecProgress(): PecProgress | undefined { return this.#parts.pec.progress; }
   get pecNotice(): string | undefined { return this.#parts.pec.notice; }
   get pecProblems(): PecResult[] { return this.#parts.pec.problems; }
+  get pecSkipped(): PecResult[] { return this.#parts.pec.skipped; }
   get pecInterval(): number { return this.#parts.pec.interval; }
 
   loadMailboxes(): Promise<void> {
@@ -260,6 +261,10 @@ export class AppState {
 
   closePecProblem(mailboxId: number): void {
     this.#parts.pec.closeProblem(mailboxId);
+  }
+
+  closePecSkipped(mailboxId: number): void {
+    this.#parts.pec.closeSkipped(mailboxId);
   }
 
   setPecInterval(minutes: number): Promise<void> {

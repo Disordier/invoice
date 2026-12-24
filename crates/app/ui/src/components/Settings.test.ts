@@ -247,10 +247,11 @@ test('after a reset nothing is left of the mailboxes, and a password that may be
   const warning = 'Il portachiavi del sistema non è disponibile.';
   await api.setSetting('pec_interval', '60');
   const { app } = await renderApp(api);
-  events.pecFinished([pecResult({ saved: 2 }), pecResult({ mailboxId: 2, name: 'Studio di Prova', problem: 'No.' })]);
+  events.pecFinished([pecResult({ saved: 2, skipped: 1 }), pecResult({ mailboxId: 2, name: 'Studio di Prova', problem: 'No.' })]);
   events.pecProgress({ mailboxId: 1, done: 1, total: 2 });
   await settle();
   expect(app.pecNotice).toBeDefined();
+  expect(app.pecSkipped).toHaveLength(1);
   expect(app.pecInterval).toBe(60);
   api.resetSettings.mockResolvedValue({ warning });
   await click(screen.getByRole('button', { name: 'Impostazioni' }));
@@ -264,6 +265,7 @@ test('after a reset nothing is left of the mailboxes, and a password that may be
     expect(app.pecProgress).toBeUndefined();
     expect(app.pecNotice).toBeUndefined();
     expect(app.pecProblems).toEqual([]);
+    expect(app.pecSkipped).toEqual([]);
   };
   nothing();
   expect(screen.getByRole('alert').textContent).toContain(warning);
@@ -271,7 +273,7 @@ test('after a reset nothing is left of the mailboxes, and a password that may be
   expect(app.problem).toBeUndefined();
   // The download that the reset has stopped may tell its end later.
   events.pecProgress({ mailboxId: 1, done: 1, total: 2 });
-  events.pecFinished([pecResult({ saved: 2, problem: 'Tardi.' })]);
+  events.pecFinished([pecResult({ saved: 2, problem: 'Tardi.' }), pecResult({ mailboxId: 2, skipped: 1 })]);
   await settle();
   nothing();
 

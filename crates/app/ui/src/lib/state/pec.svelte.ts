@@ -23,6 +23,11 @@ export function parseInterval(setting: string | undefined): number | undefined {
   return minutes <= MAX_INTERVAL ? minutes : undefined;
 }
 
+/** The results of the mailboxes that have none among the `newer`. */
+function without(results: PecResult[], newer: PecResult[]): PecResult[] {
+  return results.filter((old) => !newer.some(({ mailboxId }) => mailboxId === old.mailboxId));
+}
+
 export class PecPart {
   /** By name; undefined until the backend has answered. */
   mailboxes: Mailbox[] | undefined = $state.raw();
@@ -36,6 +41,8 @@ export class PecPart {
   notice: string | undefined = $state();
   /** The last one of each mailbox, until it is closed. */
   problems: PecResult[] = $state.raw([]);
+  /** The last result of each mailbox with messages that were skipped, until it is closed. */
+  skipped: PecResult[] = $state.raw([]);
   interval = $state(DEFAULT_INTERVAL);
 
   readonly #parts: Parts;
@@ -64,6 +71,7 @@ export class PecPart {
     if (!mailboxes) return;
     this.mailboxes = mailboxes;
     this.problems = this.problems.filter(({ mailboxId }) => !this.#isGone(mailboxId));
+    this.skipped = this.skipped.filter(({ mailboxId }) => !this.#isGone(mailboxId));
   }
 
   /** Asks whether a download is running. Undefined if meanwhile it was told otherwise. */
@@ -125,9 +133,13 @@ export class PecPart {
       this.notice = saved === 1 ? '1 nuova fattura scaricata' : `${formatCount(saved)} nuove fatture scaricate`;
       this.#timer = setTimeout(() => this.closeNotice(), NOTICE_MS);
     }
+    // A download that was stopped may not have reached the mailbox, or what was wrong with it.
+    const whole = results.filter(({ problem, interrupted }) => problem === undefined && !interrupted);
     const failed = results.filter(({ problem }) => problem !== undefined);
-    const others = this.problems.filter((old) => !failed.some(({ mailboxId }) => mailboxId === old.mailboxId));
-    this.problems = [...others, ...failed];
+    this.problems = [...without(this.problems, [...failed, ...whole]), ...failed];
+    // With a problem the numbers are not known.
+    const skipped = results.filter((result) => result.problem === undefined && result.skipped > 0);
+    this.skipped = [...without(this.skipped, [...skipped, ...whole]), ...skipped];
   }
 
   closeNotice(): void {
@@ -137,6 +149,10 @@ export class PecPart {
 
   closeProblem(mailboxId: number): void {
     this.problems = this.problems.filter((result) => result.mailboxId !== mailboxId);
+  }
+
+  closeSkipped(mailboxId: number): void {
+    this.skipped = this.skipped.filter((result) => result.mailboxId !== mailboxId);
   }
 
   /** Downloads from all the active mailboxes. */
@@ -194,6 +210,7 @@ export class PecPart {
   async delete(id: number): Promise<Removal> {
     const removal = await this.#parts.api.deleteMailbox(id);
     this.closeProblem(id);
+    this.closeSkipped(id);
     await this.#change((all) => all.filter((mailbox) => mailbox.id !== id));
     return removal;
   }
@@ -230,6 +247,7 @@ export class PecPart {
     this.closeNotice();
     this.mailboxes = [];
     this.problems = [];
+    this.skipped = [];
     this.interval = DEFAULT_INTERVAL;
   }
 }

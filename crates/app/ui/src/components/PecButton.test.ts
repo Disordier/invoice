@@ -126,7 +126,6 @@ test('the problems stay, one for each mailbox, until they are closed', async () 
     pecResult({ mailboxId: 2, name: 'Studio di Prova', problem: 'Password rifiutata.' }),
   );
   await vi.advanceTimersByTimeAsync(60_000);
-  const alerts = () => screen.queryAllByRole('alert').map((alert) => alert.textContent!.trim());
   expect(alerts()).toEqual(['Ditta Titolare: Connessione non riuscita.', 'Studio di Prova: Password rifiutata.']);
 
   // The next download has a problem with the same mailbox: only the last is said.
@@ -137,6 +136,61 @@ test('the problems stay, one for each mailbox, until they are closed', async () 
   const first = screen.getAllByRole('alert')[0]!;
   await fireEvent.click(within(first).getByRole('button', { name: 'Chiudi il messaggio' }));
   expect(alerts()).toEqual(['Ditta Titolare: Server non disponibile.']);
+});
+
+const alerts = () => screen.queryAllByRole('alert').map((alert) => alert.textContent!.trim());
+const SKIPPED_ONE =
+  'Ditta Titolare: 1 messaggio saltato, perché non consegnato dal server, troppo grande o rovinato. ' +
+  'Può mancare qualche fattura: «Riscarica tutto» prova a scaricarlo di nuovo.';
+const skippedMany = (name: string, count: string) =>
+  `${name}: ${count} messaggi saltati, perché non consegnati dal server, troppo grandi o rovinati. ` +
+  'Può mancare qualche fattura: «Riscarica tutto» prova a scaricarli di nuovo.';
+
+test('the skipped messages are told, for each mailbox, until it is closed', async () => {
+  const { finish } = await fetching();
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+  finish(pecResult({ saved: 3, skipped: 1 }), pecResult({ mailboxId: 2, name: 'Studio di Prova', skipped: 1200 }));
+  await vi.advanceTimersByTimeAsync(60_000);
+  expect(alerts()).toEqual([SKIPPED_ONE, skippedMany('Studio di Prova', '1.200')]);
+  const [first] = screen.getAllByRole('alert');
+  expect(first!.className).toContain('alert-warning');
+  await fireEvent.click(within(first!).getByRole('button', { name: 'Chiudi il messaggio' }));
+  expect(alerts()).toEqual([skippedMany('Studio di Prova', '1.200')]);
+});
+
+test('the skipped messages of a mailbox are those of its last whole download', async () => {
+  const { finish } = await fetching();
+  finish(pecResult({ skipped: 1 }));
+  await settle();
+  expect(alerts()).toEqual([SKIPPED_ONE]);
+  finish(pecResult({ skipped: 2 }));
+  await settle();
+  expect(alerts()).toEqual([skippedMany('Ditta Titolare', '2')]);
+
+  // These say nothing of the messages: another mailbox, a stop, a failure.
+  finish(pecResult({ mailboxId: 2, name: 'Studio di Prova' }));
+  finish(pecResult({ interrupted: true }));
+  finish(pecResult({ problem: 'Server non disponibile.' }));
+  await settle();
+  expect(alerts()).toEqual(['Ditta Titolare: Server non disponibile.', skippedMany('Ditta Titolare', '2')]);
+
+  finish(pecResult());
+  await settle();
+  expect(alerts()).toEqual([]);
+});
+
+test('a problem goes when its mailbox succeeds, not when it is stopped', async () => {
+  const { finish } = await fetching();
+  finish(
+    pecResult({ problem: 'Password rifiutata.' }),
+    pecResult({ mailboxId: 2, name: 'Studio di Prova', problem: 'Connessione non riuscita.' }),
+  );
+  finish(pecResult({ interrupted: true }));
+  await settle();
+  expect(alerts()).toEqual(['Ditta Titolare: Password rifiutata.', 'Studio di Prova: Connessione non riuscita.']);
+  finish(pecResult());
+  await settle();
+  expect(alerts()).toEqual(['Studio di Prova: Connessione non riuscita.']);
 });
 
 test('a download that started by itself is noticed', async () => {
