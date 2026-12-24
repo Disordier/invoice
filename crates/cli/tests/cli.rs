@@ -1175,3 +1175,49 @@ fn a_message_without_invoices() {
     assert_eq!(code(&output), 1);
     assert!(err(&output).starts_with("Il messaggio di posta è danneggiato"));
 }
+
+// The download is tested inside the crate, with a fake server: the program has
+// only the keychain and the settings of the user, which these tests do not touch.
+
+#[test]
+fn pec_help_says_that_the_mailboxes_are_configured_in_the_app() {
+    for arguments in [
+        &["pec", "--help"][..],
+        &["pec", "list", "--help"],
+        &["pec", "fetch", "--help"],
+    ] {
+        let output = invoice(arguments);
+        assert_eq!(code(&output), 0, "{}", err(&output));
+        assert!(
+            out(&output).contains("Le caselle si configurano dall'app"),
+            "{}",
+            out(&output)
+        );
+    }
+    let help = out(&invoice(&["pec", "fetch", "--help"]));
+    for option in [
+        "--casella <NOME>",
+        "--riscarica-tutto",
+        "--si",
+        "--db <FILE>",
+    ] {
+        assert!(help.contains(option), "{help}");
+    }
+    // Nothing turns off TLS or gives a password.
+    assert!(!help.to_lowercase().contains("password <"), "{help}");
+    assert!(!help.contains("tls"), "{help}");
+}
+
+#[test]
+fn pec_wrong_arguments_are_usage_errors() {
+    for arguments in [
+        &["pec"][..],
+        &["pec", "fetch"],
+        &["pec", "fetch", ".", "--si"],
+        &["pec", "fetch", ".", "--password", "x"],
+    ] {
+        let output = invoice(arguments);
+        assert_eq!(code(&output), 2, "{arguments:?} {}", err(&output));
+        assert_eq!(out(&output), "");
+    }
+}

@@ -16,4 +16,8 @@ serde_json = "1.0.157"
 
 [dev-dependencies]
 assert_cmd = "2.2.2"
+# The synthetic messages shared with the tests of the engine.
+base64 = "0.23.1"
+# The way to a server without TLS, for the tests only: see the feature.
+invoice-core = { path = "../core", features = ["testing"] }
 tempfile = "3.27.0"

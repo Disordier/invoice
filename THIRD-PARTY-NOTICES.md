@@ -1,6 +1,6 @@
 # Licenze di terze parti
 <!-- Generato da tools/third-party-notices.py: non modificare a mano. -->
-<!-- inputs: 75283425a48f59510f943740d3c6d0e2ad51ebae7751d9331ec96dab19fa1c8e -->
+<!-- inputs: 04332acebd05ef51dfd9b30dcacd35e405897c724f4576da9eab7e558747de18 -->
 
 Componenti di altri autori contenuti nell'applicazione e nel programma a riga di comando, con le loro licenze.
 

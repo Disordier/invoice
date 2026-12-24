@@ -61,6 +61,71 @@ pub enum Command {
         override_usage = "invoice attachments [OPZIONI] <FILE>"
     )]
     Attachments(AttachmentsArgs),
+    #[command(
+        subcommand,
+        about = "Caselle PEC: le elenca e ne scarica le fatture",
+        override_usage = "invoice pec <COMANDO>",
+        after_help = MAILBOXES
+    )]
+    Pec(PecCommand),
+}
+
+#[derive(Subcommand)]
+pub enum PecCommand {
+    #[command(
+        about = "Elenca le caselle PEC",
+        override_usage = "invoice pec list [OPZIONI] [CARTELLA]",
+        after_help = MAILBOXES
+    )]
+    List(PecListArgs),
+    #[command(
+        about = "Scarica le fatture dalle caselle PEC e aggiorna l'indice della cartella",
+        override_usage = "invoice pec fetch [OPZIONI] <CARTELLA>",
+        after_help = MAILBOXES
+    )]
+    Fetch(PecFetchArgs),
+}
+
+const MAILBOXES: &str = "\
+Le caselle si configurano dall'app, non da riga di comando: indirizzo del server,
+utente e password, che resta nel portachiavi del sistema. Le caselle vengono
+solo lette.";
+
+#[derive(Args)]
+pub struct PecListArgs {
+    #[arg(
+        value_name = "CARTELLA",
+        help = "Cartella di lavoro di cui mostrare l'ultima posizione scaricata"
+    )]
+    pub folder: Option<PathBuf>,
+    #[arg(
+        long = "dettagli",
+        help = "Mostra anche server, porta, utente e cartella della casella"
+    )]
+    pub details: bool,
+}
+
+#[derive(Args)]
+pub struct PecFetchArgs {
+    #[command(flatten)]
+    pub index: IndexArgs,
+    #[arg(
+        long = "casella",
+        value_name = "NOME",
+        help = "Solo questa casella, anche se non è attiva (predefinito: tutte le attive)"
+    )]
+    pub mailbox: Option<String>,
+    #[arg(
+        long = "riscarica-tutto",
+        help = "Rilegge tutti i messaggi, non solo quelli nuovi; chiede conferma"
+    )]
+    pub again: bool,
+    #[arg(
+        long = "si",
+        requires = "again",
+        help = "Non chiede conferma per --riscarica-tutto"
+    )]
+    pub yes: bool,
 }
 
 #[derive(Args)]

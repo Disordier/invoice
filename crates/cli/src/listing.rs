@@ -21,10 +21,9 @@ const GONE: &str = "(file non più presente)";
 pub fn scan_command(args: &ScanArgs, out: &mut dyn Write) -> Result<u8, Failure> {
     let (index, report) = scanned_index(&args.index, args.rebind)?;
     writeln!(out, "{}", summary(&report))?;
-    for (path, message) in &report.errors {
-        warn_error(path, message);
+    for line in errors_of_scan(&index, &report)? {
+        warn(&line);
     }
-    warn(&total_in_error(indexed_errors(&index)?.len(), true));
     Ok(0)
 }
 
@@ -81,9 +80,22 @@ pub fn list_command(args: &ListArgs, out: &mut dyn Write) -> Result<u8, Failure>
     Ok(0)
 }
 
+/// What a scan could not read, then how many files are in error in all.
+pub(crate) fn errors_of_scan(index: &Index, report: &ScanReport) -> Result<Vec<String>, Failure> {
+    let errors = report.errors.iter();
+    let mut lines: Vec<String> = errors
+        .map(|(path, message)| error_line(path, message))
+        .collect();
+    lines.push(total_in_error(indexed_errors(index)?.len(), true));
+    Ok(lines)
+}
+
 /// Opens the index of the folder and brings it up to date. `rebind` takes it from
 /// the folder it was of, if that is another.
-fn scanned_index(args: &IndexArgs, rebind: bool) -> Result<(Index, ScanReport), Failure> {
+pub(crate) fn scanned_index(
+    args: &IndexArgs,
+    rebind: bool,
+) -> Result<(Index, ScanReport), Failure> {
     let unreadable = || {
         Failure::runtime(format!(
             "La cartella «{}» non è leggibile.",
@@ -138,7 +150,7 @@ fn scanned_index(args: &IndexArgs, rebind: bool) -> Result<(Index, ScanReport), 
     Ok((index, report))
 }
 
-fn summary(report: &ScanReport) -> String {
+pub(crate) fn summary(report: &ScanReport) -> String {
     let count = |n: u64, one: &str, many: &str| {
         let word = if n == 1 { one } else { many };
         format!("{n} {word}")
@@ -187,7 +199,11 @@ fn total_not_accessible(count: usize) -> String {
 }
 
 fn warn_error(path: &Path, message: &str) {
-    warn(&format!("  {}: {}", clean_path(path), clean(message)));
+    warn(&error_line(path, message));
+}
+
+fn error_line(path: &Path, message: &str) -> String {
+    format!("  {}: {}", clean_path(path), clean(message))
 }
 
 /// `data  tipo  numero  cedente  cessionario  segni  file`

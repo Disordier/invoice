@@ -3,6 +3,7 @@ mod attachments;
 mod document;
 mod italian;
 mod listing;
+mod pec;
 mod render;
 mod terminal;
 mod verify;
@@ -113,5 +114,6 @@ fn run(arguments: Vec<OsString>, out: &mut dyn Write) -> Result<u8, Failure> {
         Command::Render(args) => render::command(&args, out),
         Command::Verify(args) => verify::command(&args, out),
         Command::Attachments(args) => attachments::command(&args, out),
+        Command::Pec(command) => pec::system_command(&command, out),
     }
 }

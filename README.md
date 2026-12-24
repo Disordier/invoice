@@ -13,6 +13,8 @@ invoice list <cartella> [--db <file>] [--year N] [--month N] [--supplier ID] [--
 invoice render <file> [--view semplificata|completa | --xsl <file>] [--body N] [-o <out.html>] [--force]
 invoice verify <file> [--body N] [--json] [--strict]
 invoice attachments <file> [--body N] [--extract <cartella>] [--json]
+invoice pec list [<cartella>] [--dettagli]
+invoice pec fetch <cartella> [--db <file>] [--casella NOME] [--riscarica-tutto [--si]]
 ```
 
 `invoice <comando> --help` descrive le opzioni. I file possono essere `.xml`, `.p7m` o `.tsd`, oppure messaggi `.eml` o `.msg` che ne hanno in allegato: `list` li mostra come `messaggio.eml › allegato.xml`, e `--body N` di `render`, `verify` e `attachments` conta le fatture attraverso tutto il messaggio. In `list --json`, invece, `body` è la posizione nel singolo file: quello di `path` oppure, se c'è `member`, l'allegato con quel nome.
@@ -29,6 +31,15 @@ invoice attachments <file> [--body N] [--extract <cartella>] [--json]
   Con `--xsl` la pagina viene ripulita: vedi [Foglio di stile proprio](#foglio-di-stile-proprio).
 - `verify` su un messaggio controlla tutti i suoi file di fattura, uno per blocco (con `--json`, una lista con il nome in `member`); con `--body N` solo quello che contiene la fattura N. Gli allegati `.xml`, `.p7m` o `.tsd` illeggibili sono segnalati su stderr e, con `--strict`, danno il codice 3, anche se non sono fatture (es. `smime.p7m`).
 - `attachments --extract` crea la cartella se manca e non sovrascrive mai: un nome già usato diventa `nome (2).ext`.
+
+### Caselle PEC
+
+`pec` usa le caselle configurate nell'app: **non si configurano da riga di comando**, e le password restano nel portachiavi del sistema (non si passano mai come argomento). Le caselle vengono solo lette, con connessione TLS e certificato verificato.
+
+- `pec list` elenca le caselle con il nome e se sono attive; con la cartella di lavoro anche l'ultima posizione scaricata (il numero dell'ultimo messaggio esaminato). Server, porta, utente e cartella IMAP compaiono solo con `--dettagli`.
+- `pec fetch` scarica in `<cartella>/PEC/<nome casella>/` le fatture dei messaggi nuovi di tutte le caselle attive, o della sola `--casella NOME` (anche se non attiva), poi aggiorna l'indice. Per ogni casella scrive `N nuove, M già presenti, K saltate`, oppure l'errore su stderr senza fermare le altre; il codice di uscita è 1 se almeno una non è riuscita.
+- `--riscarica-tutto` rilegge tutti i messaggi delle caselle scelte: le fatture che la cartella ha già non vengono duplicate. Chiede conferma sul terminale; `--si` la salta, ed è obbligatorio senza un terminale.
+- Ctrl-C interrompe subito: lo scaricamento successivo riprende dai messaggi non ancora esaminati.
 
 ### Foglio di stile proprio
 
@@ -98,7 +109,7 @@ Dal pulsante in alto a sinistra (nella schermata iniziale, senza una cartella, i
 - Delle firme si controlla solo che il file non sia stato modificato dopo la firma: catena di certificati, revoca e scadenza non sono verificate.
 - L'app è provata in modo automatico (motore e interfaccia con un motore finto). Su Windows e macOS la finestra non è stata provata a mano: cestino, «Mostra nella cartella», finestre di scelta dei file e stampa vanno verificati.
 - Se l'app non si avvia e la si è lanciata dal desktop di Linux o dal Finder di macOS, il motivo si vede solo lanciandola da un terminale.
-- Non ci sono ancora lo scaricamento dalle caselle PEC, i pacchetti di installazione e gli aggiornamenti automatici.
+- L'app non ha ancora la configurazione né lo scaricamento delle caselle PEC (la riga di comando scarica da quelle configurate), e non ci sono ancora i pacchetti di installazione e gli aggiornamenti automatici.
 - I limiti della stampa sono [qui sotto](#stampa).
 
 ### Stampa
