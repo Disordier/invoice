@@ -22,7 +22,7 @@ pub use dto::{
     AppInfo, Attachment, AttachmentData, AttachmentExport, AttachmentPreview, Confirmation,
     DeleteReport, Event, Facet, FacetKind, FailedAttachment, FileCount, Filter, InvoiceId,
     InvoicePage, LibraryState, Mailbox, MailboxInput, MailboxTest, MonthCount, Party, PecProgress,
-    PecResult, PecState, PrintReport, Row, ScanError, ScanProgress, ScanReport, Signature,
+    PecResult, PecState, PrintReport, Removal, Row, ScanError, ScanProgress, ScanReport, Signature,
     Signatures, Stylesheet, Timestamp, ViewRef,
 };
 pub use error::AppError;

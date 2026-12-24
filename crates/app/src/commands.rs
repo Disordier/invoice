@@ -12,7 +12,7 @@ use tauri::{AppHandle, Manager, State};
 use crate::backend::{
     self, AppError, AppInfo, Attachment, AttachmentExport, Backend, Confirmation, DeleteReport,
     Facet, FacetKind, FileCount, Filter, InvoiceId, InvoicePage, LibraryState, Mailbox,
-    MailboxInput, MailboxTest, MonthCount, PecState, PrintReport, ScanError, Signatures,
+    MailboxInput, MailboxTest, MonthCount, PecState, PrintReport, Removal, ScanError, Signatures,
     Stylesheet, ViewRef,
 };
 use crate::print_window;
@@ -190,7 +190,7 @@ pub fn remove_stylesheet(backend: State<'_, Backend>, id: i64) -> Result<()> {
 }
 
 #[tauri::command]
-pub async fn reset_settings(app: AppHandle) -> Result<()> {
+pub async fn reset_settings(app: AppHandle) -> Result<Removal> {
     apart(app, |backend| backend.reset_settings()).await
 }
 
@@ -218,7 +218,7 @@ pub async fn save_mailbox(app: AppHandle, mailbox: MailboxInput) -> Result<Mailb
 }
 
 #[tauri::command]
-pub async fn delete_mailbox(app: AppHandle, id: i64) -> Result<()> {
+pub async fn delete_mailbox(app: AppHandle, id: i64) -> Result<Removal> {
     apart(app, move |backend| backend.delete_mailbox(id)).await
 }
 

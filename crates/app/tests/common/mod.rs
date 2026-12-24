@@ -42,15 +42,27 @@ pub struct Lab {
     pub clock: FakeClock,
 }
 
+type SecretsHook = Arc<dyn Fn(&'static str, i64) + Send + Sync>;
+
 /// A keychain in memory, which can be missing.
 #[derive(Clone, Default)]
 pub struct FakeSecrets {
     pub kept: Arc<MemorySecrets>,
     pub missing: Arc<AtomicBool>,
+    /// The mailboxes whose password it does not let go.
+    pub refusing: Arc<Mutex<Vec<i64>>>,
+    /// Called with what is asked (`get`, `set` or `delete`) and the mailbox,
+    /// before it is done.
+    pub before: Arc<Mutex<Option<SecretsHook>>>,
 }
 
 impl FakeSecrets {
-    fn kept(&self) -> Result<&MemorySecrets, SecretError> {
+    fn kept(&self, asked: &'static str, mailbox: i64) -> Result<&MemorySecrets, SecretError> {
+        // Not called with the lock: it can wait.
+        let before = self.before.lock().unwrap().clone();
+        if let Some(before) = before {
+            before(asked, mailbox);
+        }
         match self.missing.load(Ordering::Relaxed) {
             true => Err(SecretError::Unavailable),
             false => Ok(&self.kept),
@@ -60,15 +72,19 @@ impl FakeSecrets {
 
 impl Secrets for FakeSecrets {
     fn get(&self, mailbox: i64) -> Result<Option<Password>, SecretError> {
-        self.kept()?.get(mailbox)
+        self.kept("get", mailbox)?.get(mailbox)
     }
 
     fn set(&self, mailbox: i64, password: &Password) -> Result<(), SecretError> {
-        self.kept()?.set(mailbox, password)
+        self.kept("set", mailbox)?.set(mailbox, password)
     }
 
     fn delete(&self, mailbox: i64) -> Result<(), SecretError> {
-        self.kept()?.delete(mailbox)
+        let kept = self.kept("delete", mailbox)?;
+        if self.refusing.lock().unwrap().contains(&mailbox) {
+            return Err(SecretError::Refused);
+        }
+        kept.delete(mailbox)
     }
 }
 

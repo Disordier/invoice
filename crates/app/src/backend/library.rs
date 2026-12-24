@@ -8,15 +8,15 @@ use std::ops::ControlFlow;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::{Component, Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
-use std::sync::{Arc, Mutex, MutexGuard};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
 use invoice_core::{Index, IndexError, ReadError, find_content, read_invoice_file, scan_until};
 
 use super::dto::{
-    Event, Facet, FacetKind, Filter, InvoicePage, LibraryState, MonthCount, ScanError, ScanReport,
-    file_name,
+    Event, Facet, FacetKind, Filter, InvoicePage, LibraryState, MonthCount, Removal, ScanError,
+    ScanReport, file_name,
 };
 use super::{AppError, Backend, lock};
 use crate::logging::{log_path, write_to};
@@ -36,6 +36,9 @@ const MAX_ROWS: u32 = 500;
 
 /// Least time between two `ScanProgress`.
 const PROGRESS_EVERY: Duration = Duration::from_millis(100);
+
+/// How often who waits for a scan looks whether it is still to wait.
+const LOOK_EVERY: Duration = Duration::from_millis(100);
 
 /// Says where the index of a working folder is kept.
 pub type LocateIndex = Box<dyn Fn(&Path) -> Result<PathBuf, IndexError> + Send + Sync>;
@@ -94,11 +97,22 @@ pub struct Session {
     reader: Mutex<Index>,
     /// `IDLE`, `SCANNING`, `CANCELLED` or `SCANNING_AND_AGAIN`.
     state: AtomicU8,
+    ends: Mutex<Ends>,
+    /// Tells that `ends` has changed.
+    ended: Condvar,
     /// Why the last scan failed.
     failure: Mutex<Option<String>>,
     /// What the last scan could not import and the index does not hold:
     /// folders that cannot be listed, names that are not valid Unicode.
     unlisted: Mutex<Vec<ScanError>>,
+}
+
+/// The scans of a session that have ended.
+#[derive(Clone, Copy, Default)]
+struct Ends {
+    count: u64,
+    /// Whether the last one went to its end: neither cancelled nor failed.
+    complete: bool,
 }
 
 const IDLE: u8 = 0;
@@ -182,6 +196,50 @@ impl Library {
         };
         if !scan.closed && check_folder(&session.folder).is_ok() && !session.scan_again() {
             self.start(session, &mut scan);
+        }
+    }
+
+    /// Brings the index at `db_path` up to date with its folder, if that is still
+    /// the open one: waits for the scan that is running, or for one that it
+    /// starts. Returns `false` if the scan was cancelled or failed, or if
+    /// `stopped` says not to wait any more. No lock is held meanwhile.
+    pub(super) fn bring_up_to_date(&self, db_path: &Path, stopped: &dyn Fn() -> bool) -> bool {
+        loop {
+            let (session, state, before) = {
+                let mut scan = lock(&self.scan);
+                let session = lock(&self.current).session.clone();
+                let Some(session) = session.filter(|session| session.db_path == db_path) else {
+                    return false;
+                };
+                if scan.closed || check_folder(&session.folder).is_err() {
+                    return false;
+                }
+                let (state, before) = session.progress();
+                if state == IDLE {
+                    self.start(session.clone(), &mut scan);
+                }
+                (session, state, before)
+            };
+            let Some(end) = session.wait_end(before, stopped) else {
+                return false;
+            };
+            // It had been cancelled before: it does not count.
+            if state == CANCELLED {
+                continue;
+            }
+            // Whoever opens a folder holds the lock until it is the open one.
+            let _scan = lock(&self.scan);
+            let current = lock(&self.current).session.clone();
+            let same = current.is_some_and(|current| Arc::ptr_eq(&current, &session));
+            if same && !end.complete {
+                return false;
+            }
+            if same && !session.scanning() {
+                return true;
+            }
+            // Another scan follows, asked for because of new files; or the same
+            // folder has been opened again, which has cancelled this scan and
+            // started another.
         }
     }
 
@@ -465,10 +523,11 @@ impl Backend {
     /// Forgets the settings and the PEC mailboxes, with their passwords, and
     /// closes the folder. What was downloaded, the imported stylesheets, the
     /// indexes with their flags and what is still to be moved from one to
-    /// another stay. If the keychain refuses, all the settings stay.
-    pub fn reset_settings(&self) -> Result<(), AppError> {
+    /// another stay. If the keychain refuses the password of a mailbox, that
+    /// mailbox and the settings stay, and the error says so.
+    pub fn reset_settings(&self) -> Result<Removal, AppError> {
         // Held until the end: no download is to start meanwhile.
-        let _changing = self.forget_mailboxes()?;
+        let (_changing, removal) = self.forget_mailboxes()?;
         // First: a folder being opened is not to come back after.
         let mut scan = lock(&self.library.scan);
         self.forget_settings()?;
@@ -476,7 +535,8 @@ impl Backend {
         *lock(&self.library.current) = Current::default();
         scan.restored = true;
         self.library.restored.store(true, Ordering::Release);
-        Ok(())
+        self.pec.set_interval(None);
+        Ok(removal)
     }
 
     /// Removes every setting but the internal ones.
@@ -504,6 +564,8 @@ impl Session {
             reader: Mutex::new(Index::open(&db_path)?),
             db_path,
             state: AtomicU8::new(IDLE),
+            ends: Mutex::default(),
+            ended: Condvar::new(),
             failure: Mutex::default(),
             unlisted: Mutex::default(),
         })
@@ -555,9 +617,34 @@ impl Session {
         before == SCANNING || before == SCANNING_AND_AGAIN
     }
 
+    /// The state, and how many scans had ended when it was so.
+    fn progress(&self) -> (u8, u64) {
+        let ends = lock(&self.ends);
+        (self.state.load(Ordering::Acquire), ends.count)
+    }
+
+    /// Waits until more scans than `before` have ended, and says how the last
+    /// one did; `None` if `stopped` says so first.
+    fn wait_end(&self, before: u64, stopped: &dyn Fn() -> bool) -> Option<Ends> {
+        let mut ends = lock(&self.ends);
+        while ends.count <= before {
+            if stopped() {
+                return None;
+            }
+            let waited = self.ended.wait_timeout(ends, LOOK_EVERY);
+            ends = waited.unwrap_or_else(PoisonError::into_inner).0;
+        }
+        Some(*ends)
+    }
+
     /// Marks the scan as ended; `true` if another is to follow, which is then
     /// already marked as running.
-    fn ended(&self) -> bool {
+    fn end(&self, complete: bool) -> bool {
+        // Held for both changes: see `progress`.
+        let mut ends = lock(&self.ends);
+        ends.count += 1;
+        ends.complete = complete;
+        self.ended.notify_all();
         let before = self.change(|state| match state {
             SCANNING_AND_AGAIN => SCANNING,
             _ => IDLE,
@@ -684,8 +771,9 @@ fn scan_once(session: &Session, events: &Events) -> bool {
     };
     // Not those of this scan only: a file is not read again until it changes.
     report.errors = session.errors().map_or(0, |errors| errors.len() as u64);
+    let complete = failure.is_none() && !report.interrupted;
     *lock(&session.failure) = failure;
-    let again = session.ended();
+    let again = session.end(complete);
     events.emit(Event::ScanFinished(report));
     events.emit(Event::LibraryChanged);
     again

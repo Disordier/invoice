@@ -7,8 +7,8 @@ mod imap_server;
 
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::Ordering;
-use std::sync::{Arc, Mutex};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Barrier, Mutex, mpsc};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -18,7 +18,7 @@ use invoice_core::pec::{MemorySecrets, Password, Progress, Secrets};
 use serde_json::{Value, json};
 
 use common::eml::{attachment, pec_envelope};
-use common::{App, FIXTURES, Lab, PATIENCE, code};
+use common::{App, FIXTURES, Lab, PATIENCE, code, index_path};
 use imap_server::{ImapServer, PASSWORD, USER};
 
 const MINUTE: Duration = Duration::from_secs(60);
@@ -29,15 +29,25 @@ const A_WHILE: Duration = Duration::from_millis(300);
 /// What the SdI sends to deliver an invoice, whose content is that of no other
 /// `n`.
 fn delivery(n: usize) -> String {
-    let read = |name: &str| fs::read(Path::new(FIXTURES).join(name)).unwrap();
-    let invoice = [read("ordinaria.xml"), format!("<!-- {n} -->").into_bytes()].concat();
     pec_envelope(&[
-        attachment(&format!("IT01234567890_{n:05}.xml"), &invoice),
+        attachment(&format!("IT01234567890_{n:05}.xml"), &invoice(n)),
         attachment(
             &format!("IT01234567890_{n:05}_MT_001.xml"),
-            &read("metadati_MT.xml"),
+            &fixture("metadati_MT.xml"),
         ),
     ])
+}
+
+fn invoice(n: usize) -> Vec<u8> {
+    [
+        fixture("ordinaria.xml"),
+        format!("<!-- {n} -->").into_bytes(),
+    ]
+    .concat()
+}
+
+fn fixture(name: &str) -> Vec<u8> {
+    fs::read(Path::new(FIXTURES).join(name)).unwrap()
 }
 
 fn deliveries(numbers: impl IntoIterator<Item = usize>) -> ImapServer {
@@ -71,6 +81,50 @@ fn add(app: &App, name: &str, server: &ImapServer) -> Mailbox {
     app.backend
         .save_mailbox(input(fields(name, server)))
         .unwrap()
+}
+
+fn wait_for(what: &str, happened: impl Fn() -> bool) {
+    let deadline = Instant::now() + PATIENCE;
+    while !happened() {
+        assert!(Instant::now() < deadline, "{what}");
+        thread::sleep(Duration::from_millis(5));
+    }
+}
+
+/// From now on each scan waits at its first progress, as long as what is
+/// returned is true.
+fn hold_scans(app: &mut App) -> Arc<AtomicBool> {
+    let held = Arc::new(AtomicBool::new(true));
+    let (sender, events) = mpsc::channel();
+    let hold = held.clone();
+    app.backend.set_events(Box::new(move |event| {
+        let is_progress = matches!(event, Event::ScanProgress { .. });
+        let _ = sender.send(event);
+        while is_progress && hold.load(Ordering::Relaxed) {
+            thread::sleep(Duration::from_millis(5));
+        }
+    }));
+    app.events = events;
+    held
+}
+
+/// From now on the keychain does not answer who asks for a password, as long as
+/// what is returned first is true; then, whether somebody has asked.
+fn hold_passwords(lab: &Lab) -> (Arc<AtomicBool>, Arc<AtomicBool>) {
+    let (held, asked) = (
+        Arc::new(AtomicBool::new(true)),
+        Arc::new(AtomicBool::new(false)),
+    );
+    let (hold, ask) = (held.clone(), asked.clone());
+    *lab.secrets.before.lock().unwrap() = Some(Arc::new(move |what, _| {
+        if what == "get" {
+            ask.store(true, Ordering::Relaxed);
+            while hold.load(Ordering::Relaxed) {
+                thread::sleep(Duration::from_millis(5));
+            }
+        }
+    }));
+    (held, asked)
 }
 
 /// The fields of a saved mailbox, without its password.
@@ -150,7 +204,8 @@ fn salva_e_rilegge() {
     assert_eq!(json!(app.backend.mailboxes().unwrap()), json!([json]));
 
     // Without a password, that of before stays.
-    let changed = with(saved(&ditta), json!({ "name": "Nuova", "active": false }));
+    let changed = json!({ "name": "Nuova", "active": false, "folder": "Altra" });
+    let changed = with(saved(&ditta), changed);
     let changed = app.backend.save_mailbox(input(changed)).unwrap();
     assert!(changed.has_password && !changed.active);
     assert_eq!(password(&lab, ditta.id).as_deref(), Some(PASSWORD));
@@ -238,6 +293,99 @@ fn password_nel_portachiavi_non_nell_archivio() {
     }
 }
 
+const CHANGED: &str = "Server o utente sono cambiati: inserisci di nuovo la password.";
+
+/// What makes the password another's.
+fn elsewhere(mailbox: &Mailbox, other: &ImapServer) -> [Value; 3] {
+    [
+        json!({ "host": "localhost" }),
+        json!({ "port": other.port() }),
+        json!({ "user": "altro" }),
+    ]
+    .map(|change| with(saved(mailbox), change))
+}
+
+#[test]
+fn la_password_salvata_non_segue_un_altro_server() {
+    let lab = Lab::empty();
+    let app = lab.app();
+    let (server, other) = (deliveries([]), deliveries([]));
+    let ditta = add(&app, "Ditta", &server);
+    for changed in elsewhere(&ditta, &other) {
+        let error = app.backend.save_mailbox(input(changed)).unwrap_err();
+        assert_eq!(
+            (error.code, &*error.message),
+            ("casella_non_valida", CHANGED)
+        );
+    }
+    assert_eq!(
+        app.backend.mailboxes().unwrap(),
+        std::slice::from_ref(&ditta)
+    );
+    // With a password it is a change as any other.
+    for changed in elsewhere(&ditta, &other) {
+        let changed = with(changed, json!({ "password": "nuova" }));
+        app.backend.save_mailbox(input(changed)).unwrap();
+        assert_eq!(password(&lab, ditta.id).as_deref(), Some("nuova"));
+    }
+    assert_eq!((server.connections(), other.connections()), (0, 0));
+}
+
+#[test]
+fn la_prova_non_manda_la_password_salvata_a_un_altro_server() {
+    let lab = Lab::empty();
+    let app = lab.app();
+    let (server, other) = (deliveries([]), deliveries([]));
+    let ditta = add(&app, "Ditta", &server);
+    for changed in elsewhere(&ditta, &other) {
+        let error = app.backend.test_mailbox(input(changed)).unwrap_err();
+        assert_eq!(
+            (error.code, &*error.message),
+            ("casella_non_valida", CHANGED)
+        );
+    }
+    let gone = with(saved(&ditta), json!({ "id": 99 }));
+    assert_eq!(
+        code(app.backend.test_mailbox(input(gone))),
+        "casella_assente"
+    );
+    assert_eq!((server.connections(), other.connections()), (0, 0));
+}
+
+/// If the application ends while the keychain asks the user something, what
+/// there is of the mailbox can send nothing to its server.
+#[test]
+fn una_casella_non_si_usa_prima_della_sua_password() {
+    let lab = Lab::empty();
+    let app = lab.app();
+    let server = deliveries([]);
+    let seen = Arc::new(Mutex::new(Vec::new()));
+    let (seen_by, store) = (seen.clone(), Mutex::new(lab.store()));
+    let host = server.host();
+    *lab.secrets.before.lock().unwrap() = Some(Arc::new(move |what, _| {
+        let mailboxes = store.lock().unwrap().mailboxes().unwrap();
+        let usable = mailboxes.iter().any(|m| m.active || m.host == host);
+        seen_by.lock().unwrap().push((what, usable));
+    }));
+    let ditta = add(&app, "Ditta", &server);
+    assert_eq!(*seen.lock().unwrap(), [("delete", false), ("set", false)]);
+    assert!(ditta.active && ditta.host == server.host() && ditta.has_password);
+    *lab.secrets.before.lock().unwrap() = None;
+    assert_eq!(app.backend.mailboxes().unwrap(), [ditta]);
+    // Nothing is left of one that is refused.
+    lab.secrets.missing.store(true, Ordering::Relaxed);
+    let new = app.backend.save_mailbox(input(fields("Nuova", &server)));
+    assert_eq!(code(new), "pec_portachiavi");
+    lab.secrets.missing.store(false, Ordering::Relaxed);
+    let wrong = with(fields("Nuova", &server), json!({ "host": "a b" }));
+    assert_eq!(
+        code(app.backend.save_mailbox(input(wrong))),
+        "casella_non_valida"
+    );
+    assert_eq!(app.backend.mailboxes().unwrap().len(), 1);
+    assert_eq!((password(&lab, 2), password(&lab, 3)), (None, None));
+}
+
 /// The numbers start again if the store is lost, the keychain does not.
 #[test]
 fn una_casella_nuova_non_eredita_una_password() {
@@ -268,7 +416,8 @@ fn elimina_la_casella_con_progresso_e_password() {
     let progress = || lab.store().pec_progress(ditta.id, &lab.root()).unwrap();
     assert!(progress().is_some());
 
-    app.backend.delete_mailbox(ditta.id).unwrap();
+    let removed = app.backend.delete_mailbox(ditta.id).unwrap();
+    assert_eq!(json!(removed), json!({}));
     assert_eq!(json!(app.backend.mailboxes().unwrap()), json!([]));
     assert_eq!((password(&lab, ditta.id), progress()), (None, None));
     assert_eq!(
@@ -292,7 +441,7 @@ fn prova_della_casella() {
 
     for (wrong, expected) in [
         (json!({ "password": "no" }), "pec_accesso"),
-        (json!({ "password": "" }), "pec_accesso"),
+        (json!({ "password": "" }), "casella_non_valida"),
         (json!({ "folder": "Altro" }), "pec_cartella"),
         (json!({ "port": 70000 }), "casella_non_valida"),
         (json!({ "port": 1 }), "pec_connessione"),
@@ -334,6 +483,8 @@ fn scarica_e_scandisce() {
     assert_eq!(code(app.backend.fetch_pec(Some(99))), "casella_assente");
 
     app.backend.fetch_pec(None).unwrap();
+    // The list is brought up to date first.
+    assert_eq!(app.wait_finished().added, 0);
     let Event::PecProgress(progress) = app.next() else {
         panic!("no progress");
     };
@@ -360,23 +511,152 @@ fn scarica_e_scandisce() {
 
 /// The scan may have already been where the new files are.
 #[test]
-fn uno_scaricamento_durante_una_scansione_ne_fa_seguire_un_altra() {
+fn una_scansione_durante_lo_scaricamento_ne_fa_seguire_un_altra() {
+    let lab = Lab::with_fixtures();
+    let mut app = opened(&lab);
+    let server = deliveries([1]);
+    server.state().messages[0].slow = Some(Duration::from_millis(5));
+    add(&app, "Ditta", &server);
+    app.backend.fetch_pec(None).unwrap();
+    wait_body(&server);
+    // The scan has its list of files, and waits.
+    let held = hold_scans(&mut app);
+    app.backend.start_scan().unwrap();
+    app.wait_progress();
+    assert_eq!(app.wait_fetched()[0].saved, 1);
+    // The scan is asked for just after that is told: this waits for it.
+    app.backend.fetch_pec(None).unwrap();
+    app.backend.cancel_fetch();
+    held.store(false, Ordering::Relaxed);
+    app.wait_fetched();
+    wait_for("not scanned", || app.list(Filter::default()).total == 7);
+}
+
+#[test]
+fn cio_che_e_gia_nella_cartella_non_si_salva_di_nuovo() {
+    let lab = Lab::empty();
+    let app = opened(&lab);
+    let server = deliveries([1]);
+    let ditta = add(&app, "Ditta", &server);
+    // No scan has seen it.
+    fs::write(lab.root().join("mia.xml"), invoice(1)).unwrap();
+    app.backend.fetch_pec(None).unwrap();
+    let there = PecResult {
+        already_there: 1,
+        ..result(&ditta, 0)
+    };
+    assert_eq!(app.wait_fetched(), std::slice::from_ref(&there));
+    app.close();
+
+    // Nor at the start, when the first scan runs too.
+    lab.store()
+        .clear_pec_progress(ditta.id, &lab.root())
+        .unwrap();
+    fs::rename(lab.root().join("mia.xml"), lab.root().join("tua.xml")).unwrap();
+    server.add(delivery(2));
+    fs::write(lab.root().join("altra.xml"), invoice(2)).unwrap();
+    let app = lab.app();
+    app.backend.library_state();
+    let there = PecResult {
+        already_there: 2,
+        ..there
+    };
+    assert_eq!(app.wait_fetched(), [there]);
+    assert_eq!(files(&lab.root()).len(), 2);
+}
+
+#[test]
+fn nessun_doppione_durante_la_prima_scansione() {
+    let lab = Lab::with_many(1500);
+    for n in 1..=5 {
+        fs::write(lab.root().join(format!("zz{n}.xml")), invoice(n)).unwrap();
+    }
+    let app = lab.app();
+    let server = deliveries(1..=5);
+    let ditta = add(&app, "Ditta", &server);
+    app.open(&lab.root());
+    app.backend.fetch_pec(None).unwrap();
+    assert!(app.backend.pec_state().fetching);
+    let there = PecResult {
+        already_there: 5,
+        ..result(&ditta, 0)
+    };
+    assert_eq!(app.wait_fetched(), [there]);
+    assert!(!lab.root().join("PEC").exists());
+}
+
+#[test]
+fn se_la_scansione_si_annulla_non_si_scarica() {
     let lab = Lab::with_fixtures();
     let mut app = lab.gated();
     let server = deliveries([1]);
     add(&app, "Ditta", &server);
     app.open(&lab.root());
-    // The scan has its list of files, and waits.
     app.wait_progress();
     app.backend.fetch_pec(None).unwrap();
-    assert_eq!(app.wait_fetched()[0].saved, 1);
-    // The scan is asked for just after that is told: this waits for it.
-    app.backend.fetch_pec(Some(1)).unwrap();
-    app.wait_fetched();
+    thread::sleep(A_WHILE);
+    assert!(app.backend.pec_state().fetching);
+    app.backend.cancel_scan();
     app.gate = None;
-    assert_eq!(app.wait_finished().added, 4);
-    assert_eq!(app.wait_finished().added, 1);
-    assert_eq!(app.list(Filter::default()).total, 7);
+    let results = app.wait_fetched();
+    assert_eq!(
+        results[0].problem.as_deref(),
+        Some(
+            "Non è stato possibile aggiornare l'elenco delle fatture: per non salvarne di \
+             doppie non è stato scaricato nulla."
+        )
+    );
+    assert!(!results[0].interrupted);
+    assert_eq!(server.connections(), 0);
+    // The next one makes a scan of its own.
+    app.backend.fetch_pec(None).unwrap();
+    assert_eq!(app.wait_fetched()[0].saved, 1);
+}
+
+#[test]
+fn annulla_mentre_si_aspetta_la_scansione() {
+    let lab = Lab::with_fixtures();
+    let app = lab.gated();
+    let server = deliveries([1]);
+    let ditta = add(&app, "Ditta", &server);
+    app.open(&lab.root());
+    app.wait_progress();
+    app.backend.fetch_pec(None).unwrap();
+    let start = Instant::now();
+    app.backend.cancel_fetch();
+    // The scan is still held.
+    let interrupted = PecResult {
+        interrupted: true,
+        ..result(&ditta, 0)
+    };
+    assert_eq!(app.wait_fetched(), [interrupted]);
+    assert!(start.elapsed() < Duration::from_secs(2));
+    assert_eq!(server.connections(), 0);
+    assert!(app.backend.library_state().scanning);
+}
+
+/// Opening it again cancels its scan and starts another.
+#[test]
+fn la_cartella_riaperta_mentre_si_aspetta_la_scansione() {
+    let lab = Lab::with_fixtures();
+    let mut app = opened(&lab);
+    let server = deliveries([1]);
+    add(&app, "Ditta", &server);
+    let held = hold_scans(&mut app);
+    app.backend.start_scan().unwrap();
+    app.wait_progress();
+    app.backend.fetch_pec(None).unwrap();
+    thread::scope(|scope| {
+        let backend = &app.backend;
+        let root = lab.root();
+        let open = scope.spawn(move || backend.open_folder(root.to_str().unwrap()));
+        // It waits for the scan, which waits for this.
+        thread::sleep(A_WHILE);
+        held.store(false, Ordering::Relaxed);
+        open.join().unwrap().unwrap();
+    });
+    let results = app.wait_fetched();
+    assert_eq!((&results[0].problem, results[0].saved), (&None, 1));
 }
 
 #[test]
@@ -452,6 +732,38 @@ fn uno_alla_volta() {
     app.backend.cancel_fetch();
     assert_eq!(app.wait_fetched().len(), 1);
     assert_eq!(server.connections(), 1);
+    let rest = app.close();
+    assert!(!rest.iter().any(|e| matches!(e, Event::PecFinished(_))));
+}
+
+/// Clicks, and the timer, all together.
+#[test]
+fn uno_solo_anche_se_chiesto_da_molti_insieme() {
+    let lab = Lab::empty();
+    let app = opened(&lab);
+    let server = slow();
+    add(&app, "Ditta", &server);
+    for _ in 0..5 {
+        server.take_commands();
+        let before = server.connections();
+        let barrier = Barrier::new(9);
+        thread::scope(|scope| {
+            for _ in 0..8 {
+                scope.spawn(|| {
+                    barrier.wait();
+                    app.backend.fetch_pec(None).unwrap();
+                });
+            }
+            barrier.wait();
+            after(&lab, &app, 15 * MINUTE);
+        });
+        wait_body(&server);
+        thread::sleep(A_WHILE);
+        assert_eq!(server.connections(), before + 1);
+        app.backend.cancel_fetch();
+        app.wait_fetched();
+        assert!(!app.backend.pec_state().fetching);
+    }
     let rest = app.close();
     assert!(!rest.iter().any(|e| matches!(e, Event::PecFinished(_))));
 }
@@ -542,25 +854,96 @@ fn portachiavi_assente() {
     assert!(problem.contains("riavviarla"), "{problem}");
     assert_eq!(server.connections(), 0);
 
-    // Nothing is saved, nor removed, by halves.
+    // Nothing is saved.
     let new = app.backend.save_mailbox(input(fields("Nuova", &server)));
     assert_eq!(code(new), "pec_portachiavi");
     let changed = with(saved(&ditta), json!({ "name": "Altra", "password": "x" }));
     let changed = app.backend.save_mailbox(input(changed));
     assert_eq!(code(changed), "pec_portachiavi");
-    assert_eq!(
-        code(app.backend.delete_mailbox(ditta.id)),
-        "pec_portachiavi"
-    );
-    app.backend.set_setting("zoom", "150").unwrap();
-    assert_eq!(code(app.backend.reset_settings()), "pec_portachiavi");
-    assert_eq!(app.backend.get_settings().unwrap()["zoom"], "150");
     let mailboxes = app.backend.mailboxes().unwrap();
     let unknown = Mailbox {
         has_password: false,
         ..ditta
     };
     assert_eq!(mailboxes, [unknown]);
+}
+
+/// Or whoever has lost the keychain would keep the mailboxes for ever.
+#[test]
+fn senza_portachiavi_si_elimina_con_un_avviso() {
+    let lab = Lab::empty();
+    let app = lab.app();
+    let server = deliveries([]);
+    let [a, _, _] = ["A", "B", "C"].map(|name| add(&app, name, &server));
+    lab.secrets.missing.store(true, Ordering::Relaxed);
+    let removed = app.backend.delete_mailbox(a.id).unwrap();
+    assert_eq!(
+        json!(removed),
+        json!({ "warning": "Il portachiavi del sistema non è disponibile: la password della \
+                            casella eliminata può esservi rimasta." })
+    );
+    assert_eq!(app.backend.mailboxes().unwrap().len(), 2);
+
+    app.backend.set_setting("zoom", "150").unwrap();
+    let removed = app.backend.reset_settings().unwrap();
+    assert_eq!(
+        json!(removed),
+        json!({ "warning": "Il portachiavi del sistema non è disponibile: le password delle \
+                            caselle eliminate possono esservi rimaste." })
+    );
+    assert_eq!(app.backend.mailboxes().unwrap(), []);
+    assert!(app.backend.get_settings().unwrap().is_empty());
+}
+
+/// Each mailbox goes with its password or stays with it.
+#[test]
+fn un_portachiavi_che_rifiuta_lascia_la_casella_intera() {
+    let lab = Lab::empty();
+    let app = lab.app();
+    let server = deliveries([]);
+    let [a, b, c] = ["A", "B", "C"].map(|name| add(&app, name, &server));
+    lab.secrets.refusing.lock().unwrap().push(b.id);
+    assert_eq!(code(app.backend.delete_mailbox(b.id)), "pec_portachiavi");
+    assert_eq!(app.backend.mailboxes().unwrap().len(), 3);
+
+    app.backend.set_setting("zoom", "150").unwrap();
+    let error = app.backend.reset_settings().unwrap_err();
+    assert_eq!(error.code, "pec_portachiavi");
+    assert_eq!(
+        error.message,
+        "Il portachiavi del sistema ha rifiutato l'operazione. Caselle rimaste: «B». Caselle \
+         eliminate: «A», «C». Le altre impostazioni non sono state ripristinate."
+    );
+    assert_eq!(app.backend.mailboxes().unwrap(), std::slice::from_ref(&b));
+    let passwords = [a.id, b.id, c.id].map(|id| password(&lab, id).is_some());
+    assert_eq!(passwords, [false, true, false]);
+    assert_eq!(app.backend.get_settings().unwrap()["zoom"], "150");
+
+    // Once it lets go, the rest goes too.
+    lab.secrets.refusing.lock().unwrap().clear();
+    assert_eq!(json!(app.backend.reset_settings().unwrap()), json!({}));
+    assert_eq!(app.backend.mailboxes().unwrap(), []);
+}
+
+/// The same fault has the same code wherever it is found.
+#[test]
+fn un_indice_che_non_si_apre_e_un_problema_della_casella() {
+    let lab = Lab::empty();
+    let app = opened(&lab);
+    let server = deliveries([1]);
+    add(&app, "Ditta", &server);
+    let index = index_path(&lab.temp.path().join("dati"), &lab.root()).unwrap();
+    // After the scan, which needs it.
+    let hidden = index.with_extension("da parte");
+    let (from, to) = (index.clone(), hidden);
+    *lab.secrets.before.lock().unwrap() = Some(Arc::new(move |_, _| {
+        let _ = fs::rename(&from, &to);
+        fs::write(&from, "not a database, but long enough to look at it").unwrap();
+    }));
+    app.backend.fetch_pec(None).unwrap();
+    assert!(app.wait_fetched()[0].problem.is_some());
+    let log = fs::read_to_string(lab.temp.path().join("dati/invoice.log")).unwrap();
+    assert!(log.ends_with(" pec mailbox 1: error pec\n"), "{log}");
 }
 
 #[test]
@@ -769,11 +1152,58 @@ fn la_chiusura_ferma_lo_scaricamento() {
     app.backend.shut_down();
     assert!(start.elapsed() < Duration::from_secs(5));
     assert!(app.wait_fetched()[0].interrupted);
-    // No other starts.
+    // No other starts, by hand or by itself.
     app.backend.fetch_pec(None).unwrap();
     after(&lab, &app, 60 * MINUTE);
+    thread::sleep(A_WHILE);
+    assert!(!app.backend.pec_state().fetching);
     assert_eq!(server.connections(), 1);
-    app.close();
+    let rest = app.close();
+    assert!(!rest.iter().any(|e| matches!(e, Event::PecFinished(_))));
+}
+
+/// Here the keychain asks the user something, who has gone away.
+#[test]
+fn la_chiusura_aspetta_cinque_secondi_e_non_di_piu() {
+    let lab = Lab::empty();
+    let app = opened(&lab);
+    let server = deliveries([1]);
+    add(&app, "Ditta", &server);
+    let (held, asked) = hold_passwords(&lab);
+    app.backend.fetch_pec(None).unwrap();
+    wait_for("no password asked", || asked.load(Ordering::Relaxed));
+    let start = Instant::now();
+    app.backend.shut_down();
+    let waited = start.elapsed().as_secs_f32();
+    assert!((4.9..7.0).contains(&waited), "{waited}");
+    assert!(app.backend.pec_state().fetching);
+    held.store(false, Ordering::Relaxed);
+    assert!(app.wait_fetched()[0].interrupted);
+    assert_eq!(server.connections(), 0);
+}
+
+/// Nor does the reset wait for it for ever, and what it says later is not kept.
+#[test]
+fn il_ripristino_lascia_indietro_uno_scaricamento_che_non_finisce() {
+    let lab = Lab::empty();
+    let app = opened(&lab);
+    let server = deliveries([1]);
+    add(&app, "Ditta", &server);
+    let (held, asked) = hold_passwords(&lab);
+    app.backend.fetch_pec(None).unwrap();
+    wait_for("no password asked", || asked.load(Ordering::Relaxed));
+    let start = Instant::now();
+    app.backend.reset_settings().unwrap();
+    assert!(start.elapsed() < Duration::from_secs(7));
+    assert_eq!(app.backend.mailboxes().unwrap(), []);
+    held.store(false, Ordering::Relaxed);
+    app.wait_fetched();
+    assert_eq!(
+        json!(app.backend.pec_state()),
+        json!({ "fetching": false, "lastResults": [] })
+    );
+    assert_eq!(server.connections(), 0);
+    assert_eq!(files(&lab.root()), [] as [PathBuf; 0]);
 }
 
 /// The server accepts and says nothing, and would be waited for a minute.
@@ -788,5 +1218,5 @@ fn la_chiusura_non_aspetta_un_server_muto() {
     wait_connections(&server, 1);
     let start = Instant::now();
     app.close();
-    assert!(start.elapsed() < Duration::from_secs(6));
+    assert!(start.elapsed() < Duration::from_secs(4));
 }

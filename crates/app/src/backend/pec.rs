@@ -12,11 +12,13 @@ use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
 use invoice_core::pec::{
-    self, FetchProgress, FetchReport, Mailbox, NewMailbox, Password, PecError, Secrets,
+    self, FetchProgress, FetchReport, Mailbox, NewMailbox, Password, PecError, SecretError, Secrets,
 };
 use invoice_core::{Index, Store, StoreError};
 
-use super::dto::{self, Event, MailboxInput, MailboxTest, PecProgress, PecResult, PecState};
+use super::dto::{
+    self, Event, MailboxInput, MailboxTest, PecProgress, PecResult, PecState, Removal,
+};
 use super::library::{Library, Session};
 use super::{AppError, Backend, lock};
 use crate::logging::{log_path, write_to};
@@ -33,6 +35,10 @@ const PROGRESS_EVERY: Duration = Duration::from_millis(100);
 
 /// Longest wait for a download that was asked to stop.
 const STOP_WAIT: Duration = Duration::from_secs(5);
+
+/// The server of a mailbox that does not have its password yet. No name that
+/// ends so can ever exist.
+const NO_SERVER: &str = "da-completare.invalid";
 
 /// The time, which the tests can move.
 #[doc(hidden)]
@@ -267,7 +273,17 @@ impl Pec {
         thread: &mut Option<JoinHandle<()>>,
         session: Arc<Session>,
         mailboxes: Vec<Mailbox>,
-    ) {
+    ) -> Result<(), AppError> {
+        self.launch_on(thread::Builder::new(), thread, session, mailboxes)
+    }
+
+    fn launch_on(
+        self: &Arc<Self>,
+        builder: thread::Builder,
+        thread: &mut Option<JoinHandle<()>>,
+        session: Arc<Session>,
+        mailboxes: Vec<Mailbox>,
+    ) -> Result<(), AppError> {
         // The last one may still be telling that it ended.
         join(thread);
         let run = Arc::new(Run {
@@ -278,7 +294,7 @@ impl Pec {
         {
             let mut state = lock(&self.state);
             if state.closed {
-                return;
+                return Ok(());
             }
             state.at_once = false;
             state.running = Some(run.clone());
@@ -288,7 +304,17 @@ impl Pec {
             run.stop();
         }
         let pec = self.clone();
-        *thread = Some(thread::spawn(move || pec.download(&run, &mailboxes)));
+        let started = builder.spawn(move || pec.download(&run, &mailboxes));
+        *thread = Some(started.map_err(|_| {
+            // Or it would seem to be running for ever.
+            self.update(|state| {
+                state.running = None;
+                state.since = (self.clock)();
+            });
+            let message = "Non è stato possibile avviare lo scaricamento.";
+            AppError::new("interno", message)
+        })?);
+        Ok(())
     }
 
     /// The thread of the timer.
@@ -336,8 +362,7 @@ impl Pec {
         };
         match self.active_mailboxes() {
             Ok(mailboxes) if !mailboxes.is_empty() => {
-                self.launch(&mut thread, session, mailboxes);
-                true
+                self.launch(&mut thread, session, mailboxes).is_ok()
             }
             _ => false,
         }
@@ -349,14 +374,16 @@ impl Pec {
         // Whether there may be new files.
         let mut to_scan = false;
         let mut results = Vec::new();
+        // A panic must not leave the interface waiting, nor stop the other
+        // mailboxes. The hook has logged it.
+        let ready = match mailboxes {
+            [] => Ok(()),
+            _ => unless_panic(|| self.prepare(run)),
+        };
         for mailbox in mailboxes {
-            let fetch = || self.fetch(run, mailbox, &mut told, &mut to_scan);
-            // A panic must not leave the interface waiting, nor stop the other
-            // mailboxes. The hook has logged it.
-            let result = catch_unwind(AssertUnwindSafe(fetch)).unwrap_or_else(|_| {
-                let message = "Lo scaricamento si è interrotto per un errore imprevisto.";
-                Err(AppError::new("interno", message))
-            });
+            let result = ready
+                .clone()
+                .and_then(|()| unless_panic(|| self.fetch(run, mailbox, &mut told, &mut to_scan)));
             results.push(self.result(mailbox, result));
         }
 
@@ -372,6 +399,22 @@ impl Pec {
         if to_scan {
             self.library.scan_for_new(run.session.db_path());
         }
+    }
+
+    /// Brings the index up to date: from it the engine knows which invoices are
+    /// already in the folder, and would save again those that it does not have.
+    fn prepare(&self, run: &Run) -> Result<(), AppError> {
+        let db_path = run.session.db_path();
+        let done = self.library.bring_up_to_date(db_path, &|| run.is_stopped());
+        // If it was asked to stop, that is said for each mailbox.
+        if done || run.is_stopped() {
+            return Ok(());
+        }
+        Err(AppError::new(
+            "pec",
+            "Non è stato possibile aggiornare l'elenco delle fatture: per non salvarne di \
+             doppie non è stato scaricato nulla.",
+        ))
     }
 
     /// Downloads from a mailbox. `told` is when the interface was last told of
@@ -397,8 +440,8 @@ impl Pec {
         }
         // Of its own: those of the backend are for the interface, which does not
         // wait for a download.
-        let index = Index::open(run.session.db_path())?;
-        let store = Store::open(&self.store_path)?;
+        let index = Index::open(run.session.db_path()).map_err(PecError::from)?;
+        let store = Store::open(&self.store_path).map_err(PecError::from)?;
         // From here on, also with an error: it can come after some files.
         *to_scan = true;
         let report = self.servers.fetch(
@@ -445,36 +488,77 @@ impl Pec {
 
     /// Adds a mailbox with this password, or with none.
     fn add(&self, mailbox: Mailbox, password: Option<&Password>) -> Result<Mailbox, AppError> {
+        // Its number, under which the password is kept, is known only once it is
+        // added; and a store that was created again gives the same numbers again,
+        // with the password of an earlier mailbox still in the keychain. So it is
+        // added without its server, and has it only when the old password is gone
+        // and its own is there. If the application ends in between, which is when
+        // the keychain asks the user something, what remains can send nothing to
+        // anybody, and to give it a server its password is wanted again.
         let added = lock(&self.store).add_mailbox(&NewMailbox {
-            name: mailbox.name,
-            host: mailbox.host,
+            name: mailbox.name.clone(),
+            host: NO_SERVER.into(),
             port: mailbox.port,
-            user: mailbox.user,
-            folder: mailbox.folder,
-            active: mailbox.active,
+            user: mailbox.user.clone(),
+            folder: mailbox.folder.clone(),
+            active: false,
         })?;
-        // A store that was created again gives the same numbers again: the
-        // password of an earlier mailbox must not go to the server of this one.
-        let mut kept = self.secrets.delete(added.id);
+        let id = added.id;
+        let mailbox = Mailbox { id, ..mailbox };
+        let completed = self.complete(&mailbox, password);
+        if completed.is_err() {
+            // The error to tell is the first.
+            let _ = lock(&self.store).remove_mailbox(id);
+        }
+        completed.map(|()| mailbox)
+    }
+
+    /// Gives a mailbox just added its password, then its server.
+    fn complete(&self, mailbox: &Mailbox, password: Option<&Password>) -> Result<(), AppError> {
+        self.secrets.delete(mailbox.id)?;
         if let Some(password) = password {
-            kept = kept.and_then(|()| self.secrets.set(added.id, password));
+            self.secrets.set(mailbox.id, password)?;
         }
-        if let Err(error) = kept {
-            // The number is known only once it is added.
-            lock(&self.store).remove_mailbox(added.id)?;
-            return Err(error.into());
+        let updated = lock(&self.store).update_mailbox(mailbox);
+        if updated.is_err() {
+            let _ = self.secrets.delete(mailbox.id);
         }
-        Ok(added)
+        Ok(updated?)
+    }
+
+    /// Fails if the password that the mailbox has in the keychain was not given
+    /// for this server and this user.
+    fn check_same_server(&self, mailbox: &Mailbox) -> Result<(), AppError> {
+        let saved = self.mailbox(mailbox.id)?;
+        if (&saved.host, saved.port, &saved.user) == (&mailbox.host, mailbox.port, &mailbox.user) {
+            return Ok(());
+        }
+        let problem = "server o utente sono cambiati: inserisci di nuovo la password";
+        Err(StoreError::InvalidMailbox(problem).into())
+    }
+
+    /// Removes a mailbox with its password and progress: all of it or, if the
+    /// keychain refuses, nothing. Without a keychain it goes all the same, or it
+    /// could never be removed: returns whether the password may still be there.
+    fn remove(&self, mailbox: i64) -> Result<bool, AppError> {
+        let left = match self.secrets.delete(mailbox) {
+            Ok(()) => false,
+            Err(SecretError::Unavailable) => true,
+            Err(error) => return Err(error.into()),
+        };
+        lock(&self.store).remove_mailbox(mailbox)?;
+        Ok(left)
     }
 
     /// Changes a mailbox, and its password if there is one.
     fn change(&self, mailbox: Mailbox, password: Option<&Password>) -> Result<Mailbox, AppError> {
         self.check_idle()?;
-        self.mailbox(mailbox.id)?;
         let Some(password) = password else {
+            self.check_same_server(&mailbox)?;
             lock(&self.store).update_mailbox(&mailbox)?;
             return Ok(mailbox);
         };
+        self.mailbox(mailbox.id)?;
         let before = self.secrets.get(mailbox.id)?;
         self.secrets.set(mailbox.id, password)?;
         let updated = lock(&self.store).update_mailbox(&mailbox);
@@ -509,7 +593,8 @@ impl Backend {
     }
 
     /// Adds a mailbox or changes the one with the same number. If the keychain
-    /// does not take the password nothing is saved.
+    /// does not take the password nothing is saved. Another server or user wants
+    /// the password again.
     pub fn save_mailbox(&self, input: MailboxInput) -> Result<dto::Mailbox, AppError> {
         let is_new = input.id.is_none();
         let (mailbox, password) = parts(input);
@@ -523,19 +608,20 @@ impl Backend {
     }
 
     /// Removes a mailbox, its password and the progress of its download. What
-    /// was downloaded stays. If the keychain refuses nothing is removed.
-    pub fn delete_mailbox(&self, id: i64) -> Result<(), AppError> {
+    /// was downloaded stays. If the keychain refuses nothing is removed; if there
+    /// is none, a warning says that the password may still be there.
+    pub fn delete_mailbox(&self, id: i64) -> Result<Removal, AppError> {
         let _changing = lock(&self.pec.changing);
         self.pec.check_idle()?;
-        self.pec.secrets.delete(id)?;
-        self.store().remove_mailbox(id)?;
+        let left = self.pec.remove(id)?;
         self.pec
             .update(|state| state.last_results.retain(|result| result.mailbox_id != id));
-        Ok(())
+        Ok(removal(usize::from(left)))
     }
 
-    /// Tries a mailbox as it is given, saved or not, with the password that it
-    /// has in the keychain if none is given.
+    /// Tries a mailbox as it is given, saved or not. If no password is given it
+    /// uses that of the keychain, but only with the server and the user that the
+    /// mailbox is saved with.
     pub fn test_mailbox(&self, input: MailboxInput) -> Result<MailboxTest, AppError> {
         let id = input.id;
         let (mailbox, given) = parts(input);
@@ -545,8 +631,14 @@ impl Backend {
         }
         let password = match (given, id) {
             (Some(password), _) => password,
-            (None, Some(id)) => self.pec.secrets.get(id)?.ok_or_else(no_password)?,
-            (None, None) => return Err(no_password()),
+            (None, Some(id)) => {
+                self.pec.check_same_server(&mailbox)?;
+                self.pec.secrets.get(id)?.ok_or_else(no_password)?
+            }
+            (None, None) => {
+                let error = StoreError::InvalidMailbox("manca la password della casella");
+                return Err(error.into());
+            }
         };
         let messages = self.pec.servers.test_connection(&mailbox, &password)?;
         Ok(MailboxTest { messages })
@@ -573,8 +665,7 @@ impl Backend {
             Some(id) => vec![pec.mailbox(id)?],
             None => pec.active_mailboxes()?,
         };
-        pec.launch(&mut thread, session, mailboxes);
-        Ok(())
+        pec.launch(&mut thread, session, mailboxes)
     }
 
     /// Asks the download to stop: `PecFinished` tells when it did.
@@ -594,8 +685,7 @@ impl Backend {
         let mailbox = pec.mailbox(mailbox)?;
         self.store()
             .clear_pec_progress(mailbox.id, session.folder())?;
-        pec.launch(&mut thread, session, vec![mailbox]);
-        Ok(())
+        pec.launch(&mut thread, session, vec![mailbox])
     }
 
     /// Stops the download, if there is one, waiting for it 5 seconds at most, and
@@ -611,11 +701,14 @@ impl Backend {
         self.pec.update(|_| {});
     }
 
-    /// Removes all the mailboxes, as [`Backend::delete_mailbox`] does, and stops
-    /// the download. None starts as long as what is returned is held.
+    /// Stops the download and removes the mailboxes, each as
+    /// [`Backend::delete_mailbox`] does. If one cannot be removed the others go
+    /// all the same, and the error says which are left. No download starts as
+    /// long as the first thing returned is held.
+    #[allow(clippy::type_complexity)]
     pub(super) fn forget_mailboxes(
         &self,
-    ) -> Result<MutexGuard<'_, Option<JoinHandle<()>>>, AppError> {
+    ) -> Result<(MutexGuard<'_, Option<JoinHandle<()>>>, Removal), AppError> {
         let pec = &self.pec;
         let mut thread = lock(&pec.changing);
         if let Some(run) = pec.running() {
@@ -627,20 +720,65 @@ impl Backend {
             join(&mut thread);
         }
         let mailboxes = self.store().mailboxes()?;
-        for mailbox in &mailboxes {
-            pec.secrets.delete(mailbox.id)?;
-        }
+        let (mut removed, mut kept) = (Vec::new(), Vec::new());
+        let (mut left, mut problem) = (0, None);
         // A download left behind keeps no progress of a mailbox that is gone.
         for mailbox in &mailboxes {
-            self.store().remove_mailbox(mailbox.id)?;
+            let name = format!("«{}»", mailbox.name);
+            match pec.remove(mailbox.id) {
+                Ok(password_left) => {
+                    left += usize::from(password_left);
+                    removed.push(name);
+                }
+                Err(error) => {
+                    kept.push(name);
+                    problem.get_or_insert(error);
+                }
+            }
         }
         pec.update(|state| {
             state.last_results.clear();
             state.at_once = false;
-            state.interval = interval(None);
         });
-        Ok(thread)
+        let removal = removal(left);
+        let Some(mut error) = problem else {
+            return Ok((thread, removal));
+        };
+        let mut say = |text: &str| {
+            error.message.push(' ');
+            error.message.push_str(text);
+        };
+        say(&format!("Caselle rimaste: {}.", kept.join(", ")));
+        if !removed.is_empty() {
+            say(&format!("Caselle eliminate: {}.", removed.join(", ")));
+        }
+        say("Le altre impostazioni non sono state ripristinate.");
+        if let Some(warning) = removal.warning {
+            say(&warning);
+        }
+        Err(error)
     }
+}
+
+/// What to say when so many passwords may still be in the keychain.
+fn removal(left: usize) -> Removal {
+    let passwords = match left {
+        0 => return Removal::default(),
+        1 => "la password della casella eliminata può esservi rimasta",
+        _ => "le password delle caselle eliminate possono esservi rimaste",
+    };
+    Removal {
+        warning: Some(format!(
+            "Il portachiavi del sistema non è disponibile: {passwords}."
+        )),
+    }
+}
+
+fn unless_panic<T>(work: impl FnOnce() -> Result<T, AppError>) -> Result<T, AppError> {
+    catch_unwind(AssertUnwindSafe(work)).unwrap_or_else(|_| {
+        let message = "Lo scaricamento si è interrotto per un errore imprevisto.";
+        Err(AppError::new("interno", message))
+    })
 }
 
 fn join(thread: &mut Option<JoinHandle<()>>) {
@@ -677,4 +815,42 @@ fn parts(input: MailboxInput) -> (Mailbox, Option<Password>) {
 
 fn no_password() -> AppError {
     AppError::new("pec_accesso", "Manca la password della casella.")
+}
+
+#[cfg(test)]
+mod tests {
+    use invoice_core::pec::MemorySecrets;
+
+    use super::*;
+    use crate::backend::World;
+
+    /// The system has no memory for such a thread.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_thread_that_cannot_start_leaves_no_download_running() {
+        let temp = tempfile::tempdir().unwrap();
+        let folder = temp.path().join("fatture");
+        std::fs::create_dir(&folder).unwrap();
+        let index = temp.path().join("index.sqlite");
+        let world = World {
+            locate: Box::new(move |_| Ok(index.clone())),
+            secrets: Box::new(MemorySecrets::default()),
+            ..World::system()
+        };
+        let store = Store::open(&temp.path().join("app.sqlite")).unwrap();
+        let backend = Backend::in_world(store, world);
+        backend.open_folder(folder.to_str().unwrap()).unwrap();
+        let session = backend.session().unwrap();
+
+        let impossible = thread::Builder::new().stack_size(1 << 60);
+        let mut thread = lock(&backend.pec.changing);
+        let result = backend
+            .pec
+            .launch_on(impossible, &mut thread, session, Vec::new());
+        assert_eq!(result.unwrap_err().code, "interno");
+        drop(thread);
+        assert!(!backend.pec_state().fetching);
+        // The next one can.
+        backend.fetch_pec(None).unwrap();
+    }
 }
