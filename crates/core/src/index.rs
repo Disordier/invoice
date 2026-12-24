@@ -409,12 +409,20 @@ impl Index {
         Ok(rows.collect::<Result<_, _>>()?)
     }
 
-    /// The months of a year with invoices and how many each has, in calendar order.
-    pub fn month_counts(&self, year: i32) -> Result<Vec<(u32, u64)>, IndexError> {
-        let mut statement = self.connection.prepare(
-            "SELECT month, count(*) FROM invoices WHERE year = ?1 GROUP BY month ORDER BY month",
-        )?;
-        let rows = statement.query_map([year], |row| {
+    /// The months with invoices selected by the filter, whatever its `month`,
+    /// and how many each has, in calendar order.
+    pub fn month_counts(&self, f: &Filter) -> Result<Vec<(u32, u64)>, IndexError> {
+        let filter = Filter {
+            month: None,
+            ..f.clone()
+        };
+        let (condition, values) = where_clause(&filter);
+        let sql = format!(
+            "SELECT i.month, count(*) FROM invoices i \
+             WHERE {condition} AND i.month IS NOT NULL GROUP BY i.month ORDER BY i.month"
+        );
+        let mut statement = self.connection.prepare(&sql)?;
+        let rows = statement.query_map(params_from_iter(values), |row| {
             Ok((row.get(0)?, row.get::<_, i64>(1)? as u64))
         })?;
         Ok(rows.collect::<Result<_, _>>()?)

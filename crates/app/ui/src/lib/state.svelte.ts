@@ -355,9 +355,9 @@ export class AppState {
   }
 
   async #loadMonths(): Promise<void> {
-    const { year } = this.filter;
+    const { filter } = this;
     const months = await this.#questions.months.ask(async () =>
-      year === undefined ? [] : this.#api.months(year),
+      filter.year === undefined ? [] : this.#api.months(filter),
     );
     if (months) this.months = months;
   }

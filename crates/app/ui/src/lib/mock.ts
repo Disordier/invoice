@@ -433,9 +433,9 @@ export function createMock(control: MockControl = createControl()): Api {
       const years = new Set(available().flatMap(({ date }) => (date ? [Number(date.slice(0, 4))] : [])));
       return [...years].sort((a, b) => b - a);
     },
-    months: async (year) => {
+    months: async (filter) => {
       const counts = new Map<number, number>();
-      for (const { date } of select({ year })) {
+      for (const { date } of select({ ...filter, month: undefined })) {
         if (date) counts.set(Number(date.slice(5, 7)), (counts.get(Number(date.slice(5, 7))) ?? 0) + 1);
       }
       return [...counts].sort(([a], [b]) => a - b).map(([month, count]) => ({ month, count }));

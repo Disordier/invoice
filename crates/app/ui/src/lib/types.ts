@@ -156,7 +156,8 @@ export interface Api {
   scanErrors(): Promise<ScanError[]>;
   listInvoices(filter: Filter, offset: number, limit: number): Promise<InvoicePage>;
   years(): Promise<number[]>;
-  months(year: number): Promise<MonthCount[]>;
+  /** The filter counts, except for its month. */
+  months(filter: Filter): Promise<MonthCount[]>;
   facets(kind: FacetKind, filter: Filter, search?: string): Promise<Facet[]>;
   setFlag(hash: string, flagged: boolean): Promise<void>;
   /** The HTML is only to be shown in an `<iframe sandbox="" srcdoc>`. */

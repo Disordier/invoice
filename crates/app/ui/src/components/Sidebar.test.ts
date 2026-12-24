@@ -27,7 +27,7 @@ test('years and months; the months are those of the year', async () => {
   ]);
   await fireEvent.click(button('Anni', '2025'));
   await settle();
-  expect(api.months).toHaveBeenCalledWith(2025);
+  expect(api.months).toHaveBeenCalledWith({ year: 2025 });
   expect(button('Mesi', 'Marzo').disabled).toBe(false);
   expect(button('Mesi', 'Aprile').disabled).toBe(true);
   expect(button('Mesi', 'Marzo').textContent).toContain('1.234');
@@ -40,6 +40,13 @@ test('years and months; the months are those of the year', async () => {
   expect(app.filter).toEqual({ year: 2025 });
   await fireEvent.click(button('Mesi', 'Marzo'));
   expect(app.filter).toEqual({ year: 2025, month: 3 });
+
+  // The counts follow the other filters.
+  await fireEvent.click(group('Cedenti').getAllByRole('button')[1]!);
+  await settle();
+  expect(api.months).toHaveBeenLastCalledWith(app.filter);
+  expect(app.filter.supplierId).toBeDefined();
+  await fireEvent.click(button('Cedenti', 'Tutti'));
 
   // The month of a year is not that of another.
   await fireEvent.click(button('Anni', '2024'));

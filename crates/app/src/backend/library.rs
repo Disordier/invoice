@@ -381,9 +381,10 @@ impl Backend {
         Ok(self.session()?.index().years()?)
     }
 
-    /// The months of a year with invoices, and how many each has.
-    pub fn months(&self, year: i32) -> Result<Vec<MonthCount>, AppError> {
-        let counts = self.session()?.index().month_counts(year)?;
+    /// The months with invoices and how many each has: the filter counts,
+    /// except for the month already chosen.
+    pub fn months(&self, filter: Filter) -> Result<Vec<MonthCount>, AppError> {
+        let counts = self.session()?.index().month_counts(&filter.into())?;
         Ok(counts
             .into_iter()
             .map(|(month, count)| MonthCount { month, count })

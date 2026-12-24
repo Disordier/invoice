@@ -64,8 +64,8 @@ pub fn years(backend: State<'_, Backend>) -> Result<Vec<i32>> {
 }
 
 #[tauri::command(async)]
-pub fn months(backend: State<'_, Backend>, year: i32) -> Result<Vec<MonthCount>> {
-    backend.months(year)
+pub fn months(backend: State<'_, Backend>, filter: Filter) -> Result<Vec<MonthCount>> {
+    backend.months(filter)
 }
 
 #[tauri::command(async)]

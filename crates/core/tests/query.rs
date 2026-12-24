@@ -303,7 +303,11 @@ fn anni_e_mesi() {
     assert_eq!(env.ix.months(2025).unwrap(), [3, 12]);
     assert!(env.ix.months(2024).unwrap().is_empty());
     for year in [2026, 2025, 2024] {
-        let counts = env.ix.month_counts(year).unwrap();
+        let of_year = Filter {
+            year: Some(year),
+            ..Filter::default()
+        };
+        let counts = env.ix.month_counts(&of_year).unwrap();
         let months: Vec<u32> = counts.iter().map(|&(month, _)| month).collect();
         assert_eq!(months, env.ix.months(year).unwrap());
         for (month, count) in counts {
@@ -311,6 +315,30 @@ fn anni_e_mesi() {
                 year: Some(year),
                 month: Some(month),
                 ..Filter::default()
+            };
+            assert_eq!(count, env.ix.count(&filter).unwrap());
+        }
+    }
+
+    // The counts follow the other filters, and not the month chosen.
+    for supplier in env.ix.suppliers(&Filter::default(), None).unwrap() {
+        let chosen = Filter {
+            year: Some(2026),
+            month: Some(3),
+            supplier_id: Some(supplier.id),
+            ..Filter::default()
+        };
+        let counts = env.ix.month_counts(&chosen).unwrap();
+        let whole_year = Filter {
+            month: None,
+            ..chosen.clone()
+        };
+        let total: u64 = counts.iter().map(|&(_, count)| count).sum();
+        assert_eq!(total, env.ix.count(&whole_year).unwrap());
+        for (month, count) in counts {
+            let filter = Filter {
+                month: Some(month),
+                ..chosen.clone()
             };
             assert_eq!(count, env.ix.count(&filter).unwrap());
         }
