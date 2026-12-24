@@ -51,6 +51,7 @@ fn le_impostazioni_si_ritrovano_senza_quelle_interne() {
 
     let values = [
         ("columns", "[264,440,566.5]"),
+        ("parties", "35"),
         ("theme", "dark"),
         ("view", r#"{"kind":"custom","id":1}"#),
         ("zoom", "150"),
@@ -98,6 +99,9 @@ fn valori_ammessi() {
         ("zoom", "100%"),
         ("zoom", &format!("{}100", "0".repeat(200))),
         ("zoom", ""),
+        ("parties", "9"),
+        ("parties", "91"),
+        ("parties", "0.5"),
         ("theme", "blu"),
         ("view", "completa"),
         ("view", r#"{"kind":"altra"}"#),

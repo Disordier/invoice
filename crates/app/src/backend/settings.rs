@@ -12,7 +12,7 @@ use super::dto::{Stylesheet, ViewRef};
 use super::{AppError, Backend};
 
 /// Those of the interface. The store has others, which are internal.
-const KEYS: [&str; 4] = ["columns", "theme", "view", "zoom"];
+const KEYS: [&str; 5] = ["columns", "parties", "theme", "view", "zoom"];
 
 /// Longest value, in bytes: more than any of them needs.
 const MAX_VALUE: usize = 200;
@@ -110,6 +110,10 @@ fn normalized(key: &str, value: &str) -> Option<String> {
     let valid = match key {
         "columns" => serde_json::from_str::<[f64; 3]>(value)
             .is_ok_and(|widths| widths.iter().all(|&width| width > 0.0)),
+        // How much of the height of the filters is of the suppliers, in hundredths.
+        "parties" => value
+            .parse()
+            .is_ok_and(|share: u32| (10..=90).contains(&share)),
         "theme" => ["light", "dark", "system"].contains(&value),
         "view" => {
             // Without whatever else there is in it.

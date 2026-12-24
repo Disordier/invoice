@@ -1,6 +1,6 @@
 <script lang="ts">
-  // The choice of the period: the years, and the months of the year chosen
-  // with their invoices.
+  // The choice of the period: the years, and the months with their invoices,
+  // of the year chosen or of all the years.
   import { formatCount, MONTHS } from '../lib/format';
   import type { AppState } from '../lib/state.svelte';
 
@@ -41,7 +41,6 @@
   <div
     role="group"
     aria-label="Mesi"
-    title={app.filter.year === undefined ? 'Scegli prima un anno' : undefined}
     class="grid grid-cols-12 gap-0.5"
   >
     {#each MONTHS as name, i (name)}
@@ -59,11 +58,9 @@
         ]}
         aria-label={name}
         aria-pressed={chosen}
-        title={app.filter.year === undefined
-          ? undefined
-          : chosen
-            ? `${name}: ${formatCount(count)} fatture\nFai clic di nuovo per tutto l'anno`
-            : `${name}: ${formatCount(count)} fatture`}
+        title={`${name}${app.filter.year === undefined ? ' di tutti gli anni' : ''}: ${formatCount(count)} fatture${
+          chosen ? '\nFai clic di nuovo per tutti i mesi' : ''
+        }`}
         disabled={!chosen && count === 0}
         onclick={() => app.setFilter({ month: chosen ? undefined : month })}
       >

@@ -2,7 +2,7 @@
 // and call its methods; only this module asks for the list and the filters.
 
 import { Latest, toAppError } from './answers';
-import { DEFAULT_COLUMNS, parseColumns, type Columns } from './columns';
+import { DEFAULT_COLUMNS, DEFAULT_SHARE, parseColumns, parseShare, type Columns } from './columns';
 import { formatCount } from './format';
 import { PreviewState } from './preview.svelte';
 import { applyTheme, type Theme } from './theme';
@@ -77,7 +77,7 @@ export class AppState {
   /** The text being typed: it gets into `filter` a little later. */
   text = $state('');
   years: number[] = $state.raw([]);
-  /** Those of the year chosen, with their invoices. */
+  /** Those of the year chosen, or of all the years, with their invoices. */
   months: MonthCount[] = $state.raw([]);
   parties: Record<FacetKind, Choices> = $state({
     supplier: { facets: [], search: '' },
@@ -108,6 +108,8 @@ export class AppState {
 
   /** Widths chosen for the filters and the list; the window can have less room. */
   columns: Columns = $state.raw(DEFAULT_COLUMNS);
+  /** How much of the height of the filters is of the suppliers, in hundredths. */
+  share = $state(DEFAULT_SHARE);
   /** Changed with `setTheme` only. */
   theme: Theme = $state('system');
 
@@ -356,9 +358,7 @@ export class AppState {
 
   async #loadMonths(): Promise<void> {
     const { filter } = this;
-    const months = await this.#questions.months.ask(async () =>
-      filter.year === undefined ? [] : this.#api.months(filter),
-    );
+    const months = await this.#questions.months.ask(() => this.#api.months(filter));
     if (months) this.months = months;
   }
 
@@ -806,6 +806,7 @@ export class AppState {
       // The defaults are good enough.
     }
     this.columns = parseColumns(settings.columns) ?? this.columns;
+    this.share = parseShare(settings.parties) ?? this.share;
     await this.preview.load(settings);
   }
 
@@ -829,6 +830,7 @@ export class AppState {
     // Before asking: what is heard meanwhile must not ask for a list.
     this.library = { scanning: false };
     this.columns = DEFAULT_COLUMNS;
+    this.share = DEFAULT_SHARE;
     this.theme = applyTheme(undefined);
     this.preview.reset();
     await this.#guard(() => this.#loadLibrary());
@@ -860,6 +862,12 @@ export class AppState {
 
   appInfo() {
     return this.#api.appInfo();
+  }
+
+  /** Remembers how the suppliers and the customers share the height of the filters. */
+  saveShare(): void {
+    // Not worth a message: it is chosen again in a moment.
+    this.#api.setSetting('parties', String(this.share)).catch(() => {});
   }
 
   /** Remembers the widths of the three columns. */

@@ -18,8 +18,13 @@ const names = (name: string) =>
 test('years and months; the months are those of the year', async () => {
   const { app, api } = await renderApp();
   expect(names('Anni')).toEqual(['Tutti', '2026', '2025', '2024', '2023', '2022']);
-  // The backend tells the months of a year only.
-  expect(button('Mesi', 'Marzo').disabled).toBe(true);
+  // Without a year the months are those of all the years.
+  expect(api.months).toHaveBeenLastCalledWith({});
+  expect(button('Mesi', 'Marzo').disabled).toBe(false);
+  await fireEvent.click(button('Mesi', 'Marzo'));
+  expect(app.filter).toEqual({ month: 3 });
+  await fireEvent.click(button('Mesi', 'Marzo'));
+  expect(app.filter).toEqual({});
 
   api.months.mockResolvedValueOnce([
     { month: 1, count: 2 },
@@ -167,4 +172,19 @@ test('the choice is brought into view when another filter moves it', async () =>
   const list = screen.getByRole('group', { name: 'Cedenti' });
   expect(list.scrollTop).toBe(28 * 62 - 600);
   expect(group('Cedenti').getByTitle(`${chosen.label.trim()} ${chosen.id}`)).toBeTruthy();
+});
+
+test('the divider between suppliers and customers moves, and the end saves it', async () => {
+  const { app, api } = await renderApp();
+  const divider = screen.getByRole('separator', { name: 'Altezza dei cedenti' });
+  expect(divider.getAttribute('aria-orientation')).toBe('horizontal');
+  expect(app.share).toBe(50);
+
+  divider.focus();
+  await fireEvent.keyDown(divider, { key: 'ArrowDown' });
+  expect(app.share).toBeGreaterThan(50);
+  expect(api.setSetting).toHaveBeenLastCalledWith('parties', String(app.share));
+  await fireEvent.keyDown(divider, { key: 'ArrowUp' });
+  await fireEvent.keyDown(divider, { key: 'ArrowUp' });
+  expect(app.share).toBeLessThan(50);
 });
