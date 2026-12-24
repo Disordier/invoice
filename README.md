@@ -134,6 +134,8 @@ Di ogni casella si indicano nome, server IMAP, porta (993), utente, password e c
 
 **Se un messaggio non si legge.** Se il server lo rifiuta, si riprova una volta con una nuova connessione; poi il messaggio conta tra i saltati e si va avanti (un nuovo tentativo si fa con «Riscarica tutto»). Contano tra i saltati anche le buste oltre 100 MB o rovinate. Quanti sono lo dicono l'app, con un avviso per ogni casella che resta finché non lo si chiude o non si avvia «Riscarica tutto» e somma quelli degli scaricamenti successivi, e `invoice pec fetch`, con «saltate» nel riepilogo. Se il server non consegna cinque messaggi senza che nel frattempo arrivi nemmeno una busta PEC (la posta ordinaria, le ricevute e le buste rovinate o troppo grandi non azzerano il conto), la casella risulta «non disponibile in questo momento» e lo scaricamento successivo riparte dal primo di quei cinque. Un errore di una casella non ferma le altre.
 
+Limite noto: se uno scaricamento termina con un errore dopo aver già passato oltre una busta rovinata o troppo grande, si vede solo l'errore e quella busta non viene contata tra i saltati; «Riscarica tutto» la riprova.
+
 «Rimuovi» toglie la casella e la sua password; i file scaricati restano. Se il portachiavi non è disponibile la casella si toglie lo stesso, con l'avviso che la password può esservi rimasta. Durante uno scaricamento le caselle non si possono modificare, riscaricare o rimuovere.
 
 ### Limiti noti
@@ -170,6 +172,7 @@ Da controllare a mano, su ciascun sistema salvo dove indicato:
 - [ ] con un foglio importato, una fattura normale si vede, senza finestre di console (Windows) né una seconda icona nel Dock o perdita del primo piano (macOS, anche con l'app scaricata da internet);
 - [ ] un foglio che raddoppia un testo dà «troppo grande», e il processo figlio resta sotto 1 GB (Gestione attività, Monitoraggio Attività);
 - [ ] una fattura con un allegato di circa 90 MB si vede con un foglio importato;
+- [ ] solo Windows: con un foglio importato, una pagina di decine di MB arriva intera; importare un foglio buono e uno sbagliato; un foglio che non finisce mai dà «impiega troppo tempo»; nel Visualizzatore eventi non compare nessun arresto anomalo del processo figlio;
 - [ ] con un foglio che non finisce mai, cambiare in fretta fattura: al più due processi figli, e i vecchi spariscono;
 - [ ] chiudere l'app (anche da Gestione attività) durante una trasformazione lenta, una decina di volte: entro circa 22 secondi non resta nessun processo con `--invoice-renderer`;
 - [ ] solo Windows: con un file di paging piccolo e fisso, due anteprime o stampe insieme; al peggio compare un errore in italiano;
