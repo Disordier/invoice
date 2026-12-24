@@ -243,6 +243,12 @@ def rust_section(crates, used, whole):
         "Per ciascuno: nome, versione, licenza dichiarata e avvisi di copyright "
         "(dove il pacchetto non ne riporta, gli autori dichiarati). I sorgenti "
         "di ogni crate sono su `https://crates.io/crates/<nome>/<versione>`.\n",
+        *(
+            f"Il pacchetto {name} non contiene un file di licenza: il testo e la "
+            f"riga di copyright qui riportati sono presi da {other}, dello stesso "
+            "repository e autore.\n"
+            for name, other in LICENCE_FROM.items()
+        ),
     ]
     mpl = []
     sqlite = None
@@ -259,6 +265,9 @@ def rust_section(crates, used, whole):
             if licence_files(folder):
                 fail(f"{label} has a licence file now: remove it from LICENCE_FROM")
             sibling = next(c for c in crates if c["name"] == LICENCE_FROM[name])
+            origin = ("repository", "authors")
+            if any(crate[key] != sibling[key] for key in origin):
+                fail(f"{label} and {sibling['name']} differ in repository or authors")
             source = Path(sibling["manifest_path"]).parent
         for path in licence_files(source):
             text = read(path)

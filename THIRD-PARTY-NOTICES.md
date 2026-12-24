@@ -1,6 +1,6 @@
 # Licenze di terze parti
 <!-- Generato da tools/third-party-notices.py: non modificare a mano. -->
-<!-- inputs: 7cc8af7ee511a642af049bebb73312ca8106e209818e4134f56ab56746546f6e -->
+<!-- inputs: 586a2d3972488690b0b043e3a997107b980ae2bef997ec24ef986ffc8630a2bb -->
 
 Componenti di altri autori contenuti nell'applicazione e nel programma a riga di comando, con le loro licenze.
 
@@ -11,6 +11,8 @@ Copyright (c) 2026 invoice contributors. A scelta, sotto licenza MIT oppure Apac
 ## Componenti Rust
 
 425 crate, collegati nei programmi su almeno uno dei sistemi. Per ciascuno: nome, versione, licenza dichiarata e avvisi di copyright (dove il pacchetto non ne riporta, gli autori dichiarati). I sorgenti di ogni crate sono su `https://crates.io/crates/<nome>/<versione>`.
+
+Il pacchetto alloc-stdlib non contiene un file di licenza: il testo e la riga di copyright qui riportati sono presi da alloc-no-stdlib, dello stesso repository e autore.
 
 - **adler2 2.0.1** (0BSD OR MIT OR Apache-2.0). Copyright (C) Jonas Schievink <jonasschievink@gmail.com>
 - **aes 0.9.4** (MIT OR Apache-2.0). Copyright (c) 2018-2024 The RustCrypto Project Developers; Copyright (c) 2018 Artyom Pavlov

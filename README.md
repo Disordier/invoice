@@ -132,7 +132,7 @@ Di ogni casella si indicano nome, server IMAP, porta (993), utente, password e c
 
 **Riscarica tutto** dimentica fino a dove era arrivata la casella, per la cartella di lavoro aperta, e rilegge tutti i messaggi. Le fatture che la cartella ha già non vengono duplicate; quelle eliminate possono tornare. Si riparte dal primo messaggio anche cambiando server, utente o cartella IMAP della casella, e in una cartella di lavoro in cui non si è mai scaricato.
 
-**Se un messaggio non si legge.** Se il server lo rifiuta, si riprova una volta con una nuova connessione; poi il messaggio conta tra i «saltati» nel riepilogo e si va avanti (un nuovo tentativo si fa con «Riscarica tutto»). Contano tra i saltati anche le buste oltre 100 MB o rovinate. Dopo cinque messaggi di fila che il server non consegna, la casella risulta «non disponibile in questo momento» e lo scaricamento successivo riparte dal primo di quei cinque. Un errore di una casella non ferma le altre.
+**Se un messaggio non si legge.** Se il server lo rifiuta, si riprova una volta con una nuova connessione; poi il messaggio conta tra i «saltati» nel riepilogo e si va avanti (un nuovo tentativo si fa con «Riscarica tutto»). Contano tra i saltati anche le buste oltre 100 MB o rovinate. Se il server non consegna cinque messaggi senza che nel frattempo arrivi nemmeno una busta PEC (la posta ordinaria, le ricevute e le buste rovinate o troppo grandi non azzerano il conto), la casella risulta «non disponibile in questo momento» e lo scaricamento successivo riparte dal primo di quei cinque. Un errore di una casella non ferma le altre.
 
 «Rimuovi» toglie la casella e la sua password; i file scaricati restano. Se il portachiavi non è disponibile la casella si toglie lo stesso, con l'avviso che la password può esservi rimasta. Durante uno scaricamento le caselle non si possono modificare, riscaricare o rimuovere.
 
@@ -150,8 +150,9 @@ Di ogni casella si indicano nome, server IMAP, porta (993), utente, password e c
 
 ### Cosa non è stato provato
 
-Le prove automatiche girano **solo su Linux**, con dati inventati, un server IMAP finto, un portachiavi e un cestino finti, e l'interfaccia con un motore finto. Non sono stati provati:
+Le prove automatiche di quanto c'era già (motore, riga di comando, app e interfaccia) sono state eseguite su Linux, Windows e macOS. Quelle di ciò che è stato aggiunto dopo (messaggi `.eml` e `.msg`, caselle PEC, limite di memoria per i fogli importati e le ultime modifiche all'interfaccia) **solo su Linux**. Usano dati inventati, un server IMAP finto, un portachiavi e un cestino finti, e l'interfaccia con un motore finto. Non sono stati provati:
 
+- la finestra dell'app su Windows e macOS, a mano: cestino, «Mostra nella cartella», finestre di scelta dei file e stampa;
 - tutto quanto riguarda messaggi e caselle PEC su **Windows e macOS**, dove il programma con le caselle PEC non è nemmeno stato compilato;
 - un server PEC vero;
 - i portachiavi veri dei tre sistemi;

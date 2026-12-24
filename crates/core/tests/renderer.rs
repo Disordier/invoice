@@ -201,9 +201,6 @@ const DEPTH: usize = if cfg!(debug_assertions) { 100 } else { 340 };
 /// A large invoice, and a stylesheet that takes at the same time all it can of
 /// the stack, of small blocks, which occupy more than they hold, and of large
 /// ones.
-/// A large invoice, and a stylesheet that takes at the same time all it can of
-/// the stack, of small blocks, which occupy more than they hold, and of large
-/// ones.
 fn tutta_la_memoria_insieme() {
     let (start, end) = ("<Allegati>", "</Allegati>");
     let (before, rest) = INVOICE.split_once(start).unwrap();
