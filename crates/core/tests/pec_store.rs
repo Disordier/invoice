@@ -61,10 +61,15 @@ fn una_casella_si_modifica() {
     changed.port = 1993;
     changed.active = false;
     // Its own name, with another case, is not a duplicate.
+    let before = store.mailboxes().unwrap();
+    store.check_update(&changed).unwrap();
+    assert_eq!(store.mailboxes().unwrap(), before);
     store.update_mailbox(&changed).unwrap();
     assert_eq!(store.mailboxes().unwrap(), [changed.clone()]);
 
     changed.id += 1;
+    let error = store.check_update(&changed).unwrap_err();
+    assert!(matches!(error, StoreError::NoSuchMailbox), "{error:?}");
     let error = store.update_mailbox(&changed).unwrap_err();
     assert!(matches!(error, StoreError::NoSuchMailbox), "{error:?}");
     assert_eq!(error.to_string(), "la casella non esiste");
@@ -88,6 +93,11 @@ fn nomi_doppi_rifiutati() {
         "esiste già una casella con il nome «Società»"
     );
     second.name = "società".into();
+    let error = store.check_update(&second).unwrap_err();
+    assert!(
+        matches!(error, StoreError::DuplicateMailbox(_)),
+        "{error:?}"
+    );
     let error = store.update_mailbox(&second).unwrap_err();
     assert!(
         matches!(error, StoreError::DuplicateMailbox(_)),
@@ -158,6 +168,11 @@ fn campi_non_validi_rifiutati_senza_scrivere() {
         if changed.name == "x" {
             changed.name = good.name.clone();
         }
+        let error = store.check_update(&changed).unwrap_err();
+        assert!(
+            matches!(error, StoreError::InvalidMailbox(_)),
+            "{new:?}: {error:?}"
+        );
         let error = store.update_mailbox(&changed).unwrap_err();
         assert!(
             matches!(error, StoreError::InvalidMailbox(_)),

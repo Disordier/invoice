@@ -91,8 +91,20 @@ fn wait_for(what: &str, happened: impl Fn() -> bool) {
     }
 }
 
+/// How long something is held: what waits for it wrongly must end, to be seen.
+const HELD: Duration = Duration::from_secs(20);
+
+fn wait_while(held: &AtomicBool) {
+    let deadline = Instant::now() + HELD;
+    while held.load(Ordering::Relaxed) && Instant::now() < deadline {
+        thread::sleep(Duration::from_millis(5));
+    }
+    // Nor at the next event.
+    held.store(false, Ordering::Relaxed);
+}
+
 /// From now on each scan waits at its first progress, as long as what is
-/// returned is true.
+/// returned is true, but not for more than `HELD`.
 fn hold_scans(app: &mut App) -> Arc<AtomicBool> {
     let held = Arc::new(AtomicBool::new(true));
     let (sender, events) = mpsc::channel();
@@ -100,8 +112,8 @@ fn hold_scans(app: &mut App) -> Arc<AtomicBool> {
     app.backend.set_events(Box::new(move |event| {
         let is_progress = matches!(event, Event::ScanProgress { .. });
         let _ = sender.send(event);
-        while is_progress && hold.load(Ordering::Relaxed) {
-            thread::sleep(Duration::from_millis(5));
+        if is_progress {
+            wait_while(&hold);
         }
     }));
     app.events = events;
@@ -109,7 +121,8 @@ fn hold_scans(app: &mut App) -> Arc<AtomicBool> {
 }
 
 /// From now on the keychain does not answer who asks for a password, as long as
-/// what is returned first is true; then, whether somebody has asked.
+/// what is returned first is true but not for more than `HELD`; then, whether
+/// somebody has asked.
 fn hold_passwords(lab: &Lab) -> (Arc<AtomicBool>, Arc<AtomicBool>) {
     let (held, asked) = (
         Arc::new(AtomicBool::new(true)),
@@ -119,9 +132,7 @@ fn hold_passwords(lab: &Lab) -> (Arc<AtomicBool>, Arc<AtomicBool>) {
     *lab.secrets.before.lock().unwrap() = Some(Arc::new(move |what, _| {
         if what == "get" {
             ask.store(true, Ordering::Relaxed);
-            while hold.load(Ordering::Relaxed) {
-                thread::sleep(Duration::from_millis(5));
-            }
+            wait_while(&hold);
         }
     }));
     (held, asked)
@@ -167,6 +178,12 @@ fn wait_connections(server: &ImapServer, expected: usize) {
         assert!(Instant::now() < deadline, "no connection");
         thread::sleep(Duration::from_millis(5));
     }
+}
+
+/// Puts something else in the place of an index.
+fn spoil(index: &Path) {
+    let _ = fs::rename(index, index.with_extension("da parte"));
+    fs::write(index, "not a database, but long enough to look at it").unwrap();
 }
 
 fn result(mailbox: &Mailbox, saved: u64) -> PecResult {
@@ -352,6 +369,144 @@ fn la_prova_non_manda_la_password_salvata_a_un_altro_server() {
     assert_eq!((server.connections(), other.connections()), (0, 0));
 }
 
+/// The keychain is slow to give the password of a test, and the user changes
+/// both the server and the password meanwhile.
+#[test]
+fn la_prova_non_manda_la_password_nuova_al_vecchio_server() {
+    let lab = Lab::empty();
+    let app = lab.app();
+    let (old, new) = (deliveries([]), deliveries([]));
+    let ditta = add(&app, "Ditta", &old);
+    let (asked, saved_now) = (
+        Arc::new(AtomicBool::new(false)),
+        Arc::new(AtomicBool::new(false)),
+    );
+    let (ask, done) = (asked.clone(), saved_now.clone());
+    *lab.secrets.before.lock().unwrap() = Some(Arc::new(move |what, _| {
+        // Only the first: the change asks too.
+        if what == "get" && !ask.swap(true, Ordering::Relaxed) {
+            let start = Instant::now();
+            while !done.load(Ordering::Relaxed) && start.elapsed() < A_WHILE {
+                thread::sleep(Duration::from_millis(5));
+            }
+        }
+    }));
+    thread::scope(|scope| {
+        let test = scope.spawn(|| app.backend.test_mailbox(input(saved(&ditta))));
+        wait_for("no password asked", || asked.load(Ordering::Relaxed));
+        let changed = json!({ "port": new.port(), "password": "nuova-segreta" });
+        let changed = with(saved(&ditta), changed);
+        app.backend.save_mailbox(input(changed)).unwrap();
+        saved_now.store(true, Ordering::Relaxed);
+        let result = test.join().unwrap();
+        let commands = old.take_commands();
+        assert!(
+            !commands.iter().any(|c| c.contains("nuova-segreta")),
+            "{commands:?}"
+        );
+        assert_eq!(result.unwrap().messages, 0);
+    });
+    assert_eq!(password(&lab, ditta.id).as_deref(), Some("nuova-segreta"));
+}
+
+/// The keychain is not even asked.
+#[test]
+fn una_modifica_rifiutata_non_tocca_il_portachiavi() {
+    let lab = Lab::empty();
+    let app = lab.app();
+    let server = deliveries([]);
+    add(&app, "Altra", &server);
+    let ditta = add(&app, "Ditta", &server);
+    let asked = Arc::new(Mutex::new(Vec::new()));
+    let ask = asked.clone();
+    *lab.secrets.before.lock().unwrap() = Some(Arc::new(move |what, _| {
+        ask.lock().unwrap().push(what);
+    }));
+    for (wrong, expected) in [
+        (json!({ "name": "ALTRA" }), "casella_doppia"),
+        (json!({ "name": "" }), "casella_non_valida"),
+        (json!({ "host": "a b" }), "casella_non_valida"),
+        (json!({ "port": 0 }), "casella_non_valida"),
+        (json!({ "id": 99 }), "casella_assente"),
+    ] {
+        let changed = with(saved(&ditta), json!({ "password": "nuova" }));
+        let changed = app.backend.save_mailbox(input(with(changed, wrong)));
+        assert_eq!(code(changed), expected);
+    }
+    assert_eq!(*asked.lock().unwrap(), [] as [&str; 0]);
+    assert_eq!(password(&lab, ditta.id).as_deref(), Some(PASSWORD));
+}
+
+/// Makes the store of the application refuse something.
+fn break_store(lab: &Lab, what: &str) {
+    let database = rusqlite::Connection::open(lab.temp.path().join("dati/app.sqlite")).unwrap();
+    let trigger =
+        format!("CREATE TRIGGER rotto BEFORE {what} BEGIN SELECT RAISE(ABORT, 'no'); END");
+    database.execute_batch(&trigger).unwrap();
+}
+
+#[test]
+fn se_la_password_di_prima_non_si_rimette_lo_si_dice() {
+    let lab = Lab::empty();
+    let app = lab.app();
+    let server = deliveries([]);
+    let ditta = add(&app, "Ditta", &server);
+    break_store(&lab, "UPDATE ON mailboxes");
+    let change = || {
+        let changed = json!({ "host": "localhost", "password": "nuova" });
+        let changed = with(saved(&ditta), changed);
+        app.backend.save_mailbox(input(changed)).unwrap_err()
+    };
+    let error = change();
+    assert_eq!(error.message, "Errore nell'archivio delle impostazioni.");
+    assert_eq!(password(&lab, ditta.id).as_deref(), Some(PASSWORD));
+
+    // The keychain goes away after it has taken the new one.
+    let (missing, sets) = (lab.secrets.missing.clone(), Mutex::new(0));
+    *lab.secrets.before.lock().unwrap() = Some(Arc::new(move |what, _| {
+        if what == "set" {
+            let mut sets = sets.lock().unwrap();
+            *sets += 1;
+            missing.store(*sets > 1, Ordering::Relaxed);
+        }
+    }));
+    let error = change();
+    assert_eq!(error.code, "impostazioni");
+    assert_eq!(
+        error.message,
+        "Errore nell'archivio delle impostazioni. La casella è rimasta com'era, ma non è stato \
+         possibile rimettere la sua password: inseriscila di nuovo."
+    );
+}
+
+#[test]
+fn un_ripristino_a_meta_dice_che_le_caselle_non_ci_sono_piu() {
+    let lab = Lab::empty();
+    let app = lab.app();
+    let server = deliveries([]);
+    add(&app, "A", &server);
+    add(&app, "B", &server);
+    app.backend.set_setting("zoom", "150").unwrap();
+    break_store(&lab, "DELETE ON settings");
+    lab.secrets.missing.store(true, Ordering::Relaxed);
+    let error = app.backend.reset_settings().unwrap_err();
+    assert_eq!(error.code, "impostazioni");
+    assert_eq!(
+        error.message,
+        "Errore nell'archivio delle impostazioni. Caselle eliminate: «A», «B». Le altre \
+         impostazioni non sono state ripristinate. Il portachiavi del sistema non è \
+         disponibile: le password delle caselle eliminate possono esservi rimaste."
+    );
+    // Of mailboxes there is nothing more to say.
+    let error = app.backend.reset_settings().unwrap_err();
+    assert_eq!(
+        error.message,
+        "Errore nell'archivio delle impostazioni. Le altre impostazioni non sono state \
+         ripristinate."
+    );
+    assert_eq!(app.backend.get_settings().unwrap()["zoom"], "150");
+}
+
 /// If the application ends while the keychain asks the user something, what
 /// there is of the mailbox can send nothing to its server.
 #[test]
@@ -521,11 +676,14 @@ fn una_scansione_durante_lo_scaricamento_ne_fa_seguire_un_altra() {
     wait_body(&server);
     // The scan has its list of files, and waits.
     let held = hold_scans(&mut app);
+    let start = Instant::now();
     app.backend.start_scan().unwrap();
     app.wait_progress();
     assert_eq!(app.wait_fetched()[0].saved, 1);
     // The scan is asked for just after that is told: this waits for it.
     app.backend.fetch_pec(None).unwrap();
+    // But not for the one that is held.
+    assert!(start.elapsed() < HELD / 2, "{:?}", start.elapsed());
     app.backend.cancel_fetch();
     held.store(false, Ordering::Relaxed);
     app.wait_fetched();
@@ -611,6 +769,26 @@ fn se_la_scansione_si_annulla_non_si_scarica() {
     // The next one makes a scan of its own.
     app.backend.fetch_pec(None).unwrap();
     assert_eq!(app.wait_fetched()[0].saved, 1);
+}
+
+#[test]
+fn se_la_scansione_fallisce_non_si_scarica() {
+    let lab = Lab::empty();
+    let app = opened(&lab);
+    let server = deliveries([1]);
+    add(&app, "A", &server);
+    add(&app, "B", &server);
+    spoil(&index_path(&lab.temp.path().join("dati"), &lab.root()).unwrap());
+    app.backend.fetch_pec(None).unwrap();
+    let results = app.wait_fetched();
+    assert_eq!(results.len(), 2);
+    for result in &results {
+        let problem = result.problem.as_deref().unwrap();
+        assert!(problem.starts_with("Non è stato possibile aggiornare l'elenco"));
+        assert!(!result.interrupted);
+    }
+    assert_eq!(server.connections(), 0);
+    assert!(app.backend.library_state().folder_problem.is_some());
 }
 
 #[test]
@@ -934,12 +1112,7 @@ fn un_indice_che_non_si_apre_e_un_problema_della_casella() {
     add(&app, "Ditta", &server);
     let index = index_path(&lab.temp.path().join("dati"), &lab.root()).unwrap();
     // After the scan, which needs it.
-    let hidden = index.with_extension("da parte");
-    let (from, to) = (index.clone(), hidden);
-    *lab.secrets.before.lock().unwrap() = Some(Arc::new(move |_, _| {
-        let _ = fs::rename(&from, &to);
-        fs::write(&from, "not a database, but long enough to look at it").unwrap();
-    }));
+    *lab.secrets.before.lock().unwrap() = Some(Arc::new(move |_, _| spoil(&index)));
     app.backend.fetch_pec(None).unwrap();
     assert!(app.wait_fetched()[0].problem.is_some());
     let log = fs::read_to_string(lab.temp.path().join("dati/invoice.log")).unwrap();
@@ -1174,6 +1347,7 @@ fn la_chiusura_aspetta_cinque_secondi_e_non_di_piu() {
     wait_for("no password asked", || asked.load(Ordering::Relaxed));
     let start = Instant::now();
     app.backend.shut_down();
+    // Well before what is held is let go.
     let waited = start.elapsed().as_secs_f32();
     assert!((4.9..7.0).contains(&waited), "{waited}");
     assert!(app.backend.pec_state().fetching);

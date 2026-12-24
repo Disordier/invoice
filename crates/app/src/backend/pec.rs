@@ -558,17 +558,27 @@ impl Pec {
             lock(&self.store).update_mailbox(&mailbox)?;
             return Ok(mailbox);
         };
-        self.mailbox(mailbox.id)?;
+        // Before the keychain is touched: what the user got wrong is found here.
+        lock(&self.store).check_update(&mailbox)?;
         let before = self.secrets.get(mailbox.id)?;
         self.secrets.set(mailbox.id, password)?;
         let updated = lock(&self.store).update_mailbox(&mailbox);
         if let Err(error) = updated {
             // The mailbox is as it was, and so is to be its password.
-            let _ = match &before {
+            let restored = match &before {
                 Some(before) => self.secrets.set(mailbox.id, before),
                 None => self.secrets.delete(mailbox.id),
             };
-            return Err(error.into());
+            let mut error = AppError::from(error);
+            if restored.is_err() {
+                // The new one is for another server, perhaps: better none.
+                let _ = self.secrets.delete(mailbox.id);
+                error.message.push_str(
+                    " La casella è rimasta com'era, ma non è stato possibile rimettere la sua \
+                     password: inseriscila di nuovo.",
+                );
+            }
+            return Err(error);
         }
         Ok(mailbox)
     }
@@ -632,6 +642,9 @@ impl Backend {
         let password = match (given, id) {
             (Some(password), _) => password,
             (None, Some(id)) => {
+                // Or the password could be changed, with the server, between the
+                // two. Not held while the server is asked.
+                let _changing = lock(&self.pec.changing);
                 self.pec.check_same_server(&mailbox)?;
                 self.pec.secrets.get(id)?.ok_or_else(no_password)?
             }
@@ -704,11 +717,8 @@ impl Backend {
     /// Stops the download and removes the mailboxes, each as
     /// [`Backend::delete_mailbox`] does. If one cannot be removed the others go
     /// all the same, and the error says which are left. No download starts as
-    /// long as the first thing returned is held.
-    #[allow(clippy::type_complexity)]
-    pub(super) fn forget_mailboxes(
-        &self,
-    ) -> Result<(MutexGuard<'_, Option<JoinHandle<()>>>, Removal), AppError> {
+    /// long as what is returned is held.
+    pub(super) fn forget_mailboxes(&self) -> Result<Forgotten<'_>, AppError> {
         let pec = &self.pec;
         let mut thread = lock(&pec.changing);
         if let Some(run) = pec.running() {
@@ -721,13 +731,13 @@ impl Backend {
         }
         let mailboxes = self.store().mailboxes()?;
         let (mut removed, mut kept) = (Vec::new(), Vec::new());
-        let (mut left, mut problem) = (0, None);
+        let (mut passwords_left, mut problem) = (0, None);
         // A download left behind keeps no progress of a mailbox that is gone.
         for mailbox in &mailboxes {
             let name = format!("«{}»", mailbox.name);
             match pec.remove(mailbox.id) {
                 Ok(password_left) => {
-                    left += usize::from(password_left);
+                    passwords_left += usize::from(password_left);
                     removed.push(name);
                 }
                 Err(error) => {
@@ -740,23 +750,52 @@ impl Backend {
             state.last_results.clear();
             state.at_once = false;
         });
-        let removal = removal(left);
+        let forgotten = Forgotten {
+            _changing: thread,
+            removed,
+            passwords_left,
+        };
         let Some(mut error) = problem else {
-            return Ok((thread, removal));
+            return Ok(forgotten);
         };
-        let mut say = |text: &str| {
-            error.message.push(' ');
-            error.message.push_str(text);
-        };
-        say(&format!("Caselle rimaste: {}.", kept.join(", ")));
-        if !removed.is_empty() {
-            say(&format!("Caselle eliminate: {}.", removed.join(", ")));
+        let kept = kept.join(", ");
+        error
+            .message
+            .push_str(&format!(" Caselle rimaste: {kept}."));
+        Err(forgotten.explain(error))
+    }
+}
+
+/// The mailboxes that a reset has removed.
+pub(super) struct Forgotten<'a> {
+    /// No download starts as long as it is held.
+    _changing: MutexGuard<'a, Option<JoinHandle<()>>>,
+    /// Their names, as they are shown.
+    removed: Vec<String>,
+    /// How many passwords may still be in the keychain.
+    passwords_left: usize,
+}
+
+impl Forgotten<'_> {
+    pub(super) fn removal(&self) -> Removal {
+        removal(self.passwords_left)
+    }
+
+    /// Adds to the reason why the reset has stopped what it had already done.
+    pub(super) fn explain(&self, mut error: AppError) -> AppError {
+        if !self.removed.is_empty() {
+            let removed = self.removed.join(", ");
+            error
+                .message
+                .push_str(&format!(" Caselle eliminate: {removed}."));
         }
-        say("Le altre impostazioni non sono state ripristinate.");
-        if let Some(warning) = removal.warning {
-            say(&warning);
+        error
+            .message
+            .push_str(" Le altre impostazioni non sono state ripristinate.");
+        if let Some(warning) = self.removal().warning {
+            error.message.push_str(&format!(" {warning}"));
         }
-        Err(error)
+        error
     }
 }
 

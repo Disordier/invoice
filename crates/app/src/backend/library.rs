@@ -254,8 +254,19 @@ impl Library {
     /// Starts the scan of a session that is already marked as `SCANNING`: it can
     /// be cancelled from then on.
     fn launch(&self, session: Arc<Session>, scan: &mut Scanner) {
-        let events = self.events.clone();
-        scan.thread = Some(thread::spawn(move || run_scan(&session, &events)));
+        self.launch_on(thread::Builder::new(), session, scan);
+    }
+
+    fn launch_on(&self, builder: thread::Builder, session: Arc<Session>, scan: &mut Scanner) {
+        let (events, scanned) = (self.events.clone(), session.clone());
+        match builder.spawn(move || run_scan(&scanned, &events)) {
+            Ok(thread) => scan.thread = Some(thread),
+            // Told as any scan that fails, or it would seem to run for ever.
+            Err(_) => {
+                let failure = "Non è stato possibile avviare l'aggiornamento.".to_owned();
+                finish_scan(&session, &self.events, stopped(), Some(failure));
+            }
+        }
     }
 }
 
@@ -527,16 +538,17 @@ impl Backend {
     /// mailbox and the settings stay, and the error says so.
     pub fn reset_settings(&self) -> Result<Removal, AppError> {
         // Held until the end: no download is to start meanwhile.
-        let (_changing, removal) = self.forget_mailboxes()?;
+        let forgotten = self.forget_mailboxes()?;
         // First: a folder being opened is not to come back after.
         let mut scan = lock(&self.library.scan);
-        self.forget_settings()?;
+        self.forget_settings()
+            .map_err(|error| forgotten.explain(error))?;
         self.library.stop(&mut scan);
         *lock(&self.library.current) = Current::default();
         scan.restored = true;
         self.library.restored.store(true, Ordering::Release);
         self.pec.set_interval(None);
-        Ok(removal)
+        Ok(forgotten.removal())
     }
 
     /// Removes every setting but the internal ones.
@@ -761,7 +773,7 @@ fn run_scan(session: &Session, events: &Events) {
 fn scan_once(session: &Session, events: &Events) -> bool {
     // A panic must not leave the interface waiting. The hook has logged it.
     let result = catch_unwind(AssertUnwindSafe(|| scan_session(session, events)));
-    let (mut report, failure) = match result {
+    let (report, failure) = match result {
         Ok(Ok(report)) => (report, None),
         Ok(Err(error)) => (stopped(), Some(AppError::from(error).message)),
         Err(_) => (
@@ -769,6 +781,16 @@ fn scan_once(session: &Session, events: &Events) -> bool {
             Some("L'aggiornamento si è interrotto per un errore imprevisto.".to_owned()),
         ),
     };
+    finish_scan(session, events, report, failure)
+}
+
+/// Marks a scan as ended and tells it. Returns whether another is to follow.
+fn finish_scan(
+    session: &Session,
+    events: &Events,
+    mut report: ScanReport,
+    failure: Option<String>,
+) -> bool {
     // Not those of this scan only: a file is not read again until it changes.
     report.errors = session.errors().map_or(0, |errors| errors.len() as u64);
     let complete = failure.is_none() && !report.interrupted;
@@ -873,6 +895,48 @@ mod tests {
             [Event::ScanFinished(stopped()), Event::LibraryChanged]
         );
         assert_eq!(session.state.load(Ordering::Acquire), IDLE);
+    }
+
+    /// The system has no memory for such a thread. Whoever waits for the scan,
+    /// as a download does, is told that it failed.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_scan_whose_thread_cannot_start_has_failed() {
+        let temp = tempfile::tempdir().unwrap();
+        let folder = temp.path().join("fatture");
+        fs::create_dir(&folder).unwrap();
+        let db_path = temp.path().join("index.sqlite");
+        let session = Arc::new(Session::open(&folder, db_path.clone()).unwrap());
+        let library = Library::new(Box::new(|_| Err(IndexError::NotAnIndex)));
+        let told = Arc::new(Mutex::new(Vec::new()));
+        let listener = told.clone();
+        *lock(&library.events.0) = Some(Arc::new(move |event| lock(&listener).push(event)));
+        lock(&library.current).session = Some(session.clone());
+
+        session.state.store(SCANNING, Ordering::Release);
+        let start = Instant::now();
+        thread::scope(|scope| {
+            let waiting = scope.spawn(|| {
+                let stopped = || start.elapsed() > Duration::from_secs(5);
+                let done = library.bring_up_to_date(&db_path, &stopped);
+                (done, stopped())
+            });
+            thread::sleep(Duration::from_millis(100));
+            let impossible = thread::Builder::new().stack_size(1 << 60);
+            let mut scan = lock(&library.scan);
+            library.launch_on(impossible, session.clone(), &mut scan);
+            drop(scan);
+            assert_eq!(waiting.join().unwrap(), (false, false));
+        });
+        assert_eq!(session.state.load(Ordering::Acquire), IDLE);
+        assert_eq!(
+            *lock(&told),
+            [Event::ScanFinished(stopped()), Event::LibraryChanged]
+        );
+        assert!(lock(&session.failure).is_some());
+        // The next one can.
+        assert!(library.bring_up_to_date(&db_path, &|| false));
+        library.close();
     }
 
     /// The files of a download can be where the scan has already been.

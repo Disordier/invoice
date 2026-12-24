@@ -300,6 +300,16 @@ impl Store {
         Ok(mailbox)
     }
 
+    /// Fails as [`Store::update_mailbox`] would, without writing: for who has
+    /// something else to change before it.
+    pub fn check_update(&self, mailbox: &Mailbox) -> Result<(), StoreError> {
+        check_mailbox(mailbox)?;
+        if !self.mailboxes()?.iter().any(|own| own.id == mailbox.id) {
+            return Err(StoreError::NoSuchMailbox);
+        }
+        self.check_name_is_free(&mailbox.name, Some(mailbox.id))
+    }
+
     /// Writes the fields of the mailbox with this `id`. Another server, user or
     /// folder has other messages: the progress of the download is then dropped.
     pub fn update_mailbox(&self, mailbox: &Mailbox) -> Result<(), StoreError> {
