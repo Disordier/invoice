@@ -54,3 +54,16 @@ pub fn attached_message(name: &str, inner: &str) -> String {
         inner,
     )
 }
+
+/// The envelope in which PEC delivers a message with these attachments.
+pub fn pec_envelope(attachments: &[String]) -> String {
+    let inner = message("", "dentro", attachments);
+    message(
+        "X-Trasporto: posta-certificata\r\n",
+        "busta",
+        &[
+            attachment("daticert.xml", b"<postacert/>"),
+            attached_message("postacert.eml", &inner),
+        ],
+    )
+}

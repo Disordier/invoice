@@ -159,3 +159,91 @@ nuova non eredita la password di una tolta. Degli errori del sistema non si tien
 
 Il portachiavi vero non si prova in automatico. A mano, in una sessione che ne ha uno:
 `cargo test -p invoice-core --test pec_store -- --ignored`.
+
+## Client IMAP
+
+Deciso il 2026-12-24. Riguarda `crates/core/src/pec/imap.rs` (comandi) e `response.rs` (risposte).
+
+**Scritto a mano, senza libreria.** I comandi che servono sono cinque (`LOGIN`, `EXAMINE`, `UID SEARCH`, `UID FETCH`,
+`LOGOUT`) e il client non ha modo di mandarne altri: la sola lettura si controlla leggendo un file.
+
+| Libreria | Versione, data | Perché no |
+|---|---|---|
+| `imap` | 2.4.1 stabile; 3.0.0-alpha.15, 8 febbraio 2025 | la 3 è ferma in alpha da quasi due anni; ha tutti i comandi, anche quelli vietati |
+| `async-imap` | 0.12.0, 30 settembre 2026 | asincrona: servirebbe un esecutore; ha tutti i comandi |
+| `imap-next` con `imap-codec` | 0.3.4, 18 febbraio 2026; codec 2.0.0-alpha.10 | si appoggia a un codec in alpha |
+| `imap-proto` (solo codec) | 0.17.0, 28 settembre 2026 | un server può far cadere il programma, vedi sotto |
+
+La prima scelta era il client a mano sopra `imap-proto`, stabile e molto usato. Provato con risposte ostili:
+
+- `* OK [ALERT]è …`, con una lettera accentata subito dopo la parentesi, manda in panico il codec (`rfc3501/mod.rs`,
+  riga 1182), e il messaggio di panico contiene il testo del server;
+- un `FETCH` non richiesto con un `BODYSTRUCTURE` di parentesi aperte esaurisce lo stack e chiude il programma.
+
+Le risposte che servono sono poche (stato, `EXISTS`, `SEARCH`, `FETCH`): `response.rs` le legge senza ricorsione e salta
+il resto.
+
+### Come si comporta
+
+- Tempi: 20 s per collegarsi, ricerca del nome e TLS compresi; 60 s per ogni lettura. Un comando dura al più cinque
+  volte tanto, più 60 s ogni 64 KB ricevuti: anche un server che manda un byte alla volta viene lasciato.
+- Memoria: 16 MB di risposte per comando; per un messaggio 100 MB più 1 MB. Un letterale oltre il limite non si legge.
+- Utente, password e cartella vanno tra virgolette se sono in ASCII stampabile senza `"` e `\`, altrimenti come
+  letterale. Un carattere NUL non si può mandare: accesso rifiutato. Il nome della cartella si scrive come si legge, e
+  viaggia nell'UTF-7 modificato di RFC 3501.
+- `UID SEARCH UID n:*` restituisce sempre l'ultimo messaggio, anche se viene prima di `n`: gli UID già visti si scartano.
+- Le risposte non richieste sono ammesse in ogni momento. Una risposta che non si capisce è un errore, tranne che per
+  il corpo di un messaggio: allora il messaggio si salta e ci si ricollega.
+- Un letterale più lungo di quanto il server manda si riconosce quando l'attesa finisce e l'ultima riga ricevuta è la
+  conclusione del comando: il messaggio si salta. Senza quella riga è una caduta della connessione, e il messaggio si
+  riprende la volta dopo.
+- Un messaggio non più presente si ignora. Se il server rifiuta (`NO`) di dare un messaggio lo scaricamento si ferma con
+  un errore e riprende da lì: saltarlo vorrebbe dire perdere una fattura per un guasto passeggero.
+
+Il client in chiaro serve alle prove, con un server finto (`crates/core/tests/common/imap_server.rs`, da includere per
+percorso anche negli altri crate). Sta in `pec::testing`, dietro la funzionalità `testing` di `invoice-core`, da accendere
+solo in `[dev-dependencies]`: nei programmi distribuiti non c'è.
+
+## TLS
+
+Deciso il 2026-12-24. Riguarda `crates/core/src/pec/connection.rs`.
+
+**`rustls` 0.23.49** (Apache-2.0, ISC o MIT; 11 dicembre 2026) con **`rustls-platform-verifier` 0.7.1** (MIT o
+Apache-2.0; 24 settembre 2026), le ultime stabili. Repository attivi a dicembre 2026, non archiviati (93 e 41 voci
+aperte).
+
+| Sistema | Chi verifica il certificato | Radici |
+|---|---|---|
+| Linux | `rustls-webpki` | quelle del sistema (`/etc/ssl` e simili), con `rustls-native-certs` |
+| Windows | il sistema (CryptoAPI) | archivio dei certificati di Windows |
+| macOS | il sistema (Security.framework) | Portachiavi |
+
+- Non c'è un'opzione per accettare un certificato non valido, né per collegarsi senza TLS.
+- TLS 1.2 e 1.3. Un server che offre solo versioni o cifrari più vecchi non si raggiunge (errore di connessione).
+- Crittografia: `aws-lc-rs` 1.20.0, quella predefinita di `rustls`. `ring` è stata scartata perché `rustls` la segna come
+  superata dalla 0.23.48. Si compila con il solo compilatore C, che serve già per SQLite: niente librerie di sistema.
+- Per le prove, `rcgen` 0.14.12 (MIT o Apache-2.0) crea i certificati; è solo una dipendenza di sviluppo.
+
+**Log.** `rustls-platform-verifier` scrive con la libreria `log` gli errori di verifica, e il testo può contenere il nome
+del server. Oggi nessuno raccoglie quei messaggi. Chi aggiungerà un raccoglitore basato su `log` deve escludere
+`rustls_platform_verifier`. La funzionalità `logging` di `rustls` è spenta.
+
+## Riconoscimento
+
+Deciso il 2026-12-24. Riguarda `crates/core/src/pec/mod.rs` e `sdi.rs`.
+
+1. Si apre la cartella con `EXAMINE`. Se `UIDVALIDITY` non è quella del progresso si riparte da capo. Si cercano gli UID
+   dopo l'ultimo elaborato e si procede in ordine crescente, a blocchi di 50.
+2. Di ogni blocco si chiedono dimensione e intestazione `X-Trasporto`. Si scarica solo un messaggio con
+   `X-Trasporto: posta-certificata` e non oltre 100 MB. Ricevute, avvisi e posta ordinaria si saltano senza contarli;
+   una busta troppo grande conta tra i saltati.
+3. Nella busta contano i file che vengono da `postacert.eml`. È una fattura il file che ha il nome nella forma dello SdI,
+   `^[A-Za-z]{2}[A-Za-z0-9]{2,28}_[A-Za-z0-9]{1,5}\.(xml|xml\.p7m)$` (estensione maiuscola o minuscola), e che si legge
+   come fattura. I suoi metadati sono il file con lo stesso prefisso seguito da `_MT_<1–3 caratteri>.xml`.
+4. Una busta senza fatture (ricevute e notifiche dello SdI) non salva nulla. Una busta che non si legge, o con un nome da
+   fattura che non si legge come tale, conta una volta tra i saltati; le altre fatture che contiene si salvano.
+5. Una fattura già nell'indice, o già incontrata in questo scaricamento, non si riscrive. Lo stesso se il file è già in
+   `PEC/<casella>/` ma non ancora nell'indice, come dopo un'interruzione del programma. I metadati si scrivono solo
+   insieme alla loro fattura, subito prima.
+6. Il progresso si salva dopo ogni busta, quando i file sono sul disco (`fsync`); per i messaggi saltati, a gruppi. Se
+   intanto la casella è stata tolta o ha cambiato server, utente o cartella non si salva e lo scaricamento si interrompe.

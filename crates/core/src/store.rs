@@ -397,6 +397,37 @@ impl Store {
         Ok(())
     }
 
+    /// Like [`Store::set_pec_progress`], for a download that started with
+    /// `mailbox` as it is given. Returns `false`, writing nothing, if meanwhile
+    /// the mailbox has been removed or has another server, user or folder: the
+    /// messages that were dealt with are not those of the mailbox as it is now.
+    pub fn save_pec_progress(
+        &self,
+        mailbox: &Mailbox,
+        work_folder: &Path,
+        progress: Progress,
+    ) -> Result<bool, StoreError> {
+        // One statement: the mailbox cannot change between the check and the
+        // write.
+        let sql = "INSERT OR REPLACE INTO pec_progress
+                   (mailbox, work_folder, uid_validity, last_uid)
+                   SELECT id, ?2, ?3, ?4 FROM mailboxes
+                   WHERE id = ?1 AND host = ?5 AND user = ?6 AND folder = ?7";
+        let written = self.connection.execute(
+            sql,
+            params![
+                mailbox.id,
+                folder_key(work_folder),
+                progress.uid_validity,
+                progress.last_uid,
+                mailbox.host,
+                mailbox.user,
+                mailbox.folder
+            ],
+        )?;
+        Ok(written > 0)
+    }
+
     /// Forgets how far the download into a work folder has arrived.
     pub fn clear_pec_progress(&self, mailbox: i64, work_folder: &Path) -> Result<(), StoreError> {
         let sql = "DELETE FROM pec_progress WHERE mailbox = ?1 AND work_folder = ?2";

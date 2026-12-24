@@ -73,6 +73,24 @@ pub(crate) fn is_sdi_invoice_name(name: &str) -> bool {
         && (1..=5).contains(&number.len())
 }
 
+/// Whether a file name is that of the metadata with which the SdI delivers the
+/// invoice file named `invoice`: its name without the extension, then
+/// `_MT_<1-3 characters>.xml`, in any case.
+pub(crate) fn is_sdi_metadata_name(name: &str, invoice: &str) -> bool {
+    if !is_sdi_invoice_name(invoice) {
+        return false;
+    }
+    let (name, invoice) = (name.to_ascii_lowercase(), invoice.to_ascii_lowercase());
+    // The rest has no dots.
+    let stem = invoice.split('.').next().unwrap_or_default();
+    name.strip_prefix(stem)
+        .and_then(|rest| rest.strip_prefix("_mt_"))
+        .and_then(|rest| rest.strip_suffix(".xml"))
+        .is_some_and(|number| {
+            (1..=3).contains(&number.len()) && number.bytes().all(|b| b.is_ascii_alphanumeric())
+        })
+}
+
 pub(crate) fn has_extension(name: &str, wanted: &[&str]) -> bool {
     name.rsplit_once('.')
         .is_some_and(|(_, found)| wanted.iter().any(|w| found.eq_ignore_ascii_case(w)))
@@ -322,5 +340,33 @@ mod tests {
         ] {
             assert!(!is_sdi_invoice_name(name), "{name}");
         }
+    }
+
+    #[test]
+    fn sdi_metadata_names() {
+        let of = |name| is_sdi_metadata_name(name, "IT01234567890_0000a.xml.p7m");
+        for name in [
+            "IT01234567890_0000a_MT_001.xml",
+            "IT01234567890_0000a_MT_1.xml",
+            "it01234567890_0000A_mt_0a1.XML",
+        ] {
+            assert!(of(name), "{name}");
+        }
+        for name in [
+            "",
+            "IT01234567890_0000a.xml",
+            "IT01234567890_0000b_MT_001.xml",
+            "IT01234567890_0000a_RC_001.xml",
+            "IT01234567890_0000a_MT_.xml",
+            "IT01234567890_0000a_MT_0001.xml",
+            "IT01234567890_0000a_MT_0-1.xml",
+            "IT01234567890_0000a_MT_001.xml.p7m",
+            "IT01234567890_0000a_MT_001",
+            "xIT01234567890_0000a_MT_001.xml",
+        ] {
+            assert!(!of(name), "{name}");
+        }
+        assert!(is_sdi_metadata_name("IT01_1_MT_1.xml", "IT01_1.XML"));
+        assert!(!is_sdi_metadata_name("fattura_MT_1.xml", "fattura.xml"));
     }
 }

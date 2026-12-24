@@ -287,6 +287,44 @@ fn cambiare_server_utente_o_cartella_azzera_il_progresso() {
 }
 
 #[test]
+fn il_progresso_si_salva_solo_se_la_casella_e_la_stessa() {
+    let (_dir, _path, store) = new_store();
+    let started = store.add_mailbox(&mailbox("uno")).unwrap();
+    let work = TempDir::new().unwrap();
+    let save = |uid| {
+        store
+            .save_pec_progress(&started, work.path(), progress(1, uid))
+            .unwrap()
+    };
+    assert!(save(2));
+    // What does not say which messages there are.
+    let mut changed = started.clone();
+    changed.name = "due".into();
+    changed.port = 1993;
+    changed.active = false;
+    store.update_mailbox(&changed).unwrap();
+    assert!(save(3));
+    let saved = || store.pec_progress(started.id, work.path()).unwrap();
+    assert_eq!(saved(), Some(progress(1, 3)));
+
+    for field in 0..3 {
+        let mut other = started.clone();
+        match field {
+            0 => other.host = "imap.altro.test".into(),
+            1 => other.user = "altro@pec.example.test".into(),
+            _ => other.folder = "Fatture".into(),
+        }
+        store.update_mailbox(&other).unwrap();
+        assert!(!save(4), "{field}");
+        assert_eq!(saved(), None, "{field}");
+        store.update_mailbox(&started).unwrap();
+    }
+    store.remove_mailbox(started.id).unwrap();
+    assert!(!save(5));
+    assert_eq!(saved(), None);
+}
+
+#[test]
 fn il_reset_non_tocca_le_caselle() {
     let (_dir, _path, store) = new_store();
     let added = store.add_mailbox(&mailbox("uno")).unwrap();

@@ -33,6 +33,26 @@ pub fn write_new_file(dir: &Path, name: &str, bytes: &[u8]) -> io::Result<PathBu
     Err(ErrorKind::AlreadyExists.into())
 }
 
+/// Whether [`write_new_file`] has already written these bytes with this name to
+/// `dir`: under the name itself, or under one of those with a number that follow
+/// without gaps.
+pub(crate) fn is_written(dir: &Path, name: &str, bytes: &[u8]) -> io::Result<bool> {
+    let name = safe_file_name(name, None, 0);
+    for copy in 1..10_000 {
+        let path = dir.join(numbered(&name, copy));
+        let metadata = match path.symlink_metadata() {
+            Ok(metadata) => metadata,
+            Err(error) if error.kind() == ErrorKind::NotFound => return Ok(false),
+            Err(error) => return Err(error),
+        };
+        let same_size = metadata.is_file() && metadata.len() == bytes.len() as u64;
+        if same_size && fs::read(&path)? == bytes {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
 /// `name (copy).ext` from the second copy on.
 fn numbered(name: &str, copy: u32) -> String {
     if copy == 1 {

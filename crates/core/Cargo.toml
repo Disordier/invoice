@@ -4,6 +4,11 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 
+[features]
+# Only for the tests, which enable it as a development dependency: the PEC client
+# without TLS, for a fake server on this computer. Never in what is distributed.
+testing = []
+
 [dependencies]
 base64 = "0.23.1"
 cfb = "0.17.0"
@@ -24,6 +29,9 @@ p384 = { version = "0.14.0", default-features = false, features = ["ecdsa", "pkc
 roxmltree = "0.21.3"
 rsa = { version = "0.10.0", default-features = false, features = ["encoding", "pkcs1v15"] }
 rusqlite = { version = "0.44.0", features = ["bundled"] }
+# TLS for the mailboxes, see docs/decisions/email-e-pec.md. The feature `logging` stays off.
+rustls = { version = "0.23.49", default-features = false, features = ["aws_lc_rs", "prefer-post-quantum", "std", "tls12"] }
+rustls-platform-verifier = "0.7.1"
 sha2 = "0.11.3"
 thiserror = "2.0.23"
 walkdir = "3.1.1"
@@ -31,4 +39,6 @@ zeroize = "1.9.1"
 zip = { version = "9.10.1", default-features = false, features = ["deflate-flate2-zlib-rs"] }
 
 [dev-dependencies]
+invoice-core = { path = ".", features = ["testing"] }
+rcgen = { version = "0.14.12", default-features = false, features = ["aws_lc_rs", "crypto"] }
 tempfile = "3.27.0"
