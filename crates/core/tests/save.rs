@@ -19,6 +19,37 @@ fn twice(name: &str) -> (String, String) {
     (first, second)
 }
 
+#[test]
+fn nothing_else_is_left_in_the_folder() {
+    let temp = tempdir().unwrap();
+    for _ in 0..3 {
+        write_new_file(temp.path(), "a.xml", b"x").unwrap();
+    }
+    let mut names: Vec<_> = fs::read_dir(temp.path())
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name().into_string().unwrap())
+        .collect();
+    names.sort();
+    assert_eq!(names, ["a (2).xml", "a (3).xml", "a.xml"]);
+}
+
+#[test]
+fn many_at_once_do_not_overwrite_one_another() {
+    let temp = tempdir().unwrap();
+    std::thread::scope(|scope| {
+        for n in 0..8_u8 {
+            let dir = temp.path();
+            scope.spawn(move || {
+                for _ in 0..10 {
+                    let path = write_new_file(dir, "a.xml", &[n; 100]).unwrap();
+                    assert_eq!(fs::read(path).unwrap(), [n; 100]);
+                }
+            });
+        }
+    });
+    assert_eq!(fs::read_dir(temp.path()).unwrap().count(), 80);
+}
+
 fn within_the_cap(name: &str) -> bool {
     name.chars().count() <= 150 && name.len() <= 255
 }

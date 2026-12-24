@@ -23,6 +23,8 @@ pub struct Limits {
     pub read: Duration,
     /// Largest message that is downloaded, in bytes.
     pub message: u64,
+    /// For a whole message, however steadily it arrives.
+    pub message_time: Duration,
 }
 
 impl Default for Limits {
@@ -31,6 +33,7 @@ impl Default for Limits {
             connect: Duration::from_secs(20),
             read: Duration::from_secs(60),
             message: 100 * 1024 * 1024,
+            message_time: Duration::from_secs(10 * 60),
         }
     }
 }
@@ -261,5 +264,6 @@ mod tests {
         assert_eq!(limits.connect.as_secs(), 20);
         assert_eq!(limits.read.as_secs(), 60);
         assert_eq!(limits.message, 104_857_600);
+        assert_eq!(limits.message_time.as_secs(), 600);
     }
 }

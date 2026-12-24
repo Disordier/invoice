@@ -23,12 +23,38 @@ pub enum Lie {
     Huge,
 }
 
+/// What is missing from the answer about a message, which ends with `OK`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Omit {
+    /// It says nothing before the download.
+    Head,
+    /// It says nothing when the body is asked for.
+    Body,
+    /// The body comes without saying of which message it is.
+    BodyUid,
+}
+
+/// How many times to answer `NO`, with `ALWAYS` for every time.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Refusals {
+    /// To what is asked before the download, also with other messages.
+    pub head: usize,
+    pub body: usize,
+}
+
+pub const ALWAYS: usize = usize::MAX;
+
+#[derive(Default)]
 pub struct Message {
     pub uid: u32,
     pub text: Vec<u8>,
     /// What `RFC822.SIZE` says, if not the truth.
     pub declared_size: Option<u64>,
     pub lie: Option<Lie>,
+    pub omit: Option<Omit>,
+    pub refusals: Refusals,
+    /// Sends the body a hundred bytes at a time, waiting this long after each.
+    pub slow: Option<Duration>,
 }
 
 /// What the server has and how it behaves; it can change at any time.
@@ -39,6 +65,8 @@ pub struct State {
     pub folder: String,
     pub uid_validity: u32,
     pub messages: Vec<Message>,
+    /// What it answers to `LOGIN` before closing, with `TAG` for the tag.
+    pub login_answer: Option<String>,
     /// Accepts connections and says nothing.
     pub silent: bool,
     /// Falls instead of answering, after so many commands more.
@@ -66,6 +94,7 @@ impl ImapServer {
             folder: "INBOX".into(),
             uid_validity: 7,
             messages: Vec::new(),
+            login_answer: None,
             silent: false,
             drop_after: None,
             drop_at_body: None,
@@ -117,8 +146,7 @@ impl ImapServer {
         state.messages.push(Message {
             uid,
             text: text.into(),
-            declared_size: None,
-            lie: None,
+            ..Message::default()
         });
         uid
     }
@@ -193,6 +221,10 @@ fn serve(stream: TcpStream, state: &Mutex<State>) -> io::Result<()> {
             "OK fatto".to_owned()
         } else if upper.starts_with("LOGIN ") {
             let state = lock(state);
+            if let Some(answer) = &state.login_answer {
+                output.write_all(answer.replace("TAG", tag).as_bytes())?;
+                return output.shutdown(Shutdown::Both);
+            }
             let given = arguments(&line[tag.len() + 7..]);
             logged_in = given == [state.user.as_bytes(), state.password.as_bytes()];
             match logged_in {
@@ -226,6 +258,10 @@ fn serve(stream: TcpStream, state: &Mutex<State>) -> io::Result<()> {
             let uids = in_set(&lock(state), set);
             // Nobody has asked for these, and they can come at any time.
             output.write_all(b"* OK ancora qui\r\n* 1 FETCH (FLAGS (\\Seen))\r\n")?;
+            if refuses(&mut lock(state), &uids, items) {
+                write!(output, "{tag} NO SERVER-DICE no\r\n")?;
+                continue;
+            }
             for uid in uids {
                 if !fetch(&mut output, state, uid, items)? {
                     return output.shutdown(Shutdown::Both);
@@ -323,6 +359,25 @@ fn in_set(state: &State, set: &str) -> Vec<u32> {
         .collect()
 }
 
+/// Whether one of the messages is not to be given this time.
+fn refuses(state: &mut State, uids: &[u32], items: &str) -> bool {
+    let head = items.contains("HEADER");
+    let mut refused = false;
+    for message in &mut state.messages {
+        let left = match head {
+            true => &mut message.refusals.head,
+            false => &mut message.refusals.body,
+        };
+        if uids.contains(&message.uid) && *left > 0 {
+            refused = true;
+            if *left != ALWAYS {
+                *left -= 1;
+            }
+        }
+    }
+    refused
+}
+
 /// Sends what is asked of a message; `false` if the server is to fall.
 fn fetch(output: &mut TcpStream, state: &Mutex<State>, uid: u32, items: &str) -> io::Result<bool> {
     let mut state = lock(state);
@@ -330,7 +385,11 @@ fn fetch(output: &mut TcpStream, state: &Mutex<State>, uid: u32, items: &str) ->
     let message = &state.messages[position];
     let number = position + 1;
     let text = message.text.clone();
+    let omit = message.omit;
     if let Some((_, fields)) = items.split_once("BODY.PEEK[HEADER.FIELDS (") {
+        if omit == Some(Omit::Head) {
+            return Ok(true);
+        }
         let wanted = fields.split(')').next().unwrap().to_ascii_lowercase();
         let size = message.declared_size.unwrap_or(text.len() as u64);
         let whole = String::from_utf8_lossy(&text);
@@ -349,7 +408,11 @@ fn fetch(output: &mut TcpStream, state: &Mutex<State>, uid: u32, items: &str) ->
         )?;
         return Ok(true);
     }
+    if omit == Some(Omit::Body) {
+        return Ok(true);
+    }
     let lie = message.lie;
+    let slow = message.slow;
     let falls = match &mut state.drop_at_body {
         Some(1) => {
             state.drop_at_body = None;
@@ -373,7 +436,18 @@ fn fetch(output: &mut TcpStream, state: &Mutex<State>, uid: u32, items: &str) ->
         output.write_all(&text[..text.len() / 2])?;
         return Ok(false);
     }
-    output.write_all(&text)?;
-    write!(output, " UID {uid} FLAGS ())\r\n")?;
+    match slow {
+        Some(pause) => {
+            for piece in text.chunks(100) {
+                output.write_all(piece)?;
+                thread::sleep(pause);
+            }
+        }
+        None => output.write_all(&text)?,
+    }
+    if omit != Some(Omit::BodyUid) {
+        write!(output, " UID {uid}")?;
+    }
+    output.write_all(b" FLAGS ())\r\n")?;
     Ok(true)
 }

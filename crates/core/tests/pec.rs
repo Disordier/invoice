@@ -15,7 +15,7 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use eml::{attachment, message, pec_envelope};
-use imap_server::{ImapServer, Lie, PASSWORD, USER};
+use imap_server::{ALWAYS, ImapServer, Lie, Omit, PASSWORD, USER};
 use invoice_core::pec::testing::{self, Limits};
 use invoice_core::pec::{
     self, FetchProgress, FetchReport, Mailbox, NewMailbox, Password, PecError, Progress,
@@ -526,6 +526,212 @@ fn messaggio_enorme() {
     assert_eq!(env.fetch(), report(1, 0, 1));
     assert_eq!(bodies(&server.take_commands()), [1]);
     assert_eq!(env.last_uid(), Some(3));
+}
+
+#[test]
+fn un_messaggio_sempre_rifiutato_si_salta() {
+    for head in [false, true] {
+        let server = deliveries(1..=4);
+        {
+            let refusals = &mut server.state().messages[1].refusals;
+            match head {
+                true => refusals.head = ALWAYS,
+                false => refusals.body = ALWAYS,
+            }
+        }
+        let env = Env::new(&server);
+        assert_eq!(env.fetch(), report(3, 0, 1), "{head}");
+        assert_eq!(env.files(), downloaded([1, 3, 4]));
+        assert_eq!(env.last_uid(), Some(4));
+        // Asked again once, after logging in again.
+        assert_eq!(server.connections(), 2);
+
+        server.take_commands();
+        assert_eq!(env.fetch(), report(0, 0, 0));
+        let commands = server.take_commands();
+        assert!(
+            !commands.iter().any(|c| c.contains("FETCH")),
+            "{commands:?}"
+        );
+    }
+}
+
+#[test]
+fn un_messaggio_rifiutato_una_volta_si_salva() {
+    let server = deliveries(1..=3);
+    server.state().messages[1].refusals.body = 1;
+    // Alone too, after the whole block.
+    server.state().messages[2].refusals.head = 2;
+    let env = Env::new(&server);
+    assert_eq!(env.fetch(), report(3, 0, 0));
+    assert_eq!(env.files(), downloaded(1..=3));
+}
+
+#[test]
+fn uidvalidity_cambiata_durante_il_nuovo_tentativo() {
+    let server = deliveries(1..=3);
+    server.state().messages[1].refusals.body = 1;
+    let env = Env::new(&server);
+    let error = env
+        .fetch_into(&env.root(), &env.index, &|| false, &mut |step| {
+            if step.done == 1 {
+                server.state().uid_validity = 8;
+            }
+        })
+        .unwrap_err();
+    assert!(matches!(error, PecError::Protocol), "{error:?}");
+    assert_eq!(env.last_uid(), Some(1));
+    assert_eq!(env.fetch(), report(2, 1, 0));
+}
+
+#[test]
+fn buste_non_consegnate() {
+    let server = deliveries(1..=5);
+    for (position, omit) in [(1, Omit::Head), (2, Omit::Body), (3, Omit::BodyUid)] {
+        server.state().messages[position].omit = Some(omit);
+    }
+    let env = Env::new(&server);
+    assert_eq!(env.fetch(), report(2, 0, 3));
+    assert_eq!(env.files(), downloaded([1, 5]));
+    assert_eq!(env.last_uid(), Some(5));
+}
+
+#[test]
+fn un_messaggio_troppo_lento() {
+    let server = deliveries(1..=3);
+    server.state().messages[1].slow = Some(Duration::from_millis(100));
+    let mut env = Env::new(&server);
+    env.limits.message_time = Duration::from_millis(1500);
+    let start = Instant::now();
+    let error = env.try_fetch().unwrap_err();
+    assert!(matches!(error, PecError::Connection), "{error:?}");
+    assert!(start.elapsed() < Duration::from_secs(4));
+    assert_eq!(env.last_uid(), Some(1));
+    server.state().messages[1].slow = None;
+    assert_eq!(env.fetch(), report(2, 0, 0));
+}
+
+#[test]
+fn interruzione_durante_un_messaggio() {
+    for silent in [false, true] {
+        let server = deliveries(1..=3);
+        server.state().messages[1].slow = Some(match silent {
+            // Nothing arrives for a long time.
+            true => Duration::from_secs(20),
+            false => Duration::from_millis(100),
+        });
+        let mut env = Env::new(&server);
+        env.limits.read = Duration::from_secs(60);
+        let asked = Cell::new(None);
+        let stop = || {
+            asked
+                .get()
+                .is_some_and(|since: Instant| since.elapsed() > Duration::from_millis(500))
+        };
+        let start = Instant::now();
+        let result = env.fetch_into(&env.root(), &env.index, &stop, &mut |step| {
+            if step.done == 1 {
+                asked.set(Some(Instant::now()));
+            }
+        });
+        let mut expected = report(1, 0, 0);
+        expected.interrupted = true;
+        assert_eq!(result.unwrap(), expected);
+        assert!(start.elapsed() < Duration::from_secs(5));
+        assert_eq!(env.last_uid(), Some(1));
+        assert_eq!(env.files(), downloaded([1]));
+    }
+}
+
+#[test]
+fn accesso_non_possibile_per_ora() {
+    let server = deliveries([1]);
+    let env = Env::new(&server);
+    let try_with = |answer: &str| {
+        server.state().login_answer = Some(answer.into());
+        let error = env.try_fetch().unwrap_err();
+        says_nothing(&error, &env);
+        error
+    };
+    for answer in [
+        "TAG NO [UNAVAILABLE] SERVER-DICE no\r\n",
+        "TAG NO [alert] SERVER-DICE no\r\n",
+        "TAG NO [LIMIT] SERVER-DICE no\r\n",
+        "* BYE SERVER-DICE no\r\n",
+    ] {
+        let error = try_with(answer);
+        assert!(
+            matches!(error, PecError::Unavailable),
+            "{answer}: {error:?}"
+        );
+    }
+    for answer in [
+        "TAG NO SERVER-DICE no\r\n",
+        "TAG NO [AUTHENTICATIONFAILED] SERVER-DICE no\r\n",
+        "* BYE SERVER-DICE no\r\nTAG NO SERVER-DICE no\r\n",
+    ] {
+        let error = try_with(answer);
+        assert!(matches!(error, PecError::Login), "{answer}: {error:?}");
+    }
+    let error = try_with("");
+    assert!(matches!(error, PecError::Connection), "{error:?}");
+}
+
+/// The files would be out of the work folder, where no scan sees them.
+#[cfg(unix)]
+#[test]
+fn una_cartella_pec_che_e_un_collegamento() {
+    use std::os::unix::fs::symlink;
+
+    let server = deliveries([1]);
+    for inner in [false, true] {
+        let env = Env::new(&server);
+        let outside = env.dir.path().join("fuori");
+        fs::create_dir_all(outside.join("Casella")).unwrap();
+        // Not to be tidied up either.
+        fs::write(outside.join("Casella/.invoice-1-1.tmp"), b"x").unwrap();
+        let link = match inner {
+            true => {
+                fs::create_dir(env.root().join("PEC")).unwrap();
+                env.root().join("PEC/Casella")
+            }
+            false => env.root().join("PEC"),
+        };
+        symlink(outside.join(if inner { "Casella" } else { "" }), &link).unwrap();
+        let before = files_in(&outside);
+        let error = env.try_fetch().unwrap_err();
+        assert!(matches!(error, PecError::DownloadFolder), "{error:?}");
+        assert_eq!(files_in(&outside), before);
+        assert_eq!(env.progress(), None);
+
+        fs::remove_file(link).unwrap();
+        assert_eq!(env.fetch(), report(1, 0, 0));
+        assert_eq!(env.files(), downloaded([1]));
+    }
+    // A file in its place.
+    let env = Env::new(&server);
+    fs::write(env.root().join("PEC"), b"").unwrap();
+    let error = env.try_fetch().unwrap_err();
+    assert!(matches!(error, PecError::DownloadFolder), "{error:?}");
+}
+
+#[test]
+fn i_resti_di_uno_scaricamento_caduto_si_tolgono() {
+    let server = deliveries([1]);
+    let env = Env::new(&server);
+    let folder = env.root().join("PEC/Casella");
+    fs::create_dir_all(&folder).unwrap();
+    fs::write(folder.join(".invoice-123-4.tmp"), b"<Fatt").unwrap();
+    for name in [".invoice-mio.tmp", "appunti.tmp", ".invoice-1-2.xml"] {
+        fs::write(folder.join(name), b"x").unwrap();
+    }
+    assert_eq!(env.fetch(), report(1, 0, 0));
+    let mut expected = downloaded([1]);
+    for name in [".invoice-mio.tmp", "appunti.tmp", ".invoice-1-2.xml"] {
+        expected.push(format!("PEC/Casella/{name}"));
+    }
+    expected.sort();
+    assert_eq!(env.files(), expected);
 }
 
 /// Neither the user, nor the server, nor what it has said.

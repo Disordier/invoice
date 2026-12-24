@@ -14,11 +14,11 @@ use std::time::{Duration, Instant};
 use base64::Engine;
 use base64::alphabet::IMAP_MUTF7;
 use base64::engine::general_purpose::{GeneralPurpose, NO_PAD};
-use zeroize::Zeroizing;
+use zeroize::{Zeroize, Zeroizing};
 
 use super::connection::{Limits, Stream};
 use super::response::{Response, Status, announced, parse};
-use super::{Password, PecError, sdi};
+use super::{Halt, Password, PecError, sdi};
 
 /// The most that a server can answer to a command, messages apart.
 const MAX_ANSWER: u64 = 16 * 1024 * 1024;
@@ -30,6 +30,8 @@ const PIECE: u64 = 64 * 1024;
 const READS: u32 = 5;
 /// How much is kept of the end of what was received.
 const TAIL: usize = 4096;
+/// How often, while waiting, it is asked whether to stop.
+const SLICE: Duration = Duration::from_secs(1);
 
 /// An open folder.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -50,11 +52,14 @@ pub(super) struct Head {
 #[derive(Debug, PartialEq, Eq)]
 pub(super) enum Body {
     Message(Vec<u8>),
-    /// It is no longer there.
-    Gone,
+    /// The server has said that all is well, without giving it: it is no longer
+    /// there, or the server is wrong.
+    Missing,
+    /// The server has said no.
+    Refused,
     /// The server has answered in a way that does not let the message be read,
-    /// or it is too large. The connection cannot be used any more.
-    Unusable,
+    /// or it is too large.
+    Unreadable,
 }
 
 /// Why there is no answer to a command.
@@ -64,13 +69,16 @@ enum Failure {
     Lost,
     /// The server says more than it should.
     TooMuch,
+    /// It was asked to stop.
+    Stopped,
 }
 
-impl From<Failure> for PecError {
-    fn from(failure: Failure) -> PecError {
+impl From<Failure> for Halt {
+    fn from(failure: Failure) -> Halt {
         match failure {
-            Failure::Lost => PecError::Connection,
-            Failure::TooMuch => PecError::Protocol,
+            Failure::Lost => PecError::Connection.into(),
+            Failure::TooMuch => PecError::Protocol.into(),
+            Failure::Stopped => Halt::Stopped,
         }
     }
 }
@@ -78,6 +86,8 @@ impl From<Failure> for PecError {
 /// How a command ended.
 struct Ending {
     status: Status,
+    /// The refusal is only for now.
+    temporary: bool,
     /// Something in the answer could not be understood.
     garbled: bool,
 }
@@ -95,9 +105,14 @@ impl From<&str> for Part<'_> {
     }
 }
 
-pub(super) struct Client<S> {
+pub(super) struct Client<'a, S> {
     stream: S,
     limits: Limits,
+    /// Asked also while waiting for the server.
+    stop: &'a dyn Fn() -> bool,
+    /// Whether another command can be sent: not after an answer that was not
+    /// read to its end, or not understood.
+    usable: bool,
     /// What was received; up to `read` it has been dealt with.
     received: Vec<u8>,
     read: usize,
@@ -110,17 +125,20 @@ pub(super) struct Client<S> {
     tail: Vec<u8>,
 }
 
-impl<S: Stream> Client<S> {
+impl<'a, S: Stream> Client<'a, S> {
     /// Waits for the greeting of the server and logs in.
     pub(super) fn log_in(
         stream: S,
         limits: Limits,
         user: &str,
         password: &Password,
-    ) -> Result<Client<S>, PecError> {
+        stop: &'a dyn Fn() -> bool,
+    ) -> Result<Client<'a, S>, Halt> {
         let mut client = Client {
             stream,
             limits,
+            stop,
+            usable: true,
             received: Vec::new(),
             read: 0,
             command: 0,
@@ -132,22 +150,35 @@ impl<S: Stream> Client<S> {
         match parse(&client.received[greeting]) {
             Some(Response::Status { status, .. }) => match status {
                 Status::Ok => {}
-                Status::Bye => return Err(PecError::Connection),
-                _ => return Err(PecError::Protocol),
+                Status::Bye => return Err(PecError::Unavailable.into()),
+                _ => return Err(PecError::Protocol.into()),
             },
-            _ => return Err(PecError::Protocol),
+            _ => return Err(PecError::Protocol.into()),
         }
         let user = argument(user).ok_or(PecError::Login)?;
         let password = argument(password.expose()).ok_or(PecError::Login)?;
         let command = ["LOGIN ".into(), user, " ".into(), password];
-        match client.run(&command, MAX_ANSWER, &mut |_| {})?.status {
-            Status::Ok => Ok(client),
-            _ => Err(PecError::Login),
+        let mut bye = false;
+        let ending = client.run(&command, MAX_ANSWER, &mut |response| {
+            if let Response::Status { status, .. } = response {
+                bye |= status == Status::Bye;
+            }
+        });
+        match ending {
+            // It has closed without judging the password.
+            Err(Failure::Lost) if bye => Err(PecError::Unavailable.into()),
+            Err(failure) => Err(failure.into()),
+            Ok(ending) => match ending.status {
+                Status::Ok => Ok(client),
+                Status::No if ending.temporary => Err(PecError::Unavailable.into()),
+                Status::No => Err(PecError::Login.into()),
+                _ => Err(PecError::Protocol.into()),
+            },
         }
     }
 
     /// Opens a folder for reading only.
-    pub(super) fn examine(&mut self, folder: &str) -> Result<Folder, PecError> {
+    pub(super) fn examine(&mut self, folder: &str) -> Result<Folder, Halt> {
         let folder = encoded_folder(folder);
         let command = [
             "EXAMINE ".into(),
@@ -164,20 +195,26 @@ impl<S: Stream> Client<S> {
         })?;
         match ending.status {
             Status::Ok => {}
-            Status::No => return Err(PecError::Folder),
-            _ => return Err(PecError::Protocol),
+            Status::No if ending.temporary => return Err(PecError::Unavailable.into()),
+            Status::No => return Err(PecError::Folder.into()),
+            _ => return Err(PecError::Protocol.into()),
         }
         match (messages, uid_validity) {
             (Some(messages), Some(uid_validity)) => Ok(Folder {
                 messages,
                 uid_validity,
             }),
-            _ => Err(PecError::Protocol),
+            _ => Err(PecError::Protocol.into()),
         }
     }
 
+    /// Whether another command can be sent.
+    pub(super) fn is_usable(&self) -> bool {
+        self.usable
+    }
+
     /// The UIDs greater than `last`, in ascending order.
-    pub(super) fn uids_after(&mut self, last: u32) -> Result<Vec<u32>, PecError> {
+    pub(super) fn uids_after(&mut self, last: u32) -> Result<Vec<u32>, Halt> {
         let Some(first) = last.checked_add(1) else {
             return Ok(Vec::new());
         };
@@ -188,7 +225,9 @@ impl<S: Stream> Client<S> {
                 uids.extend(found);
             }
         })?;
-        complete(&ending)?;
+        if !ending.is_complete() {
+            return Err(PecError::Protocol.into());
+        }
         // `n:*` always holds the last message, also when it comes before `n`.
         uids.retain(|&uid| uid >= first);
         uids.sort_unstable();
@@ -196,9 +235,10 @@ impl<S: Stream> Client<S> {
         Ok(uids)
     }
 
-    /// Looks at some messages without downloading them; those that are no longer
-    /// there are missing.
-    pub(super) fn heads(&mut self, uids: &[u32]) -> Result<BTreeMap<u32, Head>, PecError> {
+    /// Looks at some messages without downloading them; those of which the server
+    /// says nothing are missing. `None` if it refuses, or does not answer in full
+    /// and clearly: one of the messages may be the cause.
+    pub(super) fn heads(&mut self, uids: &[u32]) -> Result<Option<BTreeMap<u32, Head>>, Halt> {
         let set: Vec<String> = uids.iter().map(u32::to_string).collect();
         let command = format!(
             "UID FETCH {} (UID RFC822.SIZE BODY.PEEK[HEADER.FIELDS ({})])",
@@ -217,20 +257,26 @@ impl<S: Stream> Client<S> {
                 let envelope = fetch.header.map(|header| sdi::is_envelope(&header));
                 head.1 = envelope.or(head.1);
             }
-        })?;
-        complete(&ending)?;
-        found
-            .into_iter()
-            .map(|(uid, head)| match head {
-                (Some(size), Some(envelope)) => Ok((uid, Head { size, envelope })),
-                // Not to be taken for a message that is of no interest.
-                _ => Err(PecError::Protocol),
-            })
-            .collect()
+        });
+        match ending {
+            Err(Failure::Lost) if self.has_ended() => return Ok(None),
+            Err(Failure::TooMuch) => return Ok(None),
+            Err(failure) => return Err(failure.into()),
+            Ok(ending) if !ending.is_complete() => return Ok(None),
+            Ok(_) => {}
+        }
+        let heads = found.into_iter().map(|(uid, (size, envelope))| {
+            let head = Head {
+                size: size?,
+                envelope: envelope?,
+            };
+            Some((uid, head))
+        });
+        Ok(heads.collect())
     }
 
     /// Downloads a message, leaving it as it is on the server.
-    pub(super) fn body(&mut self, uid: u32) -> Result<Body, PecError> {
+    pub(super) fn body(&mut self, uid: u32) -> Result<Body, Halt> {
         let command = format!("UID FETCH {uid} (UID BODY.PEEK[])");
         let most = self.limits.message.saturating_add(AROUND_MESSAGE);
         let mut body = None;
@@ -244,22 +290,26 @@ impl<S: Stream> Client<S> {
         });
         match ending {
             // The wait was for the rest of a literal shorter than announced.
-            Err(Failure::Lost) if self.has_ended() => Ok(Body::Unusable),
-            Err(Failure::Lost) => Err(PecError::Connection),
-            Err(Failure::TooMuch) => Ok(Body::Unusable),
-            // It may be so only for now: the message is not given up.
-            Ok(ending) if ending.status != Status::Ok => Err(PecError::Protocol),
+            Err(Failure::Lost) if self.has_ended() => Ok(Body::Unreadable),
+            Err(Failure::TooMuch) => Ok(Body::Unreadable),
+            Err(failure) => Err(failure.into()),
+            Ok(ending) if ending.status != Status::Ok => Ok(Body::Refused),
             Ok(ending) => Ok(match body {
                 Some(message) => Body::Message(message),
-                None if ending.garbled => Body::Unusable,
-                None => Body::Gone,
+                None if ending.garbled => Body::Unreadable,
+                None => Body::Missing,
             }),
         }
     }
 
     /// Takes leave of the server, without waiting for long.
     pub(super) fn log_out(mut self) {
+        if !self.usable {
+            return;
+        }
         self.limits.read = self.limits.read.min(Duration::from_secs(5));
+        // It may be because of it that the download ends.
+        self.stop = &|| false;
         let _ = self.run(&["LOGOUT".into()], AROUND_MESSAGE, &mut |_| {});
     }
 
@@ -271,13 +321,36 @@ impl<S: Stream> Client<S> {
         most: u64,
         on: &mut dyn FnMut(Response),
     ) -> Result<Ending, Failure> {
+        let ending = self.exchange(command, most, on);
+        // What was not understood may be the rest of a literal longer than
+        // announced.
+        self.usable = matches!(&ending, Ok(ending) if !ending.garbled);
+        ending
+    }
+
+    fn exchange(
+        &mut self,
+        command: &[Part],
+        most: u64,
+        on: &mut dyn FnMut(Response),
+    ) -> Result<Ending, Failure> {
         self.command += 1;
         self.since = Instant::now();
         self.arrived = 0;
         self.tail.clear();
         let mut garbled = false;
 
-        let mut line = Zeroizing::new(self.tag());
+        let tag = self.tag();
+        let texts = command.iter().map(|part| match part {
+            Part::Text(text) => text.len(),
+            Part::Literal(_) => 0,
+        });
+        // With a space, and a line end or the length of a literal. The password
+        // can be in it, and growing would leave copies of it behind.
+        let length = tag.len() + texts.sum::<usize>() + 32;
+        let mut line = Zeroizing::new(String::with_capacity(length));
+        let capacity = line.capacity();
+        line.push_str(&tag);
         line.push(' ');
         for part in command {
             match part {
@@ -285,20 +358,21 @@ impl<S: Stream> Client<S> {
                 Part::Literal(bytes) => {
                     line.push_str(&format!("{{{}}}\r\n", bytes.len()));
                     self.send(line.as_bytes())?;
-                    line.clear();
-                    let refused = self.wait(most, true, &mut garbled, on)?;
-                    if let Some(status) = refused {
-                        return Ok(Ending { status, garbled });
+                    line.zeroize();
+                    if let Some(ending) = self.wait(most, true, &mut garbled, on)? {
+                        return Ok(ending);
                     }
                     self.send(bytes)?;
                 }
             }
         }
         line.push_str("\r\n");
+        debug_assert!(line.capacity() == capacity);
         self.send(line.as_bytes())?;
+        line.zeroize();
         loop {
-            if let Some(status) = self.wait(most, false, &mut garbled, on)? {
-                return Ok(Ending { status, garbled });
+            if let Some(ending) = self.wait(most, false, &mut garbled, on)? {
+                return Ok(ending);
             }
         }
     }
@@ -311,14 +385,18 @@ impl<S: Stream> Client<S> {
         literal: bool,
         garbled: &mut bool,
         on: &mut dyn FnMut(Response),
-    ) -> Result<Option<Status>, Failure> {
+    ) -> Result<Option<Ending>, Failure> {
         let own = self.tag();
         loop {
             let response = self.response(most)?;
             match parse(&self.received[response]) {
                 Some(Response::Continue) if literal => return Ok(None),
-                Some(Response::Done { tag, status }) if tag == own.as_bytes() => {
-                    return Ok(Some(status));
+                Some(Response::Done { tag, status, code }) if tag == own.as_bytes() => {
+                    return Ok(Some(Ending {
+                        status,
+                        temporary: code.is_some_and(is_temporary),
+                        garbled: *garbled,
+                    }));
                 }
                 None | Some(Response::Continue | Response::Done { .. }) => *garbled = true,
                 Some(response) => on(response),
@@ -383,16 +461,25 @@ impl<S: Stream> Client<S> {
         }
         let read = self.limits.read;
         let pieces = u32::try_from(self.arrived / PIECE).unwrap_or(u32::MAX);
-        let whole = read.saturating_mul(pieces.saturating_add(READS));
+        let whole = read
+            .saturating_mul(pieces.saturating_add(READS))
+            .min(self.limits.message_time);
         let end = (Instant::now() + read).min(self.since + whole);
-        self.stream.set_deadline(end);
         let mut buffer = [0; 16 * 1024];
         let count = loop {
+            if (self.stop)() {
+                return Err(Failure::Stopped);
+            }
+            self.stream.set_deadline(end.min(Instant::now() + SLICE));
             match self.stream.read(&mut buffer) {
                 Ok(0) => return Err(Failure::Lost),
                 Ok(count) => break count,
-                Err(error) if error.kind() == ErrorKind::Interrupted => {}
-                Err(_) => return Err(Failure::Lost),
+                Err(error) => match error.kind() {
+                    ErrorKind::Interrupted => {}
+                    // The first on Unix, the second on Windows.
+                    ErrorKind::WouldBlock | ErrorKind::TimedOut if Instant::now() < end => {}
+                    _ => return Err(Failure::Lost),
+                },
             }
         };
         let bytes = &buffer[..count];
@@ -418,12 +505,19 @@ impl<S: Stream> Client<S> {
     }
 }
 
-/// Fails unless the server has done what it was asked and it was understood.
-fn complete(ending: &Ending) -> Result<(), PecError> {
-    if ending.status != Status::Ok || ending.garbled {
-        return Err(PecError::Protocol);
+impl Ending {
+    /// Whether the server has done what it was asked and it was understood.
+    fn is_complete(&self) -> bool {
+        self.status == Status::Ok && !self.garbled
     }
-    Ok(())
+}
+
+/// Whether a response code (RFC 3501 and 5530) says that the same request may be
+/// granted later.
+fn is_temporary(code: &[u8]) -> bool {
+    ["UNAVAILABLE", "ALERT", "INUSE", "LIMIT", "SERVERBUG"]
+        .iter()
+        .any(|known| code.eq_ignore_ascii_case(known.as_bytes()))
 }
 
 /// A string as the argument of a command. `None` if IMAP has no way to say it.
@@ -515,7 +609,7 @@ mod tests {
         fn set_deadline(&mut self, _: Instant) {}
     }
 
-    fn client(input: &str, step: usize) -> Client<Script> {
+    fn client(input: &str, step: usize) -> Client<'static, Script> {
         Client {
             stream: Script {
                 input: Cursor::new(input.into()),
@@ -527,6 +621,8 @@ mod tests {
                 message: 1000,
                 ..Limits::default()
             },
+            stop: &|| false,
+            usable: true,
             received: Vec::new(),
             read: 0,
             command: 0,
@@ -554,7 +650,7 @@ mod tests {
         for step in [1, 7, 10_000] {
             let mut client = client(text, step);
             assert_eq!(client.uids_after(2).unwrap(), [3, 5, 9]);
-            let heads = client.heads(&[3, 5, 9]).unwrap();
+            let heads = client.heads(&[3, 5, 9]).unwrap().unwrap();
             let head = |size, envelope| Head { size, envelope };
             assert_eq!(
                 Vec::from_iter(heads),
@@ -562,8 +658,9 @@ mod tests {
             );
             let body = b"a\r\nA0003 OK {5}\r\n\r\n".to_vec();
             assert_eq!(client.body(3).unwrap(), Body::Message(body));
-            assert_eq!(client.body(5).unwrap(), Body::Gone);
-            assert!(matches!(client.body(9), Err(PecError::Protocol)));
+            assert_eq!(client.body(5).unwrap(), Body::Missing);
+            assert_eq!(client.body(9).unwrap(), Body::Refused);
+            assert!(client.is_usable());
         }
     }
 
@@ -574,19 +671,22 @@ mod tests {
             let text = format!(
                 "* 1 FETCH (UID 1 BODY[] {{{announced}}}\r\n0123456789)\r\nA0001 OK fatto\r\n"
             );
-            assert_eq!(client(&text, 100).body(1).unwrap(), Body::Unusable);
+            assert_eq!(client(&text, 100).body(1).unwrap(), Body::Unreadable);
         }
         // The connection has fallen before the end.
         for text in ["* 1 FETCH (UID 1 BODY[] {30}\r\n01234", "", "* BYE\r\n"] {
             let error = client(text, 100).body(1).unwrap_err();
-            assert!(matches!(error, PecError::Connection), "{error:?}");
+            assert!(
+                matches!(error, Halt::Failed(PecError::Connection)),
+                "{error:?}"
+            );
         }
         // Too large; the rest is not read.
         let text = "* 1 FETCH (UID 1 BODY[] {99999999}\r\n0123456789";
-        assert_eq!(client(text, 100).body(1).unwrap(), Body::Unusable);
+        assert_eq!(client(text, 100).body(1).unwrap(), Body::Unreadable);
         // Longer than announced.
         let text = "* 1 FETCH (UID 1 BODY[] {3}\r\n0123\r\nabc OK\r\n)\r\nA0001 OK fatto\r\n";
-        assert_eq!(client(text, 100).body(1).unwrap(), Body::Unusable);
+        assert_eq!(client(text, 100).body(1).unwrap(), Body::Unreadable);
     }
 
     #[test]
@@ -594,21 +694,30 @@ mod tests {
         let mut client = client("* OK ancora qui\r\n", 100_000);
         client.stream.endless = true;
         let error = client.uids_after(0).unwrap_err();
-        assert!(matches!(error, PecError::Protocol), "{error:?}");
+        assert!(
+            matches!(error, Halt::Failed(PecError::Protocol)),
+            "{error:?}"
+        );
         client.limits.read = Duration::ZERO;
         client.stream.input = Cursor::new(b"senza fine ".to_vec());
-        assert!(client.heads(&[1]).is_err());
+        assert_eq!(client.heads(&[1]).unwrap(), None);
+        assert!(!client.is_usable());
         assert!(client.received.len() as u64 <= MAX_ANSWER + 16 * 1024);
     }
 
     #[test]
     fn what_is_missing_is_an_error() {
-        let protocol = |error: PecError| assert!(matches!(error, PecError::Protocol), "{error:?}");
+        let protocol = |error: Halt| {
+            assert!(
+                matches!(error, Halt::Failed(PecError::Protocol)),
+                "{error:?}"
+            )
+        };
         protocol(client("A0001 BAD boh\r\n", 100).uids_after(0).unwrap_err());
         let text = "* ESEARCH (TAG \"A0001\") UID ALL 1:3\r\nA0001 OK fatto\r\n";
         protocol(client(text, 100).uids_after(0).unwrap_err());
         let text = "* 1 FETCH (UID 1 RFC822.SIZE 3)\r\nA0001 OK fatto\r\n";
-        protocol(client(text, 100).heads(&[1]).unwrap_err());
+        assert_eq!(client(text, 100).heads(&[1]).unwrap(), None);
         let text = "* 1 EXISTS\r\nA0001 OK [READ-ONLY] fatto\r\n";
         protocol(client(text, 100).examine("INBOX").unwrap_err());
         // Nothing is asked after the last UID there can be.
@@ -620,7 +729,7 @@ mod tests {
         let log_in = |input: &str, password: &str| {
             let stream = client(input, 100).stream;
             let password = Password::new(password.into());
-            Client::log_in(stream, Limits::default(), "io", &password)
+            Client::log_in(stream, Limits::default(), "io", &password, &|| false)
         };
         let ready = "* OK pronto\r\n+ vai\r\nA0001 OK fatto\r\n";
         let client = log_in(ready, "a \"b\\ è").unwrap();
@@ -630,15 +739,21 @@ mod tests {
         );
         // Refused before it was sent.
         let refused = "* OK pronto\r\nA0001 NO no\r\n";
-        assert!(matches!(log_in(refused, "\""), Err(PecError::Login)));
-        assert!(matches!(log_in(ready, "a\0"), Err(PecError::Login)));
+        assert!(matches!(
+            log_in(refused, "\""),
+            Err(Halt::Failed(PecError::Login))
+        ));
+        assert!(matches!(
+            log_in(ready, "a\0"),
+            Err(Halt::Failed(PecError::Login))
+        ));
         assert!(matches!(
             log_in("* BYE\r\n", "a"),
-            Err(PecError::Connection)
+            Err(Halt::Failed(PecError::Unavailable))
         ));
         assert!(matches!(
             log_in("* PREAUTH ciao\r\n", "a"),
-            Err(PecError::Protocol)
+            Err(Halt::Failed(PecError::Protocol))
         ));
     }
 

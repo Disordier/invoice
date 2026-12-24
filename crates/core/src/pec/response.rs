@@ -21,6 +21,8 @@ pub(super) enum Response<'a> {
     Done {
         tag: &'a [u8],
         status: Status,
+        /// The first word of the response code, as `UNAVAILABLE`.
+        code: Option<&'a [u8]>,
     },
     /// About no command, with the UIDVALIDITY if it is there.
     Status {
@@ -63,7 +65,12 @@ pub(super) fn parse(response: &[u8]) -> Option<Response<'_>> {
         status @ (Status::Ok | Status::No | Status::Bad) => status,
         Status::Bye | Status::PreAuth => return None,
     };
-    Some(Response::Done { tag, status })
+    let code = input.skip(b" [").then(|| {
+        let ends = |byte: &u8| matches!(byte, b' ' | b']');
+        let end = input.0.iter().position(ends).unwrap_or(input.0.len());
+        &input.0[..end]
+    });
+    Some(Response::Done { tag, status, code })
 }
 
 /// The number of bytes that follow a line, if it announces a literal.
@@ -288,10 +295,24 @@ mod tests {
 
     #[test]
     fn the_statuses() {
-        let done = |status| Some(Response::Done { tag: b"A1", status });
-        assert_eq!(parse(b"A1 OK [READ-ONLY] aperta\r\n"), done(Status::Ok));
-        assert_eq!(parse(b"A1 no\r\n"), done(Status::No));
-        assert_eq!(parse(b"A1 BAD \xff\r\n"), done(Status::Bad));
+        let done = |status, code| {
+            Some(Response::Done {
+                tag: b"A1",
+                status,
+                code,
+            })
+        };
+        assert_eq!(
+            parse(b"A1 OK [READ-ONLY] aperta\r\n"),
+            done(Status::Ok, Some(b"READ-ONLY"))
+        );
+        assert_eq!(
+            parse(b"A1 NO [BADCHARSET (x)] no\r\n"),
+            done(Status::No, Some(b"BADCHARSET"))
+        );
+        assert_eq!(parse(b"A1 no [\r\n"), done(Status::No, Some(b"")));
+        assert_eq!(parse(b"A1 no\r\n"), done(Status::No, None));
+        assert_eq!(parse(b"A1 BAD \xff\r\n"), done(Status::Bad, None));
         assert_eq!(parse(b"+ avanti\r\n"), Some(Response::Continue));
         assert_eq!(parse(b"+\r\n"), Some(Response::Continue));
         let status = |status, uid_validity| {

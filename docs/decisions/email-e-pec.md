@@ -186,7 +186,9 @@ il resto.
 ### Come si comporta
 
 - Tempi: 20 s per collegarsi, ricerca del nome e TLS compresi; 60 s per ogni lettura. Un comando dura al più cinque
-  volte tanto, più 60 s ogni 64 KB ricevuti: anche un server che manda un byte alla volta viene lasciato.
+  volte tanto, più 60 s ogni 64 KB ricevuti, e mai più di 10 minuti: anche un server che manda un byte alla volta viene
+  lasciato, con un errore di connessione. Chi interrompe non aspetta: lo si chiede ogni secondo anche mentre arriva un
+  messaggio (non durante il collegamento, al più 20 s).
 - Memoria: 16 MB di risposte per comando; per un messaggio 100 MB più 1 MB. Un letterale oltre il limite non si legge.
 - Utente, password e cartella vanno tra virgolette se sono in ASCII stampabile senza `"` e `\`, altrimenti come
   letterale. Un carattere NUL non si può mandare: accesso rifiutato. Il nome della cartella si scrive come si legge, e
@@ -197,8 +199,15 @@ il resto.
 - Un letterale più lungo di quanto il server manda si riconosce quando l'attesa finisce e l'ultima riga ricevuta è la
   conclusione del comando: il messaggio si salta. Senza quella riga è una caduta della connessione, e il messaggio si
   riprende la volta dopo.
-- Un messaggio non più presente si ignora. Se il server rifiuta (`NO`) di dare un messaggio lo scaricamento si ferma con
-  un errore e riprende da lì: saltarlo vorrebbe dire perdere una fattura per un guasto passeggero.
+- Se il server rifiuta (`NO` o `BAD`) un messaggio, si riprova una volta con una nuova connessione, controllando che
+  `UIDVALIDITY` sia la stessa; al secondo rifiuto il messaggio conta tra i saltati e si va avanti, altrimenti bloccherebbe
+  per sempre tutti i seguenti. Se è rifiutata la domanda su un blocco, la si ripete messaggio per messaggio. Con
+  «Riscarica tutto» i messaggi saltati si chiedono di nuovo. Una connessione caduta o un'attesa scaduta fermano invece lo
+  scaricamento, che riprende da quel messaggio.
+- Un `OK` senza il messaggio chiesto, o senza dire di quale messaggio parla, conta tra i saltati. Può essere un messaggio
+  tolto nel frattempo, ma l'utente lo deve sapere.
+- Un `NO` a `LOGIN` vuol dire password sbagliata, salvo i codici `UNAVAILABLE`, `ALERT`, `INUSE`, `LIMIT` e `SERVERBUG`:
+  con quelli, o se il server chiude con `BYE` senza rispondere, è «non disponibile in questo momento».
 
 Il client in chiaro serve alle prove, con un server finto (`crates/core/tests/common/imap_server.rs`, da includere per
 percorso anche negli altri crate). Sta in `pec::testing`, dietro la funzionalità `testing` di `invoice-core`, da accendere
@@ -221,12 +230,15 @@ aperte).
 - Non c'è un'opzione per accettare un certificato non valido, né per collegarsi senza TLS.
 - TLS 1.2 e 1.3. Un server che offre solo versioni o cifrari più vecchi non si raggiunge (errore di connessione).
 - Crittografia: `aws-lc-rs` 1.20.0, quella predefinita di `rustls`. `ring` è stata scartata perché `rustls` la segna come
-  superata dalla 0.23.48. Si compila con il solo compilatore C, che serve già per SQLite: niente librerie di sistema.
+  superata dalla 0.23.48. Nessuna libreria di sistema. Per compilarla serve un compilatore C, come già per SQLite; su
+  Windows x86-64 si usano gli oggetti NASM già pronti (funzionalità `prebuilt-nasm`, accesa da `rustls`), su Windows ARM
+  serve `clang-cl`. **Su Windows e macOS non è stata ancora compilata**: prima di un rilascio va fatta una compilazione
+  sui tre sistemi.
 - Per le prove, `rcgen` 0.14.12 (MIT o Apache-2.0) crea i certificati; è solo una dipendenza di sviluppo.
 
-**Log.** `rustls-platform-verifier` scrive con la libreria `log` gli errori di verifica, e il testo può contenere il nome
-del server. Oggi nessuno raccoglie quei messaggi. Chi aggiungerà un raccoglitore basato su `log` deve escludere
-`rustls_platform_verifier`. La funzionalità `logging` di `rustls` è spenta.
+**Log.** `rustls-platform-verifier` scrive con la libreria `log` gli errori di verifica, e il testo può contenere il
+nome del server (succede su Windows). Oggi nessuno raccoglie quei messaggi. Chi aggiungerà un raccoglitore basato su
+`log` deve escludere `rustls_platform_verifier`. La funzionalità `logging` di `rustls` è spenta.
 
 ## Riconoscimento
 
@@ -245,5 +257,9 @@ Deciso il 2026-12-24. Riguarda `crates/core/src/pec/mod.rs` e `sdi.rs`.
 5. Una fattura già nell'indice, o già incontrata in questo scaricamento, non si riscrive. Lo stesso se il file è già in
    `PEC/<casella>/` ma non ancora nell'indice, come dopo un'interruzione del programma. I metadati si scrivono solo
    insieme alla loro fattura, subito prima.
-6. Il progresso si salva dopo ogni busta, quando i file sono sul disco (`fsync`); per i messaggi saltati, a gruppi. Se
+6. Un file ha il suo nome solo quando è intero e sul disco: prima si chiama `.invoice-<numeri>.tmp`, che la scansione non
+   legge. I resti di uno scaricamento caduto si tolgono all'inizio del successivo della stessa casella.
+7. `PEC` e `PEC/<casella>` devono essere cartelle vere: con un collegamento (o una giunzione di Windows) i file
+   finirebbero fuori dalla cartella di lavoro, dove la scansione non li vede. In quel caso è un errore e non si scarica.
+8. Il progresso si salva dopo ogni busta, quando i file sono sul disco (`fsync`); per gli altri messaggi, a gruppi. Se
    intanto la casella è stata tolta o ha cambiato server, utente o cartella non si salva e lo scaricamento si interrompe.
