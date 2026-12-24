@@ -4,6 +4,8 @@
 use std::io::{Cursor, Write};
 use std::time::{Duration, Instant};
 
+use base64::Engine;
+use base64::engine::general_purpose::STANDARD;
 use cfb::{CompoundFile, Version};
 use invoice_core::{
     EmailError, EmailFile, email_files, eml_files, msg_files, msg_files_within, safe_file_name,
@@ -23,6 +25,8 @@ enum Attachment {
     File(Vec<(&'static str, Vec<u8>)>, Vec<u8>),
     /// A message embedded in the message.
     Message(Vec<Attachment>),
+    /// An embedded message that has a name.
+    NamedMessage(&'static str, Vec<Attachment>),
 }
 
 fn utf16(text: &str) -> Vec<u8> {
@@ -51,6 +55,12 @@ fn fill(out: &mut CompoundFile<Cursor<Vec<u8>>>, storage: &str, attachments: &[A
                     put(out, &format!("{at}/__substg1.0_{tag}"), name);
                 }
                 put(out, &format!("{at}/{DATA}"), bytes);
+            }
+            Attachment::NamedMessage(name, inner) => {
+                put(out, &format!("{at}/__substg1.0_{LONG_NAME}"), &utf16(name));
+                let at = format!("{at}/{EMBEDDED}");
+                out.create_storage(&at).unwrap();
+                fill(out, &at, inner);
             }
             Attachment::Message(inner) => {
                 let at = format!("{at}/{EMBEDDED}");
@@ -223,6 +233,103 @@ fn postacert_in_msg() {
         names_and_pec(&files),
         [("IT01234567890_00002.xml", false), ("b.xml", false)]
     );
+}
+
+#[test]
+fn messaggio_incorporato_di_nome_postacert() {
+    let files = read(&msg(&[
+        Attachment::NamedMessage("postacert.eml", vec![file("dentro.xml", INVOICE)]),
+        file("fuori.xml", RECEIPT),
+    ]));
+    assert_eq!(
+        names_and_pec(&files),
+        [("dentro.xml", true), ("fuori.xml", false)]
+    );
+}
+
+/// [`eml_around`] for bytes that have to be encoded.
+fn eml_encoded(boundary: &str, name: &str, content: &[u8]) -> String {
+    eml_around(boundary, name, &STANDARD.encode(content)).replace(
+        "application/octet-stream\r\n",
+        "application/octet-stream\r\nContent-Transfer-Encoding: base64\r\n",
+    )
+}
+
+#[test]
+fn msg_allegato_a_eml() {
+    let inner = msg(&[file("a.xml", INVOICE)]);
+    let text = eml_encoded("b", "Inoltro.MSG", &inner);
+    let files = eml_files(text.as_bytes()).unwrap();
+    assert_eq!(names_and_pec(&files), [("a.xml", false)]);
+    assert_eq!(files[0].bytes, INVOICE);
+
+    // Inside a PEC envelope it comes from the PEC.
+    let envelope = eml_encoded("c", "postacert.eml", text.as_bytes()).replace(
+        "MIME-Version",
+        "X-Trasporto: posta-certificata\r\nMIME-Version",
+    );
+    let files = eml_files(envelope.as_bytes()).unwrap();
+    assert_eq!(names_and_pec(&files), [("a.xml", true)]);
+}
+
+#[test]
+fn msg_allegato_come_file_a_msg() {
+    let inner = msg(&[file("a.xml", INVOICE)]);
+    let outer = msg(&[file("inoltro.msg", &inner), file("b.xml", b"<b/>")]);
+    assert_eq!(
+        names_and_pec(&read(&outer)),
+        [("a.xml", false), ("b.xml", false)]
+    );
+    let envelope = msg(&[file(
+        "postacert.eml",
+        eml_encoded("b", "i.msg", &inner).as_bytes(),
+    )]);
+    assert_eq!(names_and_pec(&read(&envelope)), [("a.xml", true)]);
+
+    // What is not a compound file, or cannot be read, hides nothing.
+    let outer = msg(&[
+        file("testo.msg", b"testo"),
+        file("rotto.msg", &inner[..600]),
+        file("b.xml", b"<b/>"),
+    ]);
+    assert_eq!(names_and_pec(&read(&outer)), [("b.xml", false)]);
+}
+
+/// `levels` messages one inside the other, `.msg` and `.eml` in turn, each
+/// attached as a file; `msg_inside` says which the innermost is.
+fn alternating(levels: usize, msg_inside: bool) -> Vec<u8> {
+    let mut is_msg = msg_inside;
+    let mut bytes = if is_msg {
+        msg(&[file("f.xml", INVOICE)])
+    } else {
+        eml("f.xml", "<a/>").into_bytes()
+    };
+    for level in 1..levels {
+        let name = if is_msg { "m.msg" } else { "m.eml" };
+        is_msg = !is_msg;
+        bytes = if is_msg {
+            msg(&[file(name, &bytes)])
+        } else {
+            eml_encoded(&format!("a{level}"), name, &bytes).into_bytes()
+        };
+    }
+    bytes
+}
+
+#[test]
+fn profondita_alternando_i_due_formati() {
+    for msg_inside in [false, true] {
+        assert_eq!(
+            email_files(&alternating(5, msg_inside)).unwrap().len(),
+            1,
+            "{msg_inside}"
+        );
+        assert_eq!(
+            email_files(&alternating(6, msg_inside)).err(),
+            Some(EmailError::TooDeep),
+            "{msg_inside}"
+        );
+    }
 }
 
 /// `levels` messages one inside the other, the innermost with an invoice.

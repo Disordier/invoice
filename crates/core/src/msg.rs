@@ -15,7 +15,7 @@ use crate::email::{
 };
 
 /// How a compound file begins.
-const COMPOUND_FILE: [u8; 8] = [0xD0, 0xCF, 0x11, 0xE0, 0xA1, 0xB1, 0x1A, 0xE1];
+pub(crate) const COMPOUND_FILE: [u8; 8] = [0xD0, 0xCF, 0x11, 0xE0, 0xA1, 0xB1, 0x1A, 0xE1];
 /// What the name of the storage of each attachment begins with.
 const ATTACHMENT: &str = "__attach_version1.0_#";
 /// The bytes of an attached file.
@@ -42,14 +42,11 @@ pub fn msg_files(bytes: &[u8]) -> Result<Vec<EmailFile>, EmailError> {
 /// [`msg_files`] with the limit on what is decoded given, for the tests.
 #[doc(hidden)]
 pub fn msg_files_within(bytes: &[u8], limit: u64) -> Result<Vec<EmailFile>, EmailError> {
-    let compound = CompoundFile::open(Cursor::new(bytes)).map_err(|_| EmailError::Malformed)?;
-    let mut message = Message {
-        compound,
-        len: bytes.len() as u64,
-        reader: Reader::new(limit),
-    };
-    message.walk(Path::new("/"), 1, false)?;
-    Ok(message.reader.files)
+    let mut reader = Reader::new(limit);
+    if !reader.compound(bytes, 1, false)? {
+        return Err(EmailError::Malformed);
+    }
+    Ok(reader.files)
 }
 
 /// The candidates of a message, `.msg` or `.eml`, told apart by how it begins.
@@ -61,11 +58,33 @@ pub fn email_files(bytes: &[u8]) -> Result<Vec<EmailFile>, EmailError> {
     }
 }
 
+impl Reader {
+    /// Reads a `.msg` message `depth` messages down; `false` if it is not a
+    /// compound file that can be opened.
+    pub(crate) fn compound(
+        &mut self,
+        bytes: &[u8],
+        depth: usize,
+        from_pec: bool,
+    ) -> Result<bool, EmailError> {
+        let Ok(compound) = CompoundFile::open(Cursor::new(bytes)) else {
+            return Ok(false);
+        };
+        let mut message = Message {
+            compound,
+            len: bytes.len() as u64,
+            reader: self,
+        };
+        message.walk(Path::new("/"), depth, from_pec)?;
+        Ok(true)
+    }
+}
+
 struct Message<'a> {
     compound: CompoundFile<Cursor<&'a [u8]>>,
     /// Size of the file: no stream in it can be longer.
     len: u64,
-    reader: Reader,
+    reader: &'a mut Reader,
 }
 
 impl Message<'_> {
@@ -105,13 +124,14 @@ impl Message<'_> {
         if is_candidate_name(&name) {
             let bytes = self.decode(data)?;
             self.reader.add(&name, bytes, from_pec);
-        } else if has_extension(&name, &["eml"]) {
-            if depth >= MAX_MESSAGES_DEEP {
-                return Err(EmailError::TooDeep);
-            }
+            return Ok(());
+        }
+        let msg = has_extension(&name, &["msg"]);
+        let eml = has_extension(&name, &["eml"]);
+        if msg || eml {
             let bytes = self.decode(data)?;
-            // One that cannot be read does not hide the rest.
-            self.reader.message(&bytes, depth + 1, from_pec_inside)?;
+            self.reader
+                .attached(&bytes, msg, eml, depth, from_pec_inside)?;
         }
         Ok(())
     }

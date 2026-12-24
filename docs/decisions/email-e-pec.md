@@ -36,6 +36,7 @@ sono convertiti; per le fatture italiane non serve.
 - Candidati: le parti con un nome di file che finisce per `.xml`, `.p7m` o `.tsd`, in `Content-Disposition` o in
   `Content-Type; name=`. Se siano fatture lo decide chi chiama.
 - I messaggi allegati (`message/rfc822`, `message/global` o nome `.eml`) si aprono, anche se codificati.
+- Si apre come `.msg` (vedi sotto) un allegato con nome `.msg` il cui contenuto è un file composto.
 - Provengono dalla PEC i file dentro un messaggio allegato di nome `postacert.eml`, quando il messaggio che lo allega ha
   l'intestazione `X-Trasporto`.
 - Gli stessi byte compaiono una volta sola.
@@ -71,6 +72,17 @@ in più esposto a file ostili.
 - Si difende dai file costruiti apposta: catene di settori circolari o ripetute, lunghezze dichiarate false.
 - Sa anche scrivere: le prove costruiscono da sé i `.msg`, senza file binari presi da Outlook.
 
+**Manutenzione**, controllata il 2026-12-24 su crates.io e GitHub: la 0.17.0 è del 5 dicembre 2026, dopo la 0.16.0
+(ottobre) e la 0.15.0 (settembre); ultimo invio al repository il 20 dicembre 2026, non archiviato. Sette voci aperte:
+tre segnalazioni (una sulla scrittura di file malformati, del dicembre 2026; due richieste vecchie, di esempi e di
+supporto asincrono) e quattro richieste di modifica. Nessuna riguarda errori nella lettura. Circa 111 milioni di
+scaricamenti, 46 recenti.
+
+**Due versioni.** Nell'applicazione c'è già `cfb` 0.14.0, tirata da `infer` (dipendenza di Tauri): ora si compilano
+entrambe ed entrambe fanno parte dell'app, con un po' di tempo di compilazione e di dimensione in più e due voci nelle
+licenze di terze parti. Non si toccano tra loro. Il programma a riga di comando ha solo la 0.17.0. Restare sulla 0.14.0
+per averne una sola vorrebbe dire rinunciare a tre rilasci della libreria che legge file ostili.
+
 ### Che cosa si estrae
 
 - Allegati: i contenitori `__attach_version1.0_#NNNNNNNN`; i dati in `__substg1.0_37010102`.
@@ -80,7 +92,8 @@ in più esposto a file ostili.
 - Un allegato con nome `.eml` si legge come `.eml`. Se il nome è `postacert.eml`, i file che contiene provengono dalla
   PEC (qui non si guarda l'intestazione `X-Trasporto`).
 - `email_files` sceglie tra `.msg` ed `.eml` dai primi otto byte (`D0 CF 11 E0 A1 B1 1A E1`), non dal nome.
-- Non si aprono: un `.msg` allegato come file (non incorporato) e un `.msg` dentro un `.eml`.
+- Un messaggio di Outlook salvato come file e allegato (a un `.msg` o a un `.eml`) si apre: nome che finisce per
+  `.msg` e contenuto che comincia con quegli otto byte. Uno che non si riesce ad aprire non nasconde il resto.
 
 ### Limiti
 

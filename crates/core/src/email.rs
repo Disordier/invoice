@@ -9,6 +9,7 @@ use mail_parser::{MessageParser, MessagePart, MessageRef, PartFlags};
 use sha2::{Digest, Sha256};
 
 use crate::attachments::safe_file_name;
+use crate::msg::COMPOUND_FILE;
 
 /// Maximum number of messages one inside the other, the outermost included.
 pub(crate) const MAX_MESSAGES_DEEP: usize = 5;
@@ -183,17 +184,41 @@ impl Reader {
         }
         let from_pec = from_pec || envelope && name.eq_ignore_ascii_case(PEC_MESSAGE);
         if let Some(attached) = part.nested() {
-            self.walk(attached, depth + 1, from_pec)?;
-        } else if has_extension(name, &["eml"])
+            return self.walk(attached, depth + 1, from_pec);
+        }
+        let msg = has_extension(name, &["msg"]);
+        let eml = has_extension(name, &["eml"])
             || part.is_content_type("message", "rfc822")
-            || part.is_content_type("message", "global")
-        {
-            if depth >= MAX_MESSAGES_DEEP {
-                return Err(EmailError::TooDeep);
-            }
+            || part.is_content_type("message", "global");
+        if msg || eml {
             let bytes = self.decode(part)?;
-            // One that cannot be read does not hide the rest.
-            self.message(&bytes, depth + 1, from_pec)?;
+            self.attached(&bytes, msg, eml, depth, from_pec)?;
+        }
+        Ok(())
+    }
+
+    /// Opens an attached file that is a message, `depth` messages down: a
+    /// `.msg` by its name (`msg`) and how it begins, or an `.eml` (`eml`). One
+    /// that cannot be read does not hide the rest.
+    pub(crate) fn attached(
+        &mut self,
+        bytes: &[u8],
+        msg: bool,
+        eml: bool,
+        depth: usize,
+        from_pec: bool,
+    ) -> Result<(), EmailError> {
+        let compound = msg && bytes.starts_with(&COMPOUND_FILE);
+        if !compound && !eml {
+            return Ok(());
+        }
+        if depth >= MAX_MESSAGES_DEEP {
+            return Err(EmailError::TooDeep);
+        }
+        if compound {
+            self.compound(bytes, depth + 1, from_pec)?;
+        } else {
+            self.message(bytes, depth + 1, from_pec)?;
         }
         Ok(())
     }
