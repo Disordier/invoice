@@ -119,6 +119,32 @@ test('downloading everything again is asked first', async () => {
   expect(screen.getByRole('button', { name: 'Ferma' })).toBeTruthy();
 });
 
+test('downloading everything again, once accepted, counts the skipped messages of that mailbox from the start', async () => {
+  const { api, events } = scriptedApi();
+  await openSettings(api);
+  const told = () => panel().queryAllByText(/messagg.*saltat/).map((text) => text.textContent!.split(',')[0]);
+  const refetch = async () => {
+    await click(inPanel('Riscarica tutto da «Ditta Titolare»'));
+    await click(answer('Riscarica tutto'));
+  };
+  events.pecFinished([pecResult({ skipped: 2 }), pecResult({ mailboxId: 2, name: 'Studio di Prova', skipped: 1 })]);
+  await settle();
+  const both = ['Ditta Titolare: 2 messaggi saltati', 'Studio di Prova: 1 messaggio saltato'];
+  expect(told()).toEqual(both);
+
+  api.refetchAll.mockRejectedValueOnce({ code: 'interno', message: 'Non riuscito.' });
+  await refetch();
+  expect(told()).toEqual(both);
+  if (question()) await click(answer('Annulla'));
+
+  api.refetchAll.mockResolvedValue(undefined);
+  await refetch();
+  expect(told()).toEqual([both[1]]);
+  events.pecFinished([pecResult({ skipped: 2 })]);
+  await settle();
+  expect(told()).toEqual([both[1], both[0]]);
+});
+
 test('during a download the mailboxes are not changed, and it is said why', async () => {
   const { api, events } = scriptedApi();
   await openSettings(api);

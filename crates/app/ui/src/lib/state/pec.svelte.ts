@@ -42,8 +42,9 @@ export class PecPart {
   /** The last one of each mailbox, until it is closed. */
   problems: PecResult[] = $state.raw([]);
   /**
-   * The mailboxes with messages that were skipped, and how many in all, until each is closed. A later
-   * download does not ask for them again, so they stay also if it skips none.
+   * The mailboxes with messages that were skipped, and how many in all, until each is closed or
+   * downloaded again from the start. Other downloads do not ask for them again, so they stay also
+   * if none is skipped.
    */
   skipped: PecResult[] = $state.raw([]);
   interval = $state(DEFAULT_INTERVAL);
@@ -178,7 +179,11 @@ export class PecPart {
 
   /** Fails if it cannot start. */
   async refetchAll(mailboxId: number): Promise<void> {
-    await this.#start(() => this.#parts.api.refetchAll(mailboxId));
+    await this.#start(async () => {
+      await this.#parts.api.refetchAll(mailboxId);
+      // They are asked for again: those skipped again will be told.
+      this.closeSkipped(mailboxId);
+    });
   }
 
   async #start(command: () => Promise<void>): Promise<void> {
