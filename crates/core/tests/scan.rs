@@ -1,4 +1,8 @@
 mod common;
+#[path = "common/eml.rs"]
+mod eml;
+#[path = "common/outlook.rs"]
+mod outlook;
 
 use std::cell::Cell;
 use std::fs;
@@ -10,7 +14,9 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use common::tsd::{signed, timestamped};
-use invoice_core::{Filter, Index, ScanReport, scan, scan_until};
+use invoice_core::{
+    Filter, Index, ScanReport, content_hash, find_content, invoice_files, scan, scan_until,
+};
 use sha2::{Digest, Sha256};
 use tempfile::TempDir;
 
@@ -986,4 +992,373 @@ fn i_file_dimenticati_tolgono_la_fattura_solo_con_lultima_copia() {
     // The flag is of the content: it is still there if the file comes back.
     env.scan();
     assert_eq!(env.flagged(), 1);
+}
+
+/// A message with these files attached.
+fn eml_with(files: &[(&str, &[u8])]) -> Vec<u8> {
+    let parts: Vec<_> = files
+        .iter()
+        .map(|(name, bytes)| eml::attachment(name, bytes))
+        .collect();
+    eml::message("", "b", &parts).into_bytes()
+}
+
+/// One file with two invoices.
+fn lot_of_two() -> Vec<u8> {
+    let xml = String::from_utf8(ordinaria_numbered("L/1")).unwrap();
+    let start = xml.find("<FatturaElettronicaBody>").unwrap();
+    let end = xml.find("</p:FatturaElettronica>").unwrap();
+    [&xml[..end], &xml[start..end], &xml[end..]]
+        .concat()
+        .into_bytes()
+}
+
+#[test]
+fn messaggi() {
+    let env = Env::new();
+    let (one, two) = (ordinaria_numbered("1"), lot_of_two());
+    env.write("a.eml", &eml_with(&[("uno.xml", &one), ("due.xml", &two)]));
+    let signed = fx("ordinaria.xml.p7m");
+    env.write("b.MSG", &outlook::msg(&[outlook::file("tre.p7m", &signed)]));
+    let r = env.scan();
+    assert_eq!((r.added, r.skipped_not_invoice, r.errors), (2, 0, vec![]));
+    assert_eq!(env.count(), 4);
+    let mut rows: Vec<_> = env
+        .ix
+        .query(&Filter::default(), 10, 0)
+        .unwrap()
+        .into_iter()
+        .map(|row| {
+            let path = row.path.to_str().unwrap().to_owned();
+            (path, row.member_name.unwrap(), row.signed, row.from_pec)
+        })
+        .collect();
+    rows.sort();
+    let row = |path: &str, name: &str, signed| (path.to_owned(), name.to_owned(), signed, false);
+    assert_eq!(
+        rows,
+        [
+            row("a.eml", "due.xml", false),
+            row("a.eml", "due.xml", false),
+            row("a.eml", "uno.xml", false),
+            row("b.MSG", "tre.p7m", true),
+        ]
+    );
+    assert_eq!(
+        env.column(
+            "SELECT path || ' ' || (member = '') || ' ' || container || ' ' || status
+             || ' ' || (size IS NULL) FROM files ORDER BY path, member_name"
+        ),
+        [
+            "a.eml 1 eml ok 0",
+            "a.eml 0 xml ok 1",
+            "a.eml 0 xml ok 1",
+            "b.MSG 1 msg ok 0",
+            "b.MSG 0 p7m ok 1",
+        ]
+    );
+
+    let r = env.scan();
+    assert_eq!((r.unchanged, r.added, r.updated, r.removed), (2, 0, 0, 0));
+    assert_eq!(env.count(), 4);
+
+    env.remove("a.eml");
+    assert_eq!(env.scan().removed, 1);
+    assert_eq!(env.count(), 1);
+    assert_eq!(env.column("SELECT path FROM files").len(), 2);
+}
+
+#[test]
+fn stessa_fattura_tre_strade() {
+    let env = Env::new();
+    let xml = fx("ordinaria.xml");
+    let hash = content_hash(&xml);
+    env.write("x.xml", &xml);
+    env.write("m.eml", &eml_with(&[("x.xml", &xml)]));
+    env.write("PEC/c/x.xml", &xml);
+    env.scan();
+    let row = || env.ix.get(&hash, 0).unwrap();
+    let copies = || {
+        let copies = env.ix.copies(&hash).unwrap().into_iter();
+        copies
+            .map(|copy| (copy.path.to_str().unwrap().to_owned(), copy.member_name))
+            .collect::<Vec<_>>()
+    };
+    let file = |path: &str| (path.to_owned(), None);
+    let attached = ("m.eml".to_owned(), Some("x.xml".to_owned()));
+    assert_eq!(env.count(), 1);
+    assert!(row().unwrap().from_pec);
+    // The files first, whatever the alphabetical order.
+    assert_eq!(
+        copies(),
+        [file("PEC/c/x.xml"), file("x.xml"), attached.clone()]
+    );
+    assert_eq!(
+        env.ix.paths(&hash).unwrap(),
+        ["PEC/c/x.xml", "x.xml", "m.eml"].map(PathBuf::from)
+    );
+
+    env.remove("PEC/c/x.xml");
+    env.scan();
+    let now = row().unwrap();
+    assert_eq!((now.from_pec, now.member_name), (false, None));
+    assert_eq!(now.path, Path::new("x.xml"));
+
+    env.remove("x.xml");
+    env.scan();
+    assert_eq!(copies(), [attached]);
+    let now = row().unwrap();
+    assert_eq!(now.path, Path::new("m.eml"));
+    assert_eq!(now.member_name.as_deref(), Some("x.xml"));
+    assert!(env.ix.contains(&hash).unwrap());
+
+    env.remove("m.eml");
+    env.scan();
+    assert_eq!((row(), env.count()), (None, 0));
+    assert!(!env.ix.contains(&hash).unwrap());
+}
+
+/// A PEC envelope around a message with this file.
+fn envelope(name: &str, bytes: &[u8]) -> Vec<u8> {
+    let inner = eml::message("", "i", &[eml::attachment(name, bytes)]);
+    let parts = [
+        eml::attachment("daticert.xml", b"<postacert/>"),
+        eml::attached_message("postacert.eml", &inner),
+    ];
+    eml::message("X-Trasporto: posta-certificata\r\n", "o", &parts).into_bytes()
+}
+
+#[test]
+fn busta_pec_su_disco() {
+    let env = Env::new();
+    let (xml, other) = (fx("ordinaria.xml"), ordinaria_numbered("2"));
+    env.write("busta.eml", &envelope("x.xml", &xml));
+    env.write("PEC/c/semplice.eml", &eml_with(&[("y.xml", &other)]));
+    env.write("copia.xml", &xml);
+    env.scan();
+    let from_pec = |bytes: &[u8]| {
+        env.ix
+            .get(&content_hash(bytes), 0)
+            .unwrap()
+            .unwrap()
+            .from_pec
+    };
+    assert_eq!(env.count(), 2);
+    assert!(from_pec(&xml) && from_pec(&other));
+
+    // The same file, not from an envelope any more.
+    env.write("busta.eml", &eml_with(&[("x.xml", &xml)]));
+    assert_eq!(env.scan().updated, 1);
+    assert!(!from_pec(&xml));
+}
+
+#[test]
+fn allegati_che_non_sono_fatture() {
+    let env = Env::new();
+    let contract = fx("contratto.pdf.p7m");
+    env.write(
+        "a.eml",
+        &eml_with(&[
+            ("daticert.xml", b"<postacert/>"),
+            ("x_MT_001.xml", &fx("metadati_MT.xml")),
+            ("contratto.pdf.p7m", &contract),
+            ("note.pdf", b"%PDF"),
+        ]),
+    );
+    env.write("testo.eml", b"From: a@example.com\r\n\r\nciao\r\n");
+    let r = env.scan();
+    assert_eq!((r.added, r.skipped_not_invoice, r.errors), (0, 2, vec![]));
+    assert!(env.ix.errors().unwrap().is_empty());
+    assert_eq!(env.column("SELECT status FROM files"), ["not_invoice"; 2]);
+    assert_eq!(env.scan().unchanged, 2);
+}
+
+#[test]
+fn allegato_rotto() {
+    let env = Env::new();
+    let whole = fx("ordinaria.xml.p7m");
+    let broken = &whole[..whole.len() / 2];
+    env.write(
+        "a.eml",
+        &eml_with(&[
+            ("rotta.xml.p7m", broken),
+            ("buona.xml", &fx("ordinaria.xml")),
+        ]),
+    );
+    let reason = "Il file firmato o marcato temporalmente è danneggiato o non leggibile.";
+    let message = format!("Allegato «rotta.xml.p7m»: {reason}");
+    let r = env.scan();
+    assert_eq!(
+        (r.added, r.errors),
+        (0, vec![("a.eml".into(), message.clone())])
+    );
+    assert_eq!(env.count(), 1);
+    assert_eq!(env.ix.errors().unwrap(), [("a.eml".into(), message)]);
+    // Known: not read again.
+    assert_eq!(env.scan().unchanged, 1);
+
+    // Several: the first is named, the others are counted.
+    let shorter = &whole[..whole.len() / 3];
+    env.write(
+        "a.eml",
+        &eml_with(&[
+            ("uno.p7m", broken),
+            ("due.p7m", shorter),
+            ("tre.xml", &fx("rotto.xml")),
+        ]),
+    );
+    env.scan();
+    assert_eq!(
+        env.ix.errors().unwrap()[0].1,
+        format!("Allegato «uno.p7m»: {reason} Altri allegati con errori: 2.")
+    );
+    assert_eq!(env.count(), 0);
+}
+
+#[test]
+fn messaggio_illeggibile() {
+    let env = Env::new();
+    env.write(
+        "a.msg",
+        &outlook::msg(&[outlook::file("x.xml", &fx("ordinaria.xml"))]),
+    );
+    env.scan();
+    assert_eq!(env.count(), 1);
+    env.write("a.msg", &fs::read(env.path("a.msg")).unwrap()[..600]);
+    let message = "Il messaggio di posta è danneggiato o non leggibile.".to_owned();
+    assert_eq!(env.scan().errors, [(PathBuf::from("a.msg"), message)]);
+    assert_eq!(env.count(), 0);
+    assert_eq!(env.column("SELECT path FROM files"), ["a.msg"]);
+}
+
+#[test]
+fn messaggio_cambiato() {
+    let env = Env::new();
+    let (one, two, three) = (
+        ordinaria_numbered("1"),
+        ordinaria_numbered("2"),
+        ordinaria_numbered("3"),
+    );
+    let all: [(&str, &[u8]); 3] = [("1.xml", &one), ("2.xml", &two), ("3.xml", &three)];
+    env.write("a.eml", &eml_with(&all));
+    env.scan();
+    for bytes in [&one, &two] {
+        env.ix.set_flag(&content_hash(bytes), true).unwrap();
+    }
+    env.write("a.eml", &eml_with(&[all[0], all[2]]));
+    let r = env.scan();
+    assert_eq!((r.updated, r.removed), (1, 0));
+    assert_eq!((env.count(), env.flagged()), (2, 1));
+    assert_eq!(env.ix.get(&content_hash(&two), 0).unwrap(), None);
+    assert!(env.ix.get(&content_hash(&one), 0).unwrap().unwrap().flagged);
+}
+
+/// A message that holds more text than one file may put in the index.
+#[test]
+fn il_limite_sul_testo_vale_per_tutto_il_messaggio() {
+    let env = Env::new();
+    let xml = String::from_utf8(ordinaria_numbered("1")).unwrap();
+    let start = xml.find("<FatturaElettronicaBody>").unwrap();
+    let end = xml.find("</p:FatturaElettronica>").unwrap();
+    let lot = [&xml[..start], &xml[start..end].repeat(10_000), &xml[end..]].concat();
+    let names: Vec<_> = (0..5).map(|i| format!("{i}.xml")).collect();
+    let lots: Vec<_> = (0..5).map(|i| lot.clone() + &" ".repeat(i)).collect();
+    let files = names.iter().zip(&lots);
+    let files: Vec<_> = files.map(|(n, l)| (n.as_str(), l.as_bytes())).collect();
+    env.write("a.eml", &eml_with(&files));
+    assert_eq!(env.scan().errors.len(), 1);
+    assert!((10_000..50_000).contains(&env.count()), "{}", env.count());
+    let error = &env.ix.errors().unwrap()[0].1;
+    assert!(error.contains("troppo testo da indicizzare"), "{error}");
+}
+
+/// The bytes of an invoice under the name of a message are not a copy of it.
+#[test]
+fn fattura_con_il_nome_di_un_messaggio() {
+    let env = Env::new();
+    let xml = fx("ordinaria.xml");
+    env.write("a.xml", &xml);
+    env.write("b.eml", &xml);
+    env.scan();
+    let hash = content_hash(&xml);
+    assert_eq!(env.ix.paths(&hash).unwrap(), [PathBuf::from("a.xml")]);
+    env.remove("a.xml");
+    env.scan();
+    assert_eq!(env.count(), 0);
+}
+
+#[test]
+fn only_in() {
+    let env = Env::new();
+    let (one, two) = (ordinaria_numbered("1"), lot_of_two());
+    env.write("a.eml", &eml_with(&[("uno.xml", &one), ("due.xml", &two)]));
+    env.scan();
+    let (hash1, hash2) = (content_hash(&one), content_hash(&two));
+    let count = |paths: &[&str], except: &[&String]| {
+        let paths: Vec<_> = paths.iter().map(PathBuf::from).collect();
+        let except: Vec<_> = except.iter().map(|hash| (*hash).clone()).collect();
+        env.ix.only_in(&paths, &except).unwrap()
+    };
+    assert_eq!(count(&["a.eml"], &[&hash1]), 2);
+    assert_eq!(count(&["a.eml"], &[&hash2]), 1);
+    assert_eq!(count(&["a.eml"], &[&hash1, &hash2]), 0);
+    assert_eq!(count(&["assente.eml"], &[]), 0);
+
+    env.write("altrove.eml", &eml_with(&[("due.xml", &two)]));
+    env.scan();
+    assert_eq!(count(&["a.eml"], &[&hash1]), 0);
+    // Counted once, if all its copies are among the files.
+    assert_eq!(count(&["a.eml", "altrove.eml", "a.eml"], &[&hash1]), 2);
+}
+
+/// Who removes a message takes away all that is in it.
+#[test]
+fn un_messaggio_dimenticato_porta_via_le_altre_fatture() {
+    let env = Env::new();
+    let (one, two) = (ordinaria_numbered("1"), ordinaria_numbered("2"));
+    env.write("a.eml", &eml_with(&[("1.xml", &one), ("2.xml", &two)]));
+    env.write("b.xml", &two);
+    env.scan();
+    // Not a file that holds this content.
+    env.ix
+        .forget(&content_hash(&one), &["b.xml".into()])
+        .unwrap();
+    assert_eq!(env.count(), 2);
+    env.ix
+        .forget(&content_hash(&one), &["a.eml".into()])
+        .unwrap();
+    assert_eq!(env.count(), 1);
+    assert_eq!(env.column("SELECT path FROM files"), ["b.xml"]);
+}
+
+#[test]
+fn contenuto_dentro_un_file() {
+    let xml = fx("ordinaria.xml");
+    let hash = content_hash(&xml);
+    let found = find_content("a.xml", xml.clone(), &hash).unwrap();
+    assert_eq!(
+        (found.file_name.as_str(), found.inside_email),
+        ("a.xml", false)
+    );
+    assert_eq!(found.bytes, xml);
+
+    let mail = eml_with(&[("altro.xml", b"<a/>"), ("x.xml", &xml)]);
+    let outlook = outlook::msg(&[outlook::file("x.xml", &xml)]);
+    for (name, bytes) in [("m.EML", mail), ("m.msg", outlook)] {
+        let found = find_content(name, bytes.clone(), &hash).unwrap();
+        assert_eq!(
+            (found.file_name.as_str(), found.inside_email),
+            ("x.xml", true)
+        );
+        assert_eq!(found.bytes, xml);
+        assert!(find_content(name, bytes, &content_hash(b"altro")).is_none());
+    }
+    assert!(find_content("a.xml", xml.clone(), &content_hash(b"altro")).is_none());
+    assert!(find_content("a.msg", b"rotto".to_vec(), &hash).is_none());
+
+    let files = invoice_files("a.xml", xml.clone()).unwrap();
+    assert_eq!((files.len(), files[0].name.as_str()), (1, "a.xml"));
+    let files = invoice_files("a.eml", eml_with(&[("x.xml", &xml)])).unwrap();
+    assert_eq!((files.len(), files[0].name.as_str()), (1, "x.xml"));
+    assert!(invoice_files("a.msg", b"rotto".to_vec()).is_err());
 }

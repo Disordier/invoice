@@ -4,6 +4,8 @@
 //! `cargo test -p invoice-core --release --test load -- --ignored --nocapture`.
 //! The smoke test runs the same steps on a small folder, without timing them.
 
+#[path = "common/eml.rs"]
+mod eml;
 #[path = "common/load_gen.rs"]
 mod load_gen;
 
@@ -49,6 +51,19 @@ fn fifty_thousand_files_stay_fast() {
         flags: 500,
         changes: 100,
     });
+    assert!(slow.is_empty(), "over the limit: {slow:#?}");
+}
+
+#[test]
+fn small_folder_of_messages_is_indexed_and_queried_correctly() {
+    run_messages(300);
+}
+
+/// The limits are those of the invoices saved as files.
+#[test]
+#[ignore = "slow: run with --release -- --ignored"]
+fn five_thousand_messages_stay_fast() {
+    let slow = run_messages(5_000);
     assert!(slow.is_empty(), "over the limit: {slow:#?}");
 }
 
@@ -158,6 +173,43 @@ fn run(size: Size) -> Vec<String> {
             index_size(&db) as f64 / (1 << 20) as f64
         }
     );
+    timings.slow
+}
+
+/// Like `run`, with each invoice file attached to a message of its own.
+fn run_messages(files: usize) -> Vec<String> {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path().join("fatture");
+    let db = temp.path().join("index.sqlite");
+    let expected = load_gen::write(&root, files).unwrap();
+    for file in 0..files {
+        let path = root.join(load_gen::relative_path(file));
+        let attached = eml::attachment("fattura.xml", &fs::read(&path).unwrap());
+        fs::write(
+            path.with_extension("eml"),
+            eml::message("", "b", &[attached]),
+        )
+        .unwrap();
+        fs::remove_file(path).unwrap();
+    }
+    println!("\n{files} messages, {} invoices", expected.invoices);
+
+    let mut peak = 0;
+    let index = Index::open(&db).unwrap();
+    let report = timed_scan("first scan", &root, &index, &db, &mut peak);
+    assert_eq!(report.added, files as u64);
+    let report = timed_scan("second scan, no changes", &root, &index, &db, &mut peak);
+    assert_eq!(report.unchanged, files as u64);
+    drop(index);
+
+    let mut timings = Timings::default();
+    let size = Size {
+        files,
+        flags: 50,
+        changes: 0,
+    };
+    println!("\n{:<40} {:>10} {:>10}", "operation", "ms", "limit ms");
+    check_queries(&db, &expected, &size, &mut timings);
     timings.slow
 }
 

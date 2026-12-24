@@ -8,12 +8,12 @@ use invoice_core::{AttachmentInfo, list_attachments, read_attachment, write_new_
 use serde_json::{Value, json};
 
 use crate::args::AttachmentsArgs;
+use crate::document::Invoice;
 use crate::terminal::{self, clean, clean_path, warn};
 use crate::{Failure, RUNTIME_ERROR, document};
 
 pub fn command(args: &AttachmentsArgs, out: &mut dyn Write) -> Result<u8, Failure> {
-    let xml = document::xml(&args.file)?;
-    let body = document::body_index(&xml, args.body)?;
+    let Invoice { xml, body, .. } = document::invoice(&args.file, args.body)?;
     let list = list_attachments(&xml, body).map_err(|e| Failure::runtime(e.to_string()))?;
     match &args.extract {
         Some(dir) => extract(&xml, body, &list, dir, args.json, out),

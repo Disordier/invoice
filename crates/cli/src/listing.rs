@@ -215,9 +215,10 @@ fn line(row: &Row) -> String {
         marks.push_str("[*]");
     }
 
-    let path = match row.path.as_os_str().is_empty() {
-        true => GONE.to_owned(),
-        false => clean_path(&row.path),
+    let path = match (&row.member_name, row.path.as_os_str().is_empty()) {
+        (_, true) => GONE.to_owned(),
+        (None, _) => clean_path(&row.path),
+        (Some(name), _) => format!("{} › {}", clean_path(&row.path), clean(name)),
     };
     let mut fields = vec![
         date,
@@ -264,6 +265,7 @@ fn row_json(row: &Row) -> Value {
         "flagged": row.flagged,
         "content_hash": row.content_hash,
         "path": path,
+        "member_name": row.member_name,
     })
 }
 
@@ -286,6 +288,7 @@ mod tests {
         Row {
             content_hash: "abc".to_owned(),
             path: path.into(),
+            member_name: None,
             summary: InvoiceSummary {
                 body_index: 1,
                 body_count: 3,

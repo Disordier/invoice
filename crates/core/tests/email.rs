@@ -1,66 +1,19 @@
 //! Invoice files attached to `.eml` messages. The messages are synthetic and
-//! built here.
+//! built by the tests.
+
+#[path = "common/eml.rs"]
+mod eml;
 
 use std::time::{Duration, Instant};
 
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
+use eml::{attached_message, attachment, message, part};
 use invoice_core::{EmailError, EmailFile, eml_files, eml_files_within, safe_file_name};
 
 const INVOICE: &[u8] = include_bytes!("fixtures/ordinaria.xml");
 const SIGNED: &[u8] = include_bytes!("fixtures/ordinaria.xml.p7m");
 const RECEIPT: &[u8] = include_bytes!("fixtures/metadati_MT.xml");
-
-/// A base64 body, in lines as mail programs write them.
-fn base64(bytes: &[u8]) -> String {
-    let encoded = STANDARD.encode(bytes);
-    let lines: Vec<_> = encoded
-        .as_bytes()
-        .chunks(76)
-        .map(|line| std::str::from_utf8(line).unwrap())
-        .collect();
-    lines.join("\r\n")
-}
-
-/// A part with the given header lines.
-fn part(headers: &str, body: &str) -> String {
-    format!("{headers}\r\n\r\n{body}")
-}
-
-fn attachment(name: &str, bytes: &[u8]) -> String {
-    part(
-        &format!(
-            "Content-Type: application/octet-stream\r\n\
-             Content-Disposition: attachment; filename=\"{name}\"\r\n\
-             Content-Transfer-Encoding: base64"
-        ),
-        &base64(bytes),
-    )
-}
-
-/// A `multipart/mixed` message; `boundary` must differ from the nested ones.
-fn message(headers: &str, boundary: &str, parts: &[String]) -> String {
-    let mut text = format!(
-        "From: a@example.com\r\nSubject: prova\r\nMIME-Version: 1.0\r\n{headers}\
-         Content-Type: multipart/mixed; boundary=\"{boundary}\"\r\n\r\n"
-    );
-    for part in parts {
-        text.push_str(&format!("--{boundary}\r\n{part}\r\n"));
-    }
-    text.push_str(&format!("--{boundary}--\r\n"));
-    text
-}
-
-/// A message attached to another.
-fn attached_message(name: &str, inner: &str) -> String {
-    part(
-        &format!(
-            "Content-Type: message/rfc822; name=\"{name}\"\r\n\
-             Content-Disposition: attachment; filename=\"{name}\""
-        ),
-        inner,
-    )
-}
 
 fn read(text: &str) -> Vec<EmailFile> {
     eml_files(text.as_bytes()).unwrap()

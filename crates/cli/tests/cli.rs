@@ -971,3 +971,135 @@ fn a_timestamped_file_is_rendered_verified_and_searched_for_attachments() {
 
     assert_attachment_of_ordinaria(&file);
 }
+
+/// A message with these files attached, as they are.
+fn message(files: &[(&str, &[u8])]) -> Vec<u8> {
+    let mut message = b"From: a@example.com\r\nMIME-Version: 1.0\r\n\
+        Content-Type: multipart/mixed; boundary=\"confine\"\r\n\r\n"
+        .to_vec();
+    for (name, bytes) in files {
+        let headers = format!(
+            "--confine\r\nContent-Type: application/octet-stream\r\n\
+             Content-Disposition: attachment; filename=\"{name}\"\r\n\r\n"
+        );
+        message.extend([headers.as_bytes(), bytes, b"\r\n"].concat());
+    }
+    message.extend(b"--confine--\r\n");
+    message
+}
+
+/// A folder with `a.eml`, which holds a receipt, one invoice, a broken file and
+/// a batch of three.
+fn folder_with_a_message() -> (Folder, PathBuf) {
+    let folder = Folder::new(&[]);
+    let read = |name| fs::read(fixture(name)).unwrap();
+    let content = message(&[
+        ("daticert.xml", b"<postacert/>"),
+        (
+            "IT01234567890_00001.xml.p7m",
+            &read("ordinaria_b64.xml.p7m"),
+        ),
+        ("rotta.xml", &read("rotto.xml")),
+        ("lotto.xml", &read("lotto.xml")),
+    ]);
+    let path = folder.path().join("a.eml");
+    fs::write(&path, content).unwrap();
+    (folder, path)
+}
+
+#[test]
+fn list_shows_the_invoices_inside_a_message() {
+    let (folder, _) = folder_with_a_message();
+    let output = folder.run("list", &["--errors"]);
+    assert_eq!(code(&output), 0, "{}", err(&output));
+    let text = out(&output);
+    assert_eq!(text.lines().count(), 4, "{text}");
+    assert!(
+        text.lines()
+            .any(|l| l.contains("42/A") && l.ends_with("  a.eml › IT01234567890_00001.xml.p7m")),
+        "{text}"
+    );
+    assert!(
+        err(&output).contains("  a.eml: Allegato «rotta.xml»: "),
+        "{}",
+        err(&output)
+    );
+
+    let rows = json(&folder.run("list", &["--json", "--text", "42/A"]));
+    assert_eq!(rows[0]["path"], "a.eml");
+    assert_eq!(rows[0]["member_name"], "IT01234567890_00001.xml.p7m");
+}
+
+#[test]
+fn the_invoices_of_a_message_are_numbered_through_its_files() {
+    let (_folder, path) = folder_with_a_message();
+    let warning = "Allegato «rotta.xml»: ";
+    // The third is the second of the batch.
+    for (body, file, inner) in [
+        ("1", "ordinaria.xml", "1"),
+        ("2", "lotto.xml", "1"),
+        ("3", "lotto.xml", "2"),
+    ] {
+        let output = on_file("render", &path, &["--body", body]);
+        assert_eq!(code(&output), 0, "{}", err(&output));
+        assert!(err(&output).starts_with(warning), "{}", err(&output));
+        let alone = on_file("render", &fixture(file), &["--body", inner]);
+        assert!(output.stdout == alone.stdout, "{body}");
+    }
+    for command in ["render", "verify", "attachments"] {
+        for body in ["9", "0"] {
+            let output = on_file(command, &path, &["--body", body]);
+            assert_eq!(code(&output), 1);
+            let expected =
+                format!("La fattura {body} non esiste: il file ne contiene 4, numerate da 1.\n");
+            assert!(err(&output).ends_with(&expected), "{}", err(&output));
+        }
+    }
+    let attachments = |path: &Path, body| out(&on_file("attachments", path, &["--body", body]));
+    assert_eq!(
+        attachments(&path, "1"),
+        attachments(&fixture("ordinaria.xml"), "1")
+    );
+}
+
+#[test]
+fn verify_takes_one_invoice_of_a_message() {
+    let (_folder, path) = folder_with_a_message();
+    let output = on_file("verify", &path, &["--body", "1", "--strict"]);
+    assert_eq!(code(&output), 0, "{}", err(&output));
+    let alone = on_file("verify", &fixture("ordinaria_b64.xml.p7m"), &[]);
+    assert_eq!(out(&output), out(&alone));
+    let output = on_file("verify", &path, &["--body", "3"]);
+    assert!(out(&output).starts_with("Nessuna firma presente."));
+
+    // Without the option it says that the other files are not verified.
+    let notice = "Il messaggio contiene 4 fatture in più file: \
+        è verificato solo quello della prima (vedi --body).";
+    let output = on_file("verify", &path, &[]);
+    assert_eq!(out(&output), out(&alone));
+    assert!(err(&output).contains(notice), "{}", err(&output));
+
+    let single = path.with_file_name("b.eml");
+    let lot = fs::read(fixture("lotto.xml")).unwrap();
+    fs::write(&single, message(&[("lotto.xml", &lot)])).unwrap();
+    assert_eq!(err(&on_file("verify", &single, &[])), "");
+}
+
+#[test]
+fn a_message_without_invoices() {
+    let folder = Folder::new(&[]);
+    let path = folder.path().join("a.eml");
+    fs::write(&path, message(&[("daticert.xml", b"<postacert/>")])).unwrap();
+    for command in ["render", "verify", "attachments"] {
+        let output = on_file(command, &path, &[]);
+        assert_eq!(code(&output), 1);
+        assert_eq!(
+            err(&output),
+            "Il messaggio non contiene fatture leggibili.\n"
+        );
+    }
+    fs::write(&path, "").unwrap();
+    let output = on_file("render", &path, &[]);
+    assert_eq!(code(&output), 1);
+    assert!(err(&output).starts_with("Il messaggio di posta è danneggiato"));
+}

@@ -28,10 +28,10 @@ pub fn command(args: &RenderArgs, out: &mut dyn Write) -> Result<u8, Failure> {
             "--xsl e --view non si usano insieme: --xsl sostituisce la vista.",
         ));
     }
-    let xml = document::xml(&args.file)?;
-    let body = document::body_index(&xml, args.body)?;
+    let invoice = document::invoice(&args.file, args.body)?;
     let view = view(args.view.as_deref(), args.xsl.as_deref())?;
-    let html = render(&xml, Some(body), &view).map_err(|e| Failure::runtime(e.to_string()))?;
+    let html = render(&invoice.xml, Some(invoice.body), &view)
+        .map_err(|e| Failure::runtime(e.to_string()))?;
     match &args.output {
         Some(path) => save(path, html.as_bytes(), args.force)?,
         None => out.write_all(html.as_bytes())?,

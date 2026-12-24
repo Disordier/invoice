@@ -10,10 +10,14 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use sha2::{Digest, Sha256};
 use walkdir::{DirEntry, WalkDir};
 
-use crate::index::{self, FileRecord, FileStatus, Index, IndexError, Stamp};
+use crate::content::is_email_name;
+use crate::email::EmailFile;
+use crate::index::{FileRecord, FileStatus, Index, IndexError, Invoices, Member, Room, Stamp};
 use crate::input::{ReadError, read_invoice_file};
+use crate::model::Container;
+use crate::msg::{COMPOUND_FILE, email_files};
 use crate::parse::{ParseError, parse_summaries};
-use crate::unwrap::{UnwrapError, unwrap_file};
+use crate::unwrap::{UnwrapError, Unwrapped, unwrap_file};
 
 /// Rows, of files and of invoices, that are put aside before writing them.
 const BATCH: usize = 1000;
@@ -23,7 +27,7 @@ const BATCH: usize = 1000;
 /// write wait 200 ms at most, unless a single file takes longer.
 const WRITE_TIME: Duration = Duration::from_millis(100);
 
-const EXTENSIONS: [&str; 3] = ["xml", "p7m", "tsd"];
+const EXTENSIONS: [&str; 5] = ["xml", "p7m", "tsd", "eml", "msg"];
 
 const UNREADABLE: &str = "Impossibile leggere il file.";
 const TOO_MUCH_TEXT: &str = "Il file contiene troppo testo da indicizzare: il massimo è 8 MB.";
@@ -113,7 +117,7 @@ fn scan_with(
     for (position, candidate) in candidates.iter().enumerate() {
         let previous = known.remove(&candidate.relative);
         if let Some(read) = read_file(root, candidate, previous, read, &mut report) {
-            rows += 1 + read.0.invoices.len();
+            rows += rows_of(&read.0);
             pending.push(read);
         }
 
@@ -146,6 +150,13 @@ fn scan_with(
         report.interrupted = written < removed.len();
     }
     Ok(report)
+}
+
+/// The rows that writing a record takes, in all the tables.
+fn rows_of(record: &FileRecord) -> usize {
+    let members = record.members.iter();
+    let attached: usize = members.map(|m| 1 + m.invoices.summaries.len()).sum();
+    1 + record.invoices.summaries.len() + attached
 }
 
 /// Writes what was read, and adds to the report what was written of it.
@@ -365,9 +376,8 @@ fn read_file(
         container: None,
         status: FileStatus::Error,
         error: None,
-        signed: false,
-        timestamped: false,
-        invoices: Vec::new(),
+        invoices: Invoices::default(),
+        members: Vec::new(),
     };
     let change = match analyse(&candidate.path, read, &mut record) {
         Ok(()) => match (record.status, previous) {
@@ -390,7 +400,8 @@ fn read_file(
 }
 
 /// Fills the record with the content of the file, or returns the message for
-/// the user that says why it is in error.
+/// the user that says why it is in error. A message in error can still have
+/// invoices, in the files attached to it that could be read.
 fn analyse(path: &Path, read: Reader, record: &mut FileRecord) -> Result<(), String> {
     let bytes = read(path).map_err(|error| {
         // Permissions and locks can change without touching the stamp.
@@ -399,31 +410,99 @@ fn analyse(path: &Path, read: Reader, record: &mut FileRecord) -> Result<(), Str
         }
         error.to_string()
     })?;
+    let mut room = Room::new();
+    if is_email_name(&record.path) {
+        return analyse_message(&bytes, &mut room, record);
+    }
     record.content_hash = Some(content_hash(&bytes));
-
-    let unwrapped = match unwrap_file(&record.path, &bytes) {
-        Ok(unwrapped) => unwrapped,
-        Err(UnwrapError::NotAnInvoice) => {
-            record.status = FileStatus::NotInvoice;
+    if let Some(unwrapped) = unwrap(&record.path, &bytes)? {
+        record.container = Some(unwrapped.container);
+        if let Some(invoices) = invoices_of(&unwrapped, &mut room)? {
+            record.status = FileStatus::Ok;
+            record.invoices = invoices;
             return Ok(());
         }
-        Err(error) => return Err(error.to_string()),
-    };
-    record.container = Some(unwrapped.container);
-    match parse_summaries(&unwrapped.xml) {
-        Ok(invoices) if !index::fits(&invoices) => return Err(TOO_MUCH_TEXT.to_owned()),
-        Ok(invoices) => {
-            record.status = FileStatus::Ok;
-            record.signed = unwrapped.signed;
-            record.timestamped = unwrapped.timestamped;
-            record.invoices = invoices;
-        }
-        // Signed or not, it is something else.
-        Err(ParseError::NotAnInvoice) => record.status = FileStatus::NotInvoice,
-        // These messages are ours and carry no file content.
-        Err(error) => return Err(error.to_string()),
     }
+    record.status = FileStatus::NotInvoice;
     Ok(())
+}
+
+/// Like `analyse`, for the content of an email message.
+fn analyse_message(bytes: &[u8], room: &mut Room, record: &mut FileRecord) -> Result<(), String> {
+    record.container = Some(if bytes.starts_with(&COMPOUND_FILE) {
+        Container::Msg
+    } else {
+        Container::Eml
+    });
+    let mut first_error = None;
+    let mut other_errors = 0;
+    for file in email_files(bytes).map_err(|error| error.to_string())? {
+        match member(file, room) {
+            Ok(Some(member)) => record.members.push(member),
+            // Receipts and other documents are normal in a message.
+            Ok(None) => {}
+            Err(error) if first_error.is_none() => first_error = Some(error),
+            Err(_) => other_errors += 1,
+        }
+    }
+    match first_error {
+        // Not all of them: there can be hundreds.
+        Some(error) if other_errors > 0 => {
+            let error = error.trim_end_matches('.');
+            Err(format!(
+                "{error}. Altri allegati con errori: {other_errors}."
+            ))
+        }
+        Some(error) => Err(error),
+        None => {
+            record.status = match record.members.is_empty() {
+                true => FileStatus::NotInvoice,
+                false => FileStatus::Ok,
+            };
+            Ok(())
+        }
+    }
+}
+
+/// Reads a file attached to a message; `None` if it is not an invoice.
+fn member(file: EmailFile, room: &mut Room) -> Result<Option<Member>, String> {
+    let failed = |error| format!("Allegato «{}»: {error}", file.name);
+    let Some(unwrapped) = unwrap(&file.name, &file.bytes).map_err(failed)? else {
+        return Ok(None);
+    };
+    let invoices = invoices_of(&unwrapped, room).map_err(failed)?;
+    Ok(invoices.map(|invoices| Member {
+        content_hash: content_hash(&file.bytes),
+        name: file.name,
+        container: unwrapped.container,
+        from_pec: file.from_pec,
+        invoices,
+    }))
+}
+
+/// Opens the envelopes of an invoice file; `None` if what they hold is
+/// something else.
+fn unwrap(name: &str, bytes: &[u8]) -> Result<Option<Unwrapped>, String> {
+    match unwrap_file(name, bytes) {
+        Ok(unwrapped) => Ok(Some(unwrapped)),
+        Err(UnwrapError::NotAnInvoice) => Ok(None),
+        Err(error) => Err(error.to_string()),
+    }
+}
+
+/// The invoices to index; `None` if the XML, signed or not, is something else.
+fn invoices_of(unwrapped: &Unwrapped, room: &mut Room) -> Result<Option<Invoices>, String> {
+    match parse_summaries(&unwrapped.xml) {
+        Ok(summaries) if !room.take(&summaries) => Err(TOO_MUCH_TEXT.to_owned()),
+        Ok(summaries) => Ok(Some(Invoices {
+            signed: unwrapped.signed,
+            timestamped: unwrapped.timestamped,
+            summaries,
+        })),
+        Err(ParseError::NotAnInvoice) => Ok(None),
+        // These messages are ours and carry no file content.
+        Err(error) => Err(error.to_string()),
+    }
 }
 
 fn stamp(path: &Path) -> Option<Stamp> {

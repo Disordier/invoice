@@ -2,9 +2,13 @@
 
 use std::path::Path;
 
-use invoice_core::{ReadError, parse_summaries, read_invoice_file, unwrap_file};
+use invoice_core::{
+    EmailFile, ParseError, ReadError, UnwrapError, invoice_files, is_email_name, parse_summaries,
+    read_invoice_file, unwrap_file,
+};
 
 use crate::Failure;
+use crate::terminal::{clean, warn};
 
 pub fn read(path: &Path) -> Result<Vec<u8>, Failure> {
     read_invoice_file(path).map_err(|error| match error {
@@ -23,23 +27,85 @@ pub fn name(path: &Path) -> String {
         .into_owned()
 }
 
-/// The XML of a plain, signed or timestamped invoice.
-pub fn xml(path: &Path) -> Result<Vec<u8>, Failure> {
-    let bytes = read(path)?;
-    let unwrapped =
-        unwrap_file(&name(path), &bytes).map_err(|e| Failure::runtime(e.to_string()))?;
-    Ok(unwrapped.xml)
+/// An invoice chosen by its number.
+pub struct Invoice {
+    /// The file that holds it: the one on the command line, or one attached to
+    /// it if that is a message.
+    pub file: EmailFile,
+    /// The content of that file without envelopes.
+    pub xml: Vec<u8>,
+    /// Its position there.
+    pub body: u32,
+    /// How many invoices the whole file on the command line holds.
+    pub count: u32,
+    /// Whether they are in several files attached to a message.
+    pub scattered: bool,
 }
 
-/// Turns the number of an invoice, counted from 1, into its position.
-pub fn body_index(xml: &[u8], body: u32) -> Result<u32, Failure> {
-    let count = parse_summaries(xml)
-        .map_err(|e| Failure::runtime(e.to_string()))?
-        .len();
-    match body.checked_sub(1) {
-        Some(index) if (index as usize) < count => Ok(index),
-        _ => Err(Failure::runtime(format!(
-            "La fattura {body} non esiste: il file ne contiene {count}, numerate da 1."
-        ))),
+/// The invoice with this number, counted from 1 through all the files of a
+/// message. Of these, those that cannot be read are told and left out.
+pub fn invoice(path: &Path, number: u32) -> Result<Invoice, Failure> {
+    let name = name(path);
+    let files = invoice_files(&name, read(path)?).map_err(|e| Failure::runtime(e.to_string()))?;
+    let is_message = is_email_name(&name);
+    let mut found = None;
+    let (mut count, mut holders) = (0, 0);
+    for file in files {
+        let (xml, bodies) = match open(&file) {
+            Ok(opened) => opened,
+            Err(problem) if !is_message => return Err(Failure::runtime(problem.message)),
+            Err(problem) => {
+                if !problem.not_an_invoice {
+                    let (name, message) = (&file.name, problem.message);
+                    warn(&clean(&format!("Allegato «{name}»: {message}")));
+                }
+                continue;
+            }
+        };
+        let body = number.checked_sub(count + 1).filter(|body| *body < bodies);
+        if let Some(body) = body {
+            found = Some((file, xml, body));
+        }
+        count += bodies;
+        holders += 1;
     }
+    if is_message && count == 0 {
+        return Err(Failure::runtime(
+            "Il messaggio non contiene fatture leggibili.",
+        ));
+    }
+    let Some((file, xml, body)) = found else {
+        return Err(Failure::runtime(format!(
+            "La fattura {number} non esiste: il file ne contiene {count}, numerate da 1."
+        )));
+    };
+    Ok(Invoice {
+        file,
+        xml,
+        body,
+        count,
+        scattered: holders > 1,
+    })
+}
+
+/// Why a file has no invoices to give.
+struct Problem {
+    /// It is readable, and something else.
+    not_an_invoice: bool,
+    message: String,
+}
+
+/// The XML of a plain, signed or timestamped file, and how many invoices it holds.
+fn open(file: &EmailFile) -> Result<(Vec<u8>, u32), Problem> {
+    let xml = unwrap_file(&file.name, &file.bytes)
+        .map_err(|error| Problem {
+            not_an_invoice: matches!(error, UnwrapError::NotAnInvoice),
+            message: error.to_string(),
+        })?
+        .xml;
+    let invoices = parse_summaries(&xml).map_err(|error| Problem {
+        not_an_invoice: matches!(error, ParseError::NotAnInvoice),
+        message: error.to_string(),
+    })?;
+    Ok((xml, invoices.len() as u32))
 }

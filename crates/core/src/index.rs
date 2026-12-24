@@ -2,7 +2,7 @@
 //!
 //! All the SQL lives here; `scan` decides what to write.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::fs::{self, File};
 use std::io::{ErrorKind, Read};
 use std::path::{Path, PathBuf};
@@ -21,7 +21,7 @@ use crate::model::{Container, DocFormat, InvoiceSummary, Party};
 /// Bump when tables change or when parsing/unwrapping accepts more or reads
 /// differently: files that have not changed, including those in error, are not
 /// read again. A database of another version is rebuilt by the next scan.
-const SCHEMA_VERSION: i64 = 6;
+const SCHEMA_VERSION: i64 = 7;
 
 /// How long to wait for another process that is using the database.
 pub(crate) const BUSY_TIMEOUT: Duration = Duration::from_secs(5);
@@ -84,11 +84,17 @@ const UNMARKED_TABLES: [(&str, &[&str]); 3] = [
     ),
 ];
 
+/// In `files`, `member` is empty for the file on disk itself. An email message
+/// has no `content_hash` there, but a row more for each invoice file attached
+/// to it: `member` and `content_hash` are both the hash of that file,
+/// `member_name` its name, `pec` whether it was in a PEC envelope. What decides
+/// whether the message is read again is only in its own row.
 const SCHEMA: &str = "
     CREATE TABLE IF NOT EXISTS files (
-        path TEXT PRIMARY KEY, size INTEGER, mtime_ns INTEGER, content_hash TEXT,
-        container TEXT, status TEXT, error TEXT);
-    CREATE INDEX IF NOT EXISTS files_hash ON files (content_hash, path);
+        path TEXT NOT NULL, member TEXT NOT NULL, size INTEGER, mtime_ns INTEGER,
+        content_hash TEXT, container TEXT, status TEXT, error TEXT, member_name TEXT,
+        pec INTEGER NOT NULL, PRIMARY KEY (path, member));
+    CREATE INDEX IF NOT EXISTS files_hash ON files (content_hash, member, path);
     CREATE TABLE IF NOT EXISTS invoices (
         content_hash TEXT, body_index INTEGER, body_count INTEGER, format TEXT,
         doc_type TEXT, number TEXT, number_key TEXT, date TEXT, year INTEGER, month INTEGER,
@@ -106,27 +112,31 @@ const SCHEMA: &str = "
     CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value BLOB);
 ";
 
-/// Whether any copy of a content is in the PEC folder. A range rather than
-/// `LIKE`, which ignores case and cannot use the index.
+/// Whether any copy of a content is in the PEC folder or was in a PEC envelope.
+/// A range rather than `LIKE`, which ignores case.
 macro_rules! from_pec {
     ($hash:literal) => {
         concat!(
             "EXISTS (SELECT 1 FROM files f WHERE f.content_hash = ",
             $hash,
-            " AND f.path >= 'PEC/' AND f.path < 'PEC0')"
+            " AND (f.pec OR f.path >= 'PEC/' AND f.path < 'PEC0'))"
         )
     };
 }
 
-/// What `read_row` expects, from `invoices i`.
+/// What `read_row` expects, from `invoices i`. The first copy is that of
+/// `Index::copies`.
 const ROW_COLUMNS: &str = "
     i.content_hash,
-    (SELECT min(f.path) FROM files f WHERE f.content_hash = i.content_hash),
+    (SELECT f.path FROM files f WHERE f.content_hash = i.content_hash
+     ORDER BY f.member, f.path LIMIT 1),
     i.body_index, i.body_count, i.format, i.doc_type, i.number, i.date,
     i.supplier_name, i.supplier_vat_id, i.supplier_tax_code,
     i.customer_name, i.customer_vat_id, i.customer_tax_code,
     i.causale, i.attachment_count, i.has_xmldsig, i.signed, i.timestamped, i.from_pec,
-    EXISTS (SELECT 1 FROM flags g WHERE g.content_hash = i.content_hash)";
+    EXISTS (SELECT 1 FROM flags g WHERE g.content_hash = i.content_hash),
+    (SELECT f.member_name FROM files f WHERE f.content_hash = i.content_hash
+     ORDER BY f.member, f.path LIMIT 1)";
 
 #[derive(Debug, thiserror::Error)]
 pub enum IndexError {
@@ -171,15 +181,27 @@ pub struct Filter {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Row {
     pub content_hash: String,
-    /// The first copy in alphabetical order, relative to the working folder
-    /// and `/` separated. Empty if there is none, which a scan never leaves.
+    /// The file on disk of the first of [`Index::copies`], relative to the
+    /// working folder and `/` separated. Empty if there is none, which a scan
+    /// never leaves.
     pub path: PathBuf,
+    /// The name of the attached file, if that copy is inside a message.
+    pub member_name: Option<String>,
     pub summary: InvoiceSummary,
     pub signed: bool,
     pub timestamped: bool,
-    /// Whether any copy is in the PEC folder.
+    /// Whether any copy is in the PEC folder or was in a PEC envelope.
     pub from_pec: bool,
     pub flagged: bool,
+}
+
+/// Where a copy of a content is.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Copy {
+    /// The file on disk, relative to the working folder and `/` separated.
+    pub path: PathBuf,
+    /// The name of the attached file, if the copy is inside a message.
+    pub member_name: Option<String>,
 }
 
 /// A supplier or customer that can be filtered on.
@@ -206,20 +228,41 @@ pub(crate) enum FileStatus {
     Error,
 }
 
-/// What was found in a file: its row of the `files` table and its invoices.
+/// What was found in a file on disk: its rows of the `files` table and its
+/// invoices.
 pub(crate) struct FileRecord {
     /// Relative to the working folder, `/` separated.
     pub path: String,
     /// `None` makes the next scan read the file again.
     pub stamp: Option<Stamp>,
+    /// `None` also for a message, whose own bytes are not an invoice.
     pub content_hash: Option<String>,
     pub container: Option<Container>,
     pub status: FileStatus,
     pub error: Option<String>,
+    pub invoices: Invoices,
+    /// The invoice files attached to it, if it is a message; there can be some
+    /// even if it is in error.
+    pub members: Vec<Member>,
+}
+
+/// An invoice file attached to a message.
+pub(crate) struct Member {
+    pub content_hash: String,
+    pub name: String,
+    pub container: Container,
+    /// Whether it was in a PEC envelope.
+    pub from_pec: bool,
+    pub invoices: Invoices,
+}
+
+/// The invoices of one content.
+#[derive(Default)]
+pub(crate) struct Invoices {
     /// Whether the container is signed.
     pub signed: bool,
     pub timestamped: bool,
-    pub invoices: Vec<InvoiceSummary>,
+    pub summaries: Vec<InvoiceSummary>,
 }
 
 pub struct Index {
@@ -315,16 +358,20 @@ impl Index {
     }
 
     /// Forgets copies of a content that are not in the folder any more, with its
-    /// invoices if no copy is left. A path that meanwhile holds something else
-    /// stays. For who removes files without waiting for the next scan.
+    /// invoices if no copy is left. A message goes with all that is in it. A path
+    /// that meanwhile does not hold the content stays. For who removes files
+    /// without waiting for the next scan.
     pub fn forget(&self, content_hash: &str, paths: &[PathBuf]) -> Result<(), IndexError> {
         let transaction = self.begin()?;
         for path in paths.iter().filter_map(|path| path.to_str()) {
-            transaction
-                .prepare_cached("DELETE FROM files WHERE path = ?1 AND content_hash = ?2")?
-                .execute([path, content_hash])?;
+            if self
+                .hashes_of(path)?
+                .iter()
+                .any(|hash| hash == content_hash)
+            {
+                self.remove(path)?;
+            }
         }
-        self.settle(content_hash)?;
         transaction.commit()?;
         Ok(())
     }
@@ -369,20 +416,71 @@ impl Index {
         Ok(row)
     }
 
-    /// The paths of all the copies of a content, in alphabetical order.
-    pub fn paths(&self, content_hash: &str) -> Result<Vec<PathBuf>, IndexError> {
-        let mut statement = self
-            .connection
-            .prepare("SELECT path FROM files WHERE content_hash = ?1 ORDER BY path")?;
+    /// All the copies of a content: first those that are files of their own, then
+    /// those inside messages, both in alphabetical order of path.
+    pub fn copies(&self, content_hash: &str) -> Result<Vec<Copy>, IndexError> {
+        // All the copies inside messages have the same `member`.
+        let mut statement = self.connection.prepare_cached(
+            "SELECT path, member_name FROM files WHERE content_hash = ?1 ORDER BY member, path",
+        )?;
         let rows = statement.query_map([content_hash], |row| {
-            row.get::<_, String>(0).map(PathBuf::from)
+            Ok(Copy {
+                path: row.get::<_, String>(0)?.into(),
+                member_name: row.get(1)?,
+            })
         })?;
         Ok(rows.collect::<Result<_, _>>()?)
     }
 
+    /// The files on disk that hold a content, each once, in the order of
+    /// [`Index::copies`].
+    pub fn paths(&self, content_hash: &str) -> Result<Vec<PathBuf>, IndexError> {
+        // A message has one row for each content.
+        let copies = self.copies(content_hash)?.into_iter();
+        Ok(copies.map(|copy| copy.path).collect())
+    }
+
+    /// Whether any file, or any invoice file attached to a message, has this
+    /// content. The files that are not invoices count too.
+    pub fn contains(&self, content_hash: &str) -> Result<bool, IndexError> {
+        let sql = "SELECT EXISTS (SELECT 1 FROM files WHERE content_hash = ?1)";
+        let mut statement = self.connection.prepare_cached(sql)?;
+        Ok(statement.query_row([content_hash], |row| row.get(0))?)
+    }
+
+    /// How many invoices, of contents other than `except`, would be left without
+    /// a copy if these files were removed: a message can hold several.
+    pub fn only_in(&self, paths: &[PathBuf], except: &[String]) -> Result<u64, IndexError> {
+        // Reads the same state throughout, whatever others write.
+        let transaction = self.connection.unchecked_transaction()?;
+        let paths: HashSet<&Path> = paths.iter().map(PathBuf::as_path).collect();
+        let mut seen: HashSet<String> = except.iter().cloned().collect();
+        let mut invoices = 0;
+        for path in paths.iter().filter_map(|path| path.to_str()) {
+            for hash in self.hashes_of(path)? {
+                if seen.contains(&hash) {
+                    continue;
+                }
+                let copies = self.copies(&hash)?;
+                if copies
+                    .iter()
+                    .all(|copy| paths.contains(copy.path.as_path()))
+                {
+                    invoices += transaction
+                        .prepare_cached("SELECT count(*) FROM invoices WHERE content_hash = ?1")?
+                        .query_row([&hash], |row| row.get::<_, i64>(0))?;
+                }
+                seen.insert(hash);
+            }
+        }
+        Ok(invoices as u64)
+    }
+
     /// The files that could not be read as invoices when they were last looked
     /// at, whichever scan that was: the path relative to the working folder,
-    /// `/` separated, and a message for the user. In alphabetical order.
+    /// `/` separated, and a message for the user. In alphabetical order. A
+    /// message is among them also if only some of its attached files are in
+    /// error.
     pub fn errors(&self) -> Result<Vec<(String, String)>, IndexError> {
         let mut statement = self.connection.prepare(
             "SELECT path, ifnull(error, '') FROM files WHERE status = 'error' ORDER BY path",
@@ -563,7 +661,7 @@ impl Index {
     pub(crate) fn files(&self) -> Result<HashMap<String, Option<Stamp>>, IndexError> {
         let mut statement = self
             .connection
-            .prepare("SELECT path, size, mtime_ns FROM files")?;
+            .prepare("SELECT path, size, mtime_ns FROM files WHERE member = ''")?;
         let rows = statement.query_map([], |row| {
             let size: Option<i64> = row.get(1)?;
             let mtime_ns: Option<i64> = row.get(2)?;
@@ -578,42 +676,54 @@ impl Index {
     /// Writes a file and its invoices in place of what was known of its path.
     /// To be called in a transaction.
     pub(crate) fn save(&self, file: &FileRecord) -> Result<(), IndexError> {
-        let previous = self.hash_of(&file.path)?;
+        let previous = self.hashes_of(&file.path)?;
+        self.delete_rows(&file.path)?;
+        // All the rows come first: the invoices take their PEC origin from them.
         self.save_file(file)?;
-        if let Some(hash) = &file.content_hash {
-            for invoice in &file.invoices {
-                let signed = file.signed || invoice.has_xmldsig;
-                self.save_invoice(hash, invoice, signed, file.timestamped)?;
+        for member in &file.members {
+            self.save_member(&file.path, member)?;
+        }
+        let own = file.content_hash.iter().map(|hash| (hash, &file.invoices));
+        let members = file.members.iter().map(|m| (&m.content_hash, &m.invoices));
+        let mut held = HashSet::new();
+        for (hash, invoices) in own.chain(members) {
+            held.insert(hash);
+            for invoice in &invoices.summaries {
+                let signed = invoices.signed || invoice.has_xmldsig;
+                self.save_invoice(hash, invoice, signed, invoices.timestamped)?;
             }
         }
-        if previous != file.content_hash
-            && let Some(hash) = &previous
-        {
+        for hash in previous.iter().filter(|hash| !held.contains(hash)) {
             self.settle(hash)?;
         }
         Ok(())
     }
 
-    /// Forgets a file, with its invoices if there is no other copy. To be called
-    /// in a transaction.
+    /// Forgets a file and all that is in it, with the invoices that have no other
+    /// copy. To be called in a transaction.
     pub(crate) fn remove(&self, path: &str) -> Result<(), IndexError> {
-        let hash = self.hash_of(path)?;
+        let hashes = self.hashes_of(path)?;
+        self.delete_rows(path)?;
+        for hash in &hashes {
+            self.settle(hash)?;
+        }
+        Ok(())
+    }
+
+    /// The contents of a file on disk: its own, or those attached to it.
+    fn hashes_of(&self, path: &str) -> Result<Vec<String>, IndexError> {
+        let mut statement = self.connection.prepare_cached(
+            "SELECT content_hash FROM files WHERE path = ?1 AND content_hash IS NOT NULL",
+        )?;
+        let hashes = statement.query_map([path], |row| row.get(0))?;
+        Ok(hashes.collect::<Result<_, _>>()?)
+    }
+
+    fn delete_rows(&self, path: &str) -> Result<(), IndexError> {
         self.connection
             .prepare_cached("DELETE FROM files WHERE path = ?1")?
             .execute([path])?;
-        match hash {
-            Some(hash) => self.settle(&hash),
-            None => Ok(()),
-        }
-    }
-
-    fn hash_of(&self, path: &str) -> Result<Option<String>, IndexError> {
-        let hash = self
-            .connection
-            .prepare_cached("SELECT content_hash FROM files WHERE path = ?1")?
-            .query_row([path], |row| row.get(0))
-            .optional()?;
-        Ok(hash.flatten())
+        Ok(())
     }
 
     /// Brings the invoices of a content in line with the files after one of them
@@ -637,11 +747,6 @@ impl Index {
     }
 
     fn save_file(&self, file: &FileRecord) -> Result<(), IndexError> {
-        let container = file.container.map(|c| match c {
-            Container::Xml => "xml",
-            Container::P7m => "p7m",
-            Container::Tsd => "tsd",
-        });
         let status = match file.status {
             FileStatus::Ok => "ok",
             FileStatus::NotInvoice => "not_invoice",
@@ -649,18 +754,35 @@ impl Index {
         };
         self.connection
             .prepare_cached(
-                "INSERT OR REPLACE INTO files
-                 (path, size, mtime_ns, content_hash, container, status, error)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+                "INSERT INTO files
+                 (path, member, size, mtime_ns, content_hash, container, status, error, pec)
+                 VALUES (?1, '', ?2, ?3, ?4, ?5, ?6, ?7, 0)",
             )?
             .execute(params![
                 file.path,
                 file.stamp.map(|s| s.size),
                 file.stamp.map(|s| s.mtime_ns),
                 file.content_hash,
-                container,
+                file.container.map(container_name),
                 status,
                 file.error,
+            ])?;
+        Ok(())
+    }
+
+    fn save_member(&self, path: &str, member: &Member) -> Result<(), IndexError> {
+        self.connection
+            .prepare_cached(
+                "INSERT INTO files
+                 (path, member, content_hash, container, status, member_name, pec)
+                 VALUES (?1, ?2, ?2, ?3, 'ok', ?4, ?5)",
+            )?
+            .execute(params![
+                path,
+                member.content_hash,
+                container_name(member.container),
+                member.name,
+                member.from_pec,
             ])?;
         Ok(())
     }
@@ -965,6 +1087,7 @@ fn read_row(row: &rusqlite::Row) -> rusqlite::Result<Row> {
         timestamped: row.get(18)?,
         from_pec: row.get(19)?,
         flagged: row.get(20)?,
+        member_name: row.get(21)?,
     })
 }
 
@@ -1002,15 +1125,26 @@ fn where_clause(f: &Filter) -> (String, Vec<Value>) {
     (conditions.join(" AND "), values)
 }
 
-/// Whether the invoices of one file take no more than `MAX_STORED_TEXT`.
-pub(crate) fn fits(invoices: &[InvoiceSummary]) -> bool {
-    let mut left = MAX_STORED_TEXT;
-    invoices.iter().all(|invoice| {
-        let size = stored_text(invoice);
-        let fits = size <= left;
-        left = left.saturating_sub(size);
-        fits
-    })
+/// How much text one file on disk may still put in `invoices`, up to
+/// `MAX_STORED_TEXT` for all the contents in it.
+pub(crate) struct Room(usize);
+
+impl Room {
+    pub(crate) fn new() -> Room {
+        Room(MAX_STORED_TEXT)
+    }
+
+    /// Makes place for the invoices of one content; `false`, taking nothing, if
+    /// there is not enough.
+    pub(crate) fn take(&mut self, invoices: &[InvoiceSummary]) -> bool {
+        let left = invoices.iter().try_fold(self.0, |left, invoice| {
+            left.checked_sub(stored_text(invoice))
+        });
+        if let Some(left) = left {
+            self.0 = left;
+        }
+        left.is_some()
+    }
 }
 
 /// Bytes of all the texts that `save_invoice` writes, without making the long
@@ -1042,6 +1176,16 @@ fn stored_text(invoice: &InvoiceSummary) -> usize {
         + party(&invoice.supplier)
         + party(&invoice.customer)
         + invoice.causale.as_deref().map_or(0, twice)
+}
+
+fn container_name(container: Container) -> &'static str {
+    match container {
+        Container::Xml => "xml",
+        Container::P7m => "p7m",
+        Container::Tsd => "tsd",
+        Container::Eml => "eml",
+        Container::Msg => "msg",
+    }
 }
 
 fn format_name(format: DocFormat) -> &'static str {

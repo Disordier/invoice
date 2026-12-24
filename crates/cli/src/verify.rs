@@ -3,18 +3,19 @@
 use std::io::Write;
 
 use chrono::{DateTime, Utc};
-use invoice_core::{Integrity, SIGNATURE_NOTES, SignatureKind, SignatureReport, verify};
+use invoice_core::{
+    Integrity, SIGNATURE_NOTES, SignatureKind, SignatureReport, is_email_name, verify,
+};
 use serde_json::{Value, json};
 
 use crate::args::VerifyArgs;
-use crate::terminal::{self, clean};
+use crate::terminal::{self, clean, warn};
 use crate::{Failure, NOT_VALID, document};
 
 pub fn command(args: &VerifyArgs, out: &mut dyn Write) -> Result<u8, Failure> {
-    let bytes = document::read(&args.file)?;
+    let (name, bytes) = signed_file(args)?;
     // Given the file as it is: the signatures are in what unwrapping discards.
-    let report =
-        verify(&document::name(&args.file), &bytes).map_err(|e| Failure::runtime(e.to_string()))?;
+    let report = verify(&name, &bytes).map_err(|e| Failure::runtime(e.to_string()))?;
     if args.json {
         writeln!(out, "{}", terminal::json(&report_json(&report)))?;
     } else {
@@ -29,6 +30,24 @@ pub fn command(args: &VerifyArgs, out: &mut dyn Write) -> Result<u8, Failure> {
     } else {
         0
     })
+}
+
+/// The name and the content of the file to verify.
+fn signed_file(args: &VerifyArgs) -> Result<(String, Vec<u8>), Failure> {
+    let name = document::name(&args.file);
+    // What is signed may also be something else than an invoice, or be damaged.
+    if args.body.is_none() && !is_email_name(&name) {
+        return Ok((name, document::read(&args.file)?));
+    }
+    let invoice = document::invoice(&args.file, args.body.unwrap_or(1))?;
+    if args.body.is_none() && invoice.scattered {
+        warn(&format!(
+            "Il messaggio contiene {} fatture in più file: \
+             è verificato solo quello della prima (vedi --body).",
+            invoice.count
+        ));
+    }
+    Ok((invoice.file.name, invoice.file.bytes))
 }
 
 fn write_text(report: &SignatureReport, out: &mut dyn Write) -> std::io::Result<()> {

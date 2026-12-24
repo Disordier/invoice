@@ -11,12 +11,14 @@ pub enum DocFormat {
     Semplificata,
 }
 
-/// What an invoice file is wrapped in.
+/// What an invoice file is wrapped in, or the kind of message that holds some.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Container {
     Xml,
     P7m,
     Tsd,
+    Eml,
+    Msg,
 }
 
 /// Supplier or customer of an invoice.

@@ -11,11 +11,11 @@ invoice scan <cartella> [--db <file>] [--rebind]
 invoice list <cartella> [--db <file>] [--year N] [--month N] [--supplier ID] [--customer ID]
                         [--flagged|--unflagged] [--text "…"] [--limit N] [--offset N] [--json] [--errors]
 invoice render <file> [--view semplificata|completa | --xsl <file>] [--body N] [-o <out.html>] [--force]
-invoice verify <file> [--json] [--strict]
+invoice verify <file> [--body N] [--json] [--strict]
 invoice attachments <file> [--body N] [--extract <cartella>] [--json]
 ```
 
-`invoice <comando> --help` descrive le opzioni. I file possono essere `.xml`, `.p7m` o `.tsd`.
+`invoice <comando> --help` descrive le opzioni. I file possono essere `.xml`, `.p7m` o `.tsd`, oppure messaggi `.eml` o `.msg` che ne hanno in allegato: `list` li mostra come `messaggio.eml › allegato.xml`, e `--body N` conta le fatture attraverso tutti gli allegati.
 
 - `scan` aggiorna l'indice della cartella (sottocartelle comprese).
   Se la cartella è stata spostata o rinominata, `--rebind` associa alla nuova posizione l'indice indicato con `--db`, conservando i contrassegni.

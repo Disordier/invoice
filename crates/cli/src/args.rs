@@ -150,7 +150,10 @@ pub struct ListArgs {
 
 #[derive(Args)]
 pub struct RenderArgs {
-    #[arg(value_name = "FILE", help = "Fattura: .xml, .p7m o .tsd")]
+    #[arg(
+        value_name = "FILE",
+        help = "Fattura: .xml, .p7m o .tsd, oppure messaggio .eml o .msg"
+    )]
     pub file: PathBuf,
     #[arg(
         long,
@@ -169,7 +172,7 @@ pub struct RenderArgs {
         long,
         value_name = "N",
         default_value_t = 1,
-        help = "Fattura del lotto, a partire da 1 (predefinito: 1)"
+        help = "Fattura del lotto o del messaggio, a partire da 1 (predefinito: 1)"
     )]
     pub body: u32,
     #[arg(
@@ -185,8 +188,18 @@ pub struct RenderArgs {
 
 #[derive(Args)]
 pub struct VerifyArgs {
-    #[arg(value_name = "FILE", help = "Fattura: .xml, .p7m o .tsd")]
+    #[arg(
+        value_name = "FILE",
+        help = "Fattura: .xml, .p7m o .tsd, oppure messaggio .eml o .msg"
+    )]
     pub file: PathBuf,
+    #[arg(
+        long,
+        value_name = "N",
+        help = "Verifica il file che contiene questa fattura del messaggio, a partire da 1 \
+                (predefinito: 1)"
+    )]
+    pub body: Option<u32>,
     #[arg(long, help = "Scrive il risultato in formato JSON")]
     pub json: bool,
     #[arg(long, help = "Esce con il codice 3 se una firma non è 'valida'")]
@@ -195,13 +208,16 @@ pub struct VerifyArgs {
 
 #[derive(Args)]
 pub struct AttachmentsArgs {
-    #[arg(value_name = "FILE", help = "Fattura: .xml, .p7m o .tsd")]
+    #[arg(
+        value_name = "FILE",
+        help = "Fattura: .xml, .p7m o .tsd, oppure messaggio .eml o .msg"
+    )]
     pub file: PathBuf,
     #[arg(
         long,
         value_name = "N",
         default_value_t = 1,
-        help = "Fattura del lotto, a partire da 1 (predefinito: 1)"
+        help = "Fattura del lotto o del messaggio, a partire da 1 (predefinito: 1)"
     )]
     pub body: u32,
     #[arg(
