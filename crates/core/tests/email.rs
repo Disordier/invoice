@@ -362,6 +362,26 @@ fn rotto() {
     }
 }
 
+/// The library skips the header fields past its limits: an attachment named in
+/// one of them would be lost without a word.
+#[test]
+fn intestazioni_oltre_i_limiti() {
+    let padding = format!("X-Riempitivo: {}\r\n", "a".repeat(1 << 20));
+    let hidden = format!("{padding}{}", attachment("f.xml", INVOICE));
+    let outer = message("", "x", std::slice::from_ref(&hidden));
+    let inner = [
+        attached_message("m.eml", &outer),
+        attachment("m.eml", outer.as_bytes()),
+    ];
+    for text in [
+        outer.clone(),
+        message("", "y", &inner[..1]),
+        message("", "y", &inner[1..]),
+    ] {
+        assert_eq!(quickly(&text, None).err(), Some(EmailError::Malformed));
+    }
+}
+
 #[test]
 fn stessi_byte_una_volta() {
     let text = message(

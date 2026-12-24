@@ -1,6 +1,6 @@
 # Licenze di terze parti
 <!-- Generato da tools/third-party-notices.py: non modificare a mano. -->
-<!-- inputs: 95924af285b9833c8fe28ec8ed96237b6d9da11d3d787c48d91f8364f58a0a33 -->
+<!-- inputs: 184801eb3596590db85d8a97468dffcbe092964bee64fe6043f876bd473eeb19 -->
 
 Componenti di altri autori contenuti nell'applicazione e nel programma a riga di comando, con le loro licenze.
 
@@ -10,7 +10,7 @@ Copyright (c) 2026 invoice contributors. A scelta, sotto licenza MIT oppure Apac
 
 ## Componenti Rust
 
-394 crate, collegati nei programmi su almeno uno dei sistemi. Per ciascuno: nome, versione, licenza dichiarata e avvisi di copyright (dove il pacchetto non ne riporta, gli autori dichiarati). I sorgenti di ogni crate sono su `https://crates.io/crates/<nome>/<versione>`.
+395 crate, collegati nei programmi su almeno uno dei sistemi. Per ciascuno: nome, versione, licenza dichiarata e avvisi di copyright (dove il pacchetto non ne riporta, gli autori dichiarati). I sorgenti di ogni crate sono su `https://crates.io/crates/<nome>/<versione>`.
 
 - **adler2 2.0.1** (0BSD OR MIT OR Apache-2.0). Copyright (C) Jonas Schievink <jonasschievink@gmail.com>
 - **aho-corasick 1.1.5** (Unlicense OR MIT). Copyright (c) 2015 Andrew Gallant
@@ -54,6 +54,7 @@ Copyright (c) 2026 invoice contributors. A scelta, sotto licenza MIT oppure Apac
 - **cargo-platform 0.3.3** (MIT OR Apache-2.0). autori: vedi https://github.com/rust-lang/cargo
 - **cargo_metadata 0.23.1** (MIT). autori: Oliver Schneider <git-spam-no-reply9815368754983@oli-obk.de>
 - **cfb 0.14.0** (MIT). Copyright (c) 2017 Matthew D. Steele
+- **cfb 0.17.0** (MIT). Copyright (c) 2017 Matthew D. Steele
 - **cfg-if 1.0.5** (MIT OR Apache-2.0). Copyright (c) 2014 Alex Crichton
 - **chrono 0.4.46** (MIT OR Apache-2.0). Copyright (c) 2014, Kang Seonghoon
 - **clap 4.6.10** (MIT OR Apache-2.0). Copyright Individual contributors; Copyright (c) Individual contributors

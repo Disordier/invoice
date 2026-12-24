@@ -6,6 +6,7 @@ license.workspace = true
 
 [dependencies]
 base64 = "0.23.1"
+cfb = "0.17.0"
 chrono = { version = "0.4.46", default-features = false, features = ["std"] }
 cms = "0.2.3"
 der = { version = "0.7.10", features = ["oid"] }

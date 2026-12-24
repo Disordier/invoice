@@ -15,6 +15,7 @@ mod index;
 mod input;
 mod location;
 mod model;
+mod msg;
 mod parse;
 mod render;
 mod sanitize;
@@ -38,6 +39,9 @@ pub use index::{Facet, Filter, Index, IndexError, Row};
 pub use input::{ReadError, read_invoice_file};
 pub use location::{default_index_path, default_store_path};
 pub use model::{Container, DocFormat, InvoiceSummary, Party};
+#[doc(hidden)]
+pub use msg::msg_files_within;
+pub use msg::{email_files, msg_files};
 pub use parse::{ParseError, extract_body, parse_summaries};
 #[doc(hidden)]
 pub use render::own_stylesheets;

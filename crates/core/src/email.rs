@@ -1,6 +1,6 @@
 //! `.eml` messages → the attached files that may be invoices. Names and
 //! contents come from the sender and are treated as hostile: nothing here
-//! touches the disk.
+//! touches the disk. What is found, and the limits, are shared with `.msg`.
 
 use std::collections::HashMap;
 use std::collections::hash_map::Entry;
@@ -11,15 +11,15 @@ use sha2::{Digest, Sha256};
 use crate::attachments::safe_file_name;
 
 /// Maximum number of messages one inside the other, the outermost included.
-const MAX_MESSAGES_DEEP: usize = 5;
+pub(crate) const MAX_MESSAGES_DEEP: usize = 5;
 /// Maximum number of MIME parts, those of the attached messages included.
 const MAX_PARTS: usize = 1000;
 /// Largest total of what is decoded. The message of [`EmailError::TooLarge`]
 /// states it.
-const MAX_DECODED: u64 = 200 * 1024 * 1024;
+pub(crate) const MAX_DECODED: u64 = 200 * 1024 * 1024;
 
 /// The name a PEC envelope gives to the message it carries.
-const PEC_MESSAGE: &str = "postacert.eml";
+pub(crate) const PEC_MESSAGE: &str = "postacert.eml";
 /// The header that marks a PEC envelope.
 const PEC_HEADER: &str = "X-Trasporto";
 
@@ -52,7 +52,7 @@ pub(crate) fn is_candidate_name(name: &str) -> bool {
     has_extension(name, &["xml", "p7m", "tsd"])
 }
 
-fn has_extension(name: &str, wanted: &[&str]) -> bool {
+pub(crate) fn has_extension(name: &str, wanted: &[&str]) -> bool {
     name.rsplit_once('.')
         .is_some_and(|(_, found)| wanted.iter().any(|w| found.eq_ignore_ascii_case(w)))
 }
@@ -70,30 +70,55 @@ pub fn eml_files(bytes: &[u8]) -> Result<Vec<EmailFile>, EmailError> {
 /// [`eml_files`] with the limit on what is decoded given, for the tests.
 #[doc(hidden)]
 pub fn eml_files_within(bytes: &[u8], limit: u64) -> Result<Vec<EmailFile>, EmailError> {
-    let mut reader = Reader {
-        files: Vec::new(),
-        found: HashMap::new(),
-        parts: 0,
-        left: limit,
-    };
+    let mut reader = Reader::new(limit);
     if !reader.message(bytes, 1, false)? {
         return Err(EmailError::Malformed);
     }
     Ok(reader.files)
 }
 
-struct Reader {
-    files: Vec<EmailFile>,
+/// What has been found in a message, and how much of the limits it has used.
+pub(crate) struct Reader {
+    pub(crate) files: Vec<EmailFile>,
     /// Where in `files` each content is, by its hash.
     found: HashMap<[u8; 32], usize>,
     parts: usize,
     /// What may still be decoded.
-    left: u64,
+    pub(crate) left: u64,
 }
 
 impl Reader {
-    /// Reads a message `depth` messages down; `false` if it is not one.
-    fn message(&mut self, bytes: &[u8], depth: usize, from_pec: bool) -> Result<bool, EmailError> {
+    /// `limit` is the largest total of what may be decoded.
+    pub(crate) fn new(limit: u64) -> Self {
+        Reader {
+            files: Vec::new(),
+            found: HashMap::new(),
+            parts: 0,
+            left: limit,
+        }
+    }
+
+    pub(crate) fn count_parts(&mut self, parts: usize) -> Result<(), EmailError> {
+        self.parts += parts;
+        if self.parts > MAX_PARTS {
+            return Err(EmailError::TooManyParts);
+        }
+        Ok(())
+    }
+
+    /// Takes `len` bytes off what may still be decoded.
+    pub(crate) fn charge(&mut self, len: u64) -> Result<(), EmailError> {
+        self.left = self.left.checked_sub(len).ok_or(EmailError::TooLarge)?;
+        Ok(())
+    }
+
+    /// Reads an `.eml` message `depth` messages down; `false` if it is not one.
+    pub(crate) fn message(
+        &mut self,
+        bytes: &[u8],
+        depth: usize,
+        from_pec: bool,
+    ) -> Result<bool, EmailError> {
         // Encoded attached messages are left to us, which count what they
         // decode to. The library opens the others, and recurses in neither.
         let parser = MessageParser::new()
@@ -102,16 +127,21 @@ impl Reader {
         let Some(message) = parser.parse(bytes) else {
             return Ok(false);
         };
-        self.parts += message.parts().len();
-        if self.parts > MAX_PARTS {
-            return Err(EmailError::TooManyParts);
-        }
+        self.count_parts(message.parts().len())?;
         // With the parts within the limit, what was left closed is too deep.
         if message
             .parts()
             .any(|part| part.flags().contains(PartFlags::LIMIT_REACHED))
         {
             return Err(EmailError::TooDeep);
+        }
+        // Header fields past the limits of the library are skipped, and an
+        // attachment named in one of them would be lost.
+        if message
+            .parts()
+            .any(|part| part.flags().contains(PartFlags::HEADER_LIMIT))
+        {
+            return Err(EmailError::Malformed);
         }
         self.walk(message.root(), depth, from_pec)?;
         Ok(true)
@@ -169,14 +199,11 @@ impl Reader {
     }
 
     fn decode(&mut self, part: MessagePart) -> Result<Vec<u8>, EmailError> {
-        self.left = self
-            .left
-            .checked_sub(part.decoded_len() as u64)
-            .ok_or(EmailError::TooLarge)?;
+        self.charge(part.decoded_len() as u64)?;
         Ok(part.decoded().into_owned())
     }
 
-    fn add(&mut self, name: &str, bytes: Vec<u8>, from_pec: bool) {
+    pub(crate) fn add(&mut self, name: &str, bytes: Vec<u8>, from_pec: bool) {
         match self.found.entry(Sha256::digest(&bytes).into()) {
             Entry::Occupied(at) => self.files[*at.get()].from_pec |= from_pec,
             Entry::Vacant(free) => {
