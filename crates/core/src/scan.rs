@@ -473,14 +473,7 @@ fn analyse_message(bytes: &[u8], record: &mut FileRecord) -> Result<(), String> 
 /// cannot be read is an error only if it is named as an invoice: the signature
 /// of ordinary mail, or an encrypted document, is nothing to tell the user.
 fn member(file: EmailFile, room: &mut Room) -> Result<Option<Member>, String> {
-    let read = unwrap(&file.name, &file.bytes).and_then(|unwrapped| {
-        let Some(unwrapped) = unwrapped else {
-            return Ok(None);
-        };
-        let invoices = invoices_of(&unwrapped)?;
-        Ok(invoices.map(|invoices| (unwrapped.container, invoices)))
-    });
-    let (container, invoices) = match read {
+    let (container, invoices) = match read_invoices(&file.name, &file.bytes) {
         Ok(Some(read)) => read,
         Err(error) if is_sdi_invoice_name(&file.name) => {
             return Err(format!("Allegato «{}»: {error}", file.name));
@@ -497,6 +490,22 @@ fn member(file: EmailFile, room: &mut Room) -> Result<Option<Member>, String> {
         from_pec: file.from_pec,
         invoices,
     }))
+}
+
+/// Whether a file, on its own or attached to a message, can be read as an
+/// invoice: by the rule of the scan, which lists it if so.
+pub fn is_invoice(file_name: &str, bytes: &[u8]) -> bool {
+    matches!(read_invoices(file_name, bytes), Ok(Some(_)))
+}
+
+/// The invoices in a file, whatever envelopes it has; `None` if it is something
+/// else.
+fn read_invoices(name: &str, bytes: &[u8]) -> Result<Option<(Container, Invoices)>, String> {
+    let Some(unwrapped) = unwrap(name, bytes)? else {
+        return Ok(None);
+    };
+    let invoices = invoices_of(&unwrapped)?;
+    Ok(invoices.map(|invoices| (unwrapped.container, invoices)))
 }
 
 /// Opens the envelopes of an invoice file; `None` if what they hold is

@@ -128,13 +128,13 @@ test('the actions on the files are called', async () => {
   await api.exportHtml(id, view, '/x/a.html');
   await api.reveal('h');
   await api.countFiles(['h']);
-  await api.deleteInvoices(['h'], { files: 2, invoices: 1 });
+  await api.deleteInvoices(['h'], { files: 2, invoices: 1, alsoGone: 0 });
   expect(invoke.mock.calls).toEqual([
     ['html_name', { fileName: 'a.xml' }],
     ['export_html', { id, view, path: '/x/a.html' }],
     ['reveal', { hash: 'h' }],
     ['count_files', { hashes: ['h'] }],
-    ['delete_invoices', { hashes: ['h'], confirmed: { files: 2, invoices: 1 } }],
+    ['delete_invoices', { hashes: ['h'], confirmed: { files: 2, invoices: 1, alsoGone: 0 } }],
   ]);
 });
 

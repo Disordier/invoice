@@ -107,7 +107,7 @@ test('the question tells of the other invoices of the messages', async () => {
   // They are of messages, not of a file with several invoices.
   expect(question()).not.toContain('non selezionate');
   await click(inDialog('Sposta nel cestino'));
-  expect(api.deleteInvoices).toHaveBeenCalledExactlyOnceWith(hashes, { files: 1200, invoices: 5 });
+  expect(api.deleteInvoices).toHaveBeenCalledExactlyOnceWith(hashes, { files: 1200, invoices: 5, alsoGone: 3 });
 });
 
 test.each([
@@ -173,7 +173,7 @@ test('after deleting the selection is empty and the preview of a deleted invoice
 
   await click(trash());
   await click(inDialog('Sposta nel cestino'));
-  expect(api.deleteInvoices).toHaveBeenCalledExactlyOnceWith(hashes, { files: 2, invoices: 2 });
+  expect(api.deleteInvoices).toHaveBeenCalledExactlyOnceWith(hashes, { files: 2, invoices: 2, alsoGone: 0 });
   expect(dialog()).toBeNull();
   expect(app.selection).toEqual([]);
   expect(app.current).toBeNull();
@@ -296,6 +296,19 @@ test('when nothing can be moved there is no question, only a message', async () 
   expect(trash().disabled).toBe(false);
 });
 
+test('if a message has changed since the last scan there is no question, and why is told', async () => {
+  const { app, api } = await selected(1, counted(1, 1));
+  await click(trash());
+  const message = "Il messaggio è cambiato dopo l'ultimo aggiornamento dell'elenco.";
+  api.deleteInvoices.mockRejectedValueOnce({ code: 'conferma_superata', message: 'I file sono cambiati.' });
+  api.countFiles.mockRejectedValueOnce({ code: 'elenco_superato', message });
+  await click(inDialog('Sposta nel cestino'));
+  expect(dialog()).toBeNull();
+  expect(screen.getByRole('alert').textContent).toContain(message);
+  expect(app.selection).toHaveLength(1);
+  expect(trash().disabled).toBe(false);
+});
+
 test('if the files have changed meanwhile the question is asked again', async () => {
   const { app, api } = await selected(1, counted(1, 1));
   const hashes = app.selection.map(({ hash }) => hash);
@@ -311,7 +324,7 @@ test('if the files have changed meanwhile the question is asked again', async ()
 
   api.deleteInvoices.mockResolvedValueOnce({ trashed: 2, removed: hashes, failed: 0, reasons: [] });
   await click(inDialog('Sposta nel cestino'));
-  expect(api.deleteInvoices).toHaveBeenLastCalledWith(hashes, { files: 2, invoices: 1 });
+  expect(api.deleteInvoices).toHaveBeenLastCalledWith(hashes, { files: 2, invoices: 1, alsoGone: 0 });
   expect(api.deleteInvoices).toHaveBeenCalledTimes(2);
   expect(dialog()).toBeNull();
   expect(app.selection).toEqual([]);
@@ -320,7 +333,10 @@ test('if the files have changed meanwhile the question is asked again', async ()
 test('the mock refuses a confirmation that is not of its files', async () => {
   const { app, api } = await selected(1);
   const hashes = app.selection.map(({ hash }) => hash);
-  await expect(api.deleteInvoices(hashes, { files: 9, invoices: 1 })).rejects.toMatchObject({
-    code: 'conferma_superata',
-  });
+  const right = { files: 1, invoices: 1, alsoGone: 0 };
+  for (const wrong of [{ files: 9 }, { invoices: 9 }, { alsoGone: 9 }]) {
+    await expect(api.deleteInvoices(hashes, { ...right, ...wrong })).rejects.toMatchObject({
+      code: 'conferma_superata',
+    });
+  }
 });

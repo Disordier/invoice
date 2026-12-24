@@ -21,6 +21,8 @@ const NO_BIN: &str =
     "Il cestino di sistema non è disponibile per questo file, che è rimasto dov'era.";
 const FOUND_MEANWHILE: &str =
     "È stata trovata un'altra copia durante l'eliminazione: non è stata spostata nel cestino.";
+const OUTDATED: &str = "Il messaggio è cambiato dopo l'ultimo aggiornamento dell'elenco: \
+     non è stato spostato nel cestino. Aggiorna l'elenco e riprova.";
 const NOT_LISTED: &str =
     "La fattura non è in elenco in questo momento: riprova quando l'aggiornamento è terminato.";
 
@@ -71,6 +73,7 @@ fn confirmed(count: &FileCount) -> Confirmation {
     Confirmation {
         files: count.files,
         invoices: count.invoices,
+        also_gone: count.also_gone,
     }
 }
 
@@ -347,6 +350,7 @@ fn senza_la_cartella_non_si_toglie_nulla() {
     let asked = Confirmation {
         files: 2,
         invoices: 1,
+        also_gone: 0,
     };
     let outcome = app.backend.delete_invoices(&[hash], asked);
     assert_eq!(code(outcome), "nessuna_cartella");
@@ -552,6 +556,159 @@ fn conferma_superata_se_il_messaggio_cambia() {
     write_message(&message, &[("lotto.xml", "lotto.xml")]);
     refused(asked);
     assert!(message.exists());
+}
+
+/// The totals are the same: which invoices they are is not.
+#[test]
+fn conferma_superata_se_cambiano_solo_le_altre_fatture() {
+    let (lab, app, [single, _]) = message_with_two_files();
+    let message = lab.root().join("posta/a.eml");
+    let two = [("ordinaria.xml", "uno.xml"), ("win1252.xml", "due.xml")];
+    write_message(&message, &two);
+    scan_again(&app);
+    let second = app.row("due.xml").id.hash;
+    let hashes = [single.as_str(), second.as_str()];
+    let asked = confirmed(&count(&app, &hashes));
+    assert_eq!((asked.files, asked.invoices, asked.also_gone), (1, 2, 0));
+
+    let two = [
+        ("ordinaria.xml", "uno.xml"),
+        ("prefisso_ns2.xml", "tre.xml"),
+    ];
+    write_message(&message, &two);
+    scan_again(&app);
+    let now = count(&app, &hashes);
+    assert_eq!((now.files, now.invoices, now.also_gone), (1, 2, 1));
+    let outcome = app.backend.delete_invoices(&owned(&hashes), asked);
+    assert_eq!(code(outcome), "conferma_superata");
+    assert!(message.exists());
+}
+
+/// The message with an invoice more, that no scan has seen.
+fn add_unlisted(lab: &Lab) {
+    let attached = [
+        ("ordinaria.xml", "uno.xml"),
+        ("lotto.xml", "lotto.xml"),
+        ("win1252.xml", "nuova.xml"),
+    ];
+    write_message(&lab.root().join("posta/a.eml"), &attached);
+}
+
+#[test]
+fn una_fattura_arrivata_nel_messaggio_prima_della_domanda_lo_ferma() {
+    let (lab, app, [single, _]) = message_with_two_files();
+    let other = app.row("altra.xml").id.hash;
+    add_unlisted(&lab);
+    // With nothing else to move there is no question: the reason is told.
+    let refused = app.backend.count_files(&owned(&[&single])).unwrap_err();
+    assert_eq!(
+        (refused.code, refused.message.as_str()),
+        ("elenco_superato", OUTDATED)
+    );
+
+    // Only that message is refused.
+    let found = count(&app, &[&single, &other]);
+    assert_eq!((found.files, found.emails, found.also_gone), (1, 0, 0));
+    assert_eq!(found.stuck, owned(&[&single]));
+    let report = delete(&app, &[&single, &other]);
+    assert_eq!((report.trashed, report.failed), (1, 1));
+    assert_eq!(report.removed, [other]);
+    assert_eq!(report.reasons, [OUTDATED]);
+    assert!(lab.root().join("posta/a.eml").exists());
+
+    scan_again(&app);
+    let found = count(&app, &[&single]);
+    assert_eq!((found.files, found.invoices, found.also_gone), (1, 5, 4));
+}
+
+#[test]
+fn una_fattura_arrivata_nel_messaggio_dopo_la_domanda_ferma_tutto() {
+    let (lab, app, [single, _]) = message_with_two_files();
+    let asked = confirmed(&count(&app, &[&single]));
+    add_unlisted(&lab);
+    let outcome = app.backend.delete_invoices(&owned(&[&single]), asked);
+    assert_eq!(code(outcome), "conferma_superata");
+    assert!(taken(&lab).is_empty());
+    assert!(lab.root().join("posta/a.eml").exists());
+}
+
+/// The index does not have what is attached and is not an invoice.
+#[test]
+fn un_messaggio_con_una_ricevuta_si_elimina() {
+    let lab = Lab::empty();
+    let attached = [
+        ("ordinaria.xml", "uno.xml"),
+        ("metadati_MT.xml", "IT01234567890_00001_MT_001.xml"),
+        ("rotto.xml", "rotto.xml"),
+    ];
+    write_message(&lab.root().join("a.eml"), &attached);
+    let app = lab.app();
+    app.open(&lab.root());
+    app.wait_finished();
+    let hash = app.row("uno.xml").id.hash;
+    let found = count(&app, &[&hash]);
+    assert_eq!((found.files, found.invoices, found.also_gone), (1, 1, 0));
+    let report = delete(&app, &[&hash]);
+    assert_eq!((report.trashed, report.failed), (1, 0));
+    assert_eq!(taken(&lab), [real(&lab, "a.eml")]);
+}
+
+/// The index says that there is another copy, the disk that there is not.
+#[test]
+fn una_copia_che_e_solo_nellindice_non_e_una_copia_che_resta() {
+    let (lab, app, [single, _]) = message_with_two_files();
+    let copy = lab.root().join("lotto.xml");
+    let message = lab.root().join("posta/z.eml");
+    copy_fixture("lotto.xml", &copy);
+    write_message(&message, &[("lotto.xml", "lotto.xml")]);
+    scan_again(&app);
+    let also_gone = || count(&app, &[&single]).also_gone;
+    assert_eq!(also_gone(), 0);
+    copy_fixture("rotto.xml", &copy);
+    // Still in the other message.
+    assert_eq!(also_gone(), 0);
+    write_message(&message, &[("win1252.xml", "lotto.xml")]);
+    assert_eq!(also_gone(), 3);
+    fs::remove_file(&copy).unwrap();
+    assert_eq!(also_gone(), 3);
+    copy_fixture("lotto.xml", &copy);
+    assert_eq!(also_gone(), 0);
+}
+
+/// Another path to the message that goes is not another copy.
+#[cfg(unix)]
+#[test]
+fn un_messaggio_visto_da_un_altro_percorso_non_e_una_copia_che_resta() {
+    let (lab, app, [single, _]) = message_with_two_files();
+    let other = lab.root().join("z");
+    write_message(&other.join("a.eml"), &[("lotto.xml", "lotto.xml")]);
+    scan_again(&app);
+    assert_eq!(count(&app, &[&single]).also_gone, 0);
+    fs::remove_dir_all(&other).unwrap();
+    std::os::unix::fs::symlink(lab.root().join("posta"), &other).unwrap();
+    assert_eq!(count(&app, &[&single]).also_gone, 3);
+}
+
+/// The scan drops a message that it cannot read, but the message is there.
+#[cfg(unix)]
+#[test]
+fn una_fattura_non_scelta_ancora_su_disco_non_risulta_eliminata() {
+    use std::os::unix::fs::PermissionsExt;
+    let (lab, app, [single, _]) = message_with_two_files();
+    let attached = [("ordinaria.xml", "uno.xml"), ("lotto.xml", "lotto.xml")];
+    let second = lab.root().join("posta/b.eml");
+    write_message(&second, &attached);
+    scan_again(&app);
+    meanwhile(&lab, move |root| {
+        let second = root.join("posta/b.eml");
+        // Written again, or the scan would not look at it.
+        fs::write(&second, fs::read_to_string(&second).unwrap() + "\r\n").unwrap();
+        fs::set_permissions(&second, fs::Permissions::from_mode(0o000)).unwrap();
+    });
+    let report = delete(&app, &[&single]);
+    assert_eq!((report.trashed, report.failed), (1, 1));
+    assert!(report.removed.is_empty(), "{:?}", report.removed);
+    assert!(second.exists());
 }
 
 #[test]

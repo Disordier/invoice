@@ -350,6 +350,20 @@ fn sorgente_da_messaggio() {
     let exported = inside_app.backend.export_html(&signed, &OWN_VIEWS[0], path);
     exported.unwrap();
     assert!(fs::read_to_string(&target).unwrap().contains("ALFA SRL"));
+
+    let id = id(&inside_app, "allegati.xml");
+    let saved = [&loose_app, &inside_app].map(|app| {
+        let folder = tempfile::tempdir().unwrap();
+        let path = folder.path().to_str().unwrap();
+        let report = app.backend.export_attachments(&id, None, path).unwrap();
+        let files = report.written.iter().map(|path| {
+            let name = Path::new(path).file_name().unwrap().to_owned();
+            (name, fs::read(path).unwrap())
+        });
+        files.collect::<Vec<_>>()
+    });
+    assert!(!saved[0].is_empty());
+    assert_eq!(saved[0], saved[1]);
 }
 
 #[test]

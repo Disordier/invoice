@@ -129,11 +129,11 @@ export class ActionsPart {
   async confirmDelete(): Promise<void> {
     if (this.removal?.step !== 'asking') return;
     const { api, problems } = this.#parts;
-    const { chosen, hashes, files, invoices } = this.removal;
+    const { chosen, hashes, files, invoices, alsoGone } = this.removal;
     this.removal = { step: 'moving' };
     let report: DeleteReport;
     try {
-      report = await api.deleteInvoices(hashes, { files, invoices });
+      report = await api.deleteInvoices(hashes, { files, invoices, alsoGone });
     } catch (error) {
       const { code, message } = toAppError(error);
       // Nothing was moved: the user is to see the new numbers.

@@ -127,7 +127,7 @@ export type FileCount = {
 };
 
 /** The numbers of a `FileCount` that the user was shown and confirmed. */
-export type Confirmation = Pick<FileCount, 'files' | 'invoices'>;
+export type Confirmation = Pick<FileCount, 'files' | 'invoices' | 'alsoGone'>;
 
 export type DeleteReport = {
   /** Files moved to the trash. */

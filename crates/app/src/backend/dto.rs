@@ -386,7 +386,9 @@ pub struct FileCount {
     /// How many of the files are email messages.
     pub emails: u64,
     /// How many of the invoices were not chosen, and go because they are in one
-    /// of those messages and in no other file.
+    /// of those messages and in no other file. An attachment that is named as an
+    /// invoice but cannot be read goes with its message without being counted:
+    /// how many invoices it holds is not known.
     pub also_gone: u64,
     /// The hashes whose files are not there any more: deleting takes their
     /// invoices off the list.
@@ -401,6 +403,7 @@ pub struct FileCount {
 pub struct Confirmation {
     pub files: u64,
     pub invoices: u64,
+    pub also_gone: u64,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]

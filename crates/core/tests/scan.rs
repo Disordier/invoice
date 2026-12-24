@@ -1315,6 +1315,25 @@ fn fattura_con_il_nome_di_un_messaggio() {
     assert_eq!(env.count(), 0);
 }
 
+/// The same rule for who looks at a file without scanning it.
+#[test]
+fn is_invoice_as_the_scan_tells() {
+    for (name, expected) in [
+        ("ordinaria.xml", true),
+        ("ordinaria.xml.p7m", true),
+        ("lotto.xml", true),
+        ("metadati_MT.xml", false),
+        ("contratto.pdf.p7m", false),
+        ("rotto.xml", false),
+    ] {
+        assert_eq!(
+            invoice_core::is_invoice(name, &fx(name)),
+            expected,
+            "{name}"
+        );
+    }
+}
+
 #[test]
 fn only_in() {
     let env = Env::new();

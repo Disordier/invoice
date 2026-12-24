@@ -8,7 +8,7 @@ use invoice_app::backend::print::{
 };
 use invoice_app::backend::{AppError, InvoiceId, PrintJob, ViewRef};
 
-use common::{App, Lab, code};
+use common::{App, Lab, code, write_message};
 
 /// The policy of the printed document, as the plan has it.
 const POLICY: &str = "<meta http-equiv=\"Content-Security-Policy\" \
@@ -330,6 +330,21 @@ fn the_invoices_are_printed_in_the_order_given() {
         assert!(rule(style, "@page foglio1").contains("\"lotto.xml\""));
         assert!(rule(style, "@page foglio2").contains("\"ordinaria.xml.p7m\""));
     }
+}
+
+#[test]
+fn an_invoice_inside_a_message_is_printed_with_the_name_of_its_file() {
+    let lab = Lab::empty();
+    write_message(&lab.root().join("a.eml"), &[("ordinaria.xml", "una.xml")]);
+    let app = open(&lab);
+    let ids = [id(&app, "una.xml")];
+    let job = app.backend.prepare_print(&ids, &ViewRef::Semplificata);
+    let job = job.unwrap();
+    assert_eq!(job.left_out, 0);
+    let document = printed(&app, &job);
+    assert!(roots(&document)[0].contains("N. <strong>42/A</strong>"));
+    let style = outer_style(&document);
+    assert!(rule(style, "@page foglio1").contains("\"una.xml\""));
 }
 
 #[test]

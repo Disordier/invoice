@@ -529,7 +529,8 @@ export function createMock(control: MockControl = createControl()): Api {
     countFiles: async (hashes) => countFiles(hashes),
     deleteInvoices: async (hashes, confirmed) => {
       const now = countFiles(hashes);
-      if (now.files !== confirmed.files || now.invoices !== confirmed.invoices) {
+      const same = (['files', 'invoices', 'alsoGone'] as const).every((name) => now[name] === confirmed[name]);
+      if (!same) {
         const message = 'Nel frattempo i file delle fatture sono cambiati: controlla i nuovi numeri e conferma di nuovo.';
         throw { code: 'conferma_superata', message } satisfies AppError;
       }
