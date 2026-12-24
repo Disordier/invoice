@@ -10,7 +10,8 @@ Codici di uscita:
   0   operazione riuscita
   1   errore durante l'esecuzione
   2   comando o argomenti errati
-  3   'verify --strict': almeno una firma non è valida
+  3   'verify --strict': almeno una firma non è valida, o un allegato del
+      messaggio non è leggibile
   70  errore interno imprevisto";
 
 #[derive(Parser)]
@@ -37,7 +38,10 @@ pub enum Command {
         about = "Aggiorna l'indice ed elenca le fatture di una cartella",
         override_usage = "invoice list [OPZIONI] <CARTELLA>",
         after_help = "Ogni riga riporta: data, tipo, numero, cedente, cessionario, segni e file.\n\
-                      Segni: [F] firmata, [M] marcata, [P] da PEC, [L n/m] lotto, [*] contrassegnata."
+                      Segni: [F] firmata, [M] marcata, [P] da PEC, [L n/m] lotto, [*] contrassegnata.\n\
+                      Con --json, 'body' è la posizione nel file 'path' oppure, se c'è 'member', \
+                      in quell'allegato del messaggio 'path'. Invece --body N di render, verify e \
+                      attachments conta le fatture attraverso tutto il messaggio."
     )]
     List(ListArgs),
     #[command(
@@ -196,13 +200,17 @@ pub struct VerifyArgs {
     #[arg(
         long,
         value_name = "N",
-        help = "Verifica il file che contiene questa fattura del messaggio, a partire da 1 \
-                (predefinito: 1)"
+        help = "Solo il file con questa fattura del messaggio, a partire da 1 \
+                (predefinito: tutti i file di fattura del messaggio)"
     )]
     pub body: Option<u32>,
     #[arg(long, help = "Scrive il risultato in formato JSON")]
     pub json: bool,
-    #[arg(long, help = "Esce con il codice 3 se una firma non è 'valida'")]
+    #[arg(
+        long,
+        help = "Esce con il codice 3 se una firma non è 'valida' o se un allegato del messaggio \
+                non è leggibile"
+    )]
     pub strict: bool,
 }
 

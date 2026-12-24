@@ -15,7 +15,7 @@ invoice verify <file> [--body N] [--json] [--strict]
 invoice attachments <file> [--body N] [--extract <cartella>] [--json]
 ```
 
-`invoice <comando> --help` descrive le opzioni. I file possono essere `.xml`, `.p7m` o `.tsd`, oppure messaggi `.eml` o `.msg` che ne hanno in allegato: `list` li mostra come `messaggio.eml › allegato.xml`, e `--body N` conta le fatture attraverso tutti gli allegati.
+`invoice <comando> --help` descrive le opzioni. I file possono essere `.xml`, `.p7m` o `.tsd`, oppure messaggi `.eml` o `.msg` che ne hanno in allegato: `list` li mostra come `messaggio.eml › allegato.xml`, e `--body N` di `render`, `verify` e `attachments` conta le fatture attraverso tutto il messaggio. In `list --json`, invece, `body` è la posizione nel singolo file: quello di `path` oppure, se c'è `member`, l'allegato con quel nome.
 
 - `scan` aggiorna l'indice della cartella (sottocartelle comprese).
   Se la cartella è stata spostata o rinominata, `--rebind` associa alla nuova posizione l'indice indicato con `--db`, conservando i contrassegni.
@@ -27,6 +27,7 @@ invoice attachments <file> [--body N] [--extract <cartella>] [--json]
 - L'indice, se non si usa `--db`, sta nella cartella dei dati dell'utente (`invoice/index-….sqlite`), uno per cartella di lavoro. Anche un indice indicato con `--db` vale per una sola cartella, la prima; un file che non è un indice viene rifiutato e non modificato. Su Windows è la cartella locale (non roaming); su Linux e macOS la cartella `invoice`, se viene creata, è leggibile dal solo utente.
 - `render` scrive l'HTML nel file di `-o`, che non viene sovrascritto senza `--force` e non può essere il file di ingresso, oppure su stdout se è rediretto; su un terminale si rifiuta (codice 2). Di un lotto mostra una fattura alla volta (`--body`, a partire da 1).
   Con `--xsl` la pagina viene ripulita: vedi [Foglio di stile proprio](#foglio-di-stile-proprio).
+- `verify` su un messaggio controlla tutti i suoi file di fattura, uno per blocco (con `--json`, una lista con il nome in `member`); con `--body N` solo quello che contiene la fattura N. Gli allegati `.xml`, `.p7m` o `.tsd` illeggibili sono segnalati su stderr e, con `--strict`, danno il codice 3, anche se non sono fatture (es. `smime.p7m`).
 - `attachments --extract` crea la cartella se manca e non sovrascrive mai: un nome già usato diventa `nome (2).ext`.
 
 ### Foglio di stile proprio
@@ -55,7 +56,7 @@ Nota: il nome del firmatario è quello dichiarato nel certificato e non è stato
 | 0 | operazione riuscita (per `verify`: il file è stato letto, qualunque sia l'esito) |
 | 1 | errore durante l'esecuzione |
 | 2 | comando o argomenti errati |
-| 3 | `verify --strict`: almeno una firma non è `valida` (un file senza firme dà 0) |
+| 3 | `verify --strict`: almeno una firma non è `valida` (un file senza firme dà 0), o un allegato del messaggio non è leggibile |
 | 70 | errore interno imprevisto |
 
 ## App desktop
@@ -97,7 +98,7 @@ Dal pulsante in alto a sinistra (nella schermata iniziale, senza una cartella, i
 - Delle firme si controlla solo che il file non sia stato modificato dopo la firma: catena di certificati, revoca e scadenza non sono verificate.
 - L'app è provata in modo automatico (motore e interfaccia con un motore finto). Su Windows e macOS la finestra non è stata provata a mano: cestino, «Mostra nella cartella», finestre di scelta dei file e stampa vanno verificati.
 - Se l'app non si avvia e la si è lanciata dal desktop di Linux o dal Finder di macOS, il motivo si vede solo lanciandola da un terminale.
-- Non ci sono ancora la lettura dei messaggi PEC (`.eml`, `.msg`), i pacchetti di installazione e gli aggiornamenti automatici.
+- Non ci sono ancora lo scaricamento dalle caselle PEC, i pacchetti di installazione e gli aggiornamenti automatici.
 - I limiti della stampa sono [qui sotto](#stampa).
 
 ### Stampa

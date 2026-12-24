@@ -11,7 +11,7 @@ use sha2::{Digest, Sha256};
 use walkdir::{DirEntry, WalkDir};
 
 use crate::content::is_email_name;
-use crate::email::EmailFile;
+use crate::email::{EmailFile, is_sdi_invoice_name};
 use crate::index::{FileRecord, FileStatus, Index, IndexError, Invoices, Member, Room, Stamp};
 use crate::input::{ReadError, read_invoice_file};
 use crate::model::Container;
@@ -31,6 +31,8 @@ const EXTENSIONS: [&str; 5] = ["xml", "p7m", "tsd", "eml", "msg"];
 
 const UNREADABLE: &str = "Impossibile leggere il file.";
 const TOO_MUCH_TEXT: &str = "Il file contiene troppo testo da indicizzare: il massimo è 8 MB.";
+const TOO_MUCH_TEXT_IN_MESSAGE: &str =
+    "Il messaggio contiene troppo testo da indicizzare: il massimo è 8 MB.";
 const BAD_NAME: &str = "Il nome del file contiene caratteri non validi.";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -410,14 +412,16 @@ fn analyse(path: &Path, read: Reader, record: &mut FileRecord) -> Result<(), Str
         }
         error.to_string()
     })?;
-    let mut room = Room::new();
     if is_email_name(&record.path) {
-        return analyse_message(&bytes, &mut room, record);
+        return analyse_message(&bytes, record);
     }
     record.content_hash = Some(content_hash(&bytes));
     if let Some(unwrapped) = unwrap(&record.path, &bytes)? {
         record.container = Some(unwrapped.container);
-        if let Some(invoices) = invoices_of(&unwrapped, &mut room)? {
+        if let Some(invoices) = invoices_of(&unwrapped)? {
+            if !Room::new().take(&invoices.summaries) {
+                return Err(TOO_MUCH_TEXT.to_owned());
+            }
             record.status = FileStatus::Ok;
             record.invoices = invoices;
             return Ok(());
@@ -428,16 +432,17 @@ fn analyse(path: &Path, read: Reader, record: &mut FileRecord) -> Result<(), Str
 }
 
 /// Like `analyse`, for the content of an email message.
-fn analyse_message(bytes: &[u8], room: &mut Room, record: &mut FileRecord) -> Result<(), String> {
+fn analyse_message(bytes: &[u8], record: &mut FileRecord) -> Result<(), String> {
     record.container = Some(if bytes.starts_with(&COMPOUND_FILE) {
         Container::Msg
     } else {
         Container::Eml
     });
+    let mut room = Room::new();
     let mut first_error = None;
     let mut other_errors = 0;
     for file in email_files(bytes).map_err(|error| error.to_string())? {
-        match member(file, room) {
+        match member(file, &mut room) {
             Ok(Some(member)) => record.members.push(member),
             // Receipts and other documents are normal in a message.
             Ok(None) => {}
@@ -464,17 +469,31 @@ fn analyse_message(bytes: &[u8], room: &mut Room, record: &mut FileRecord) -> Re
     }
 }
 
-/// Reads a file attached to a message; `None` if it is not an invoice.
+/// Reads a file attached to a message; `None` if it is not an invoice. One that
+/// cannot be read is an error only if it is named as an invoice: the signature
+/// of ordinary mail, or an encrypted document, is nothing to tell the user.
 fn member(file: EmailFile, room: &mut Room) -> Result<Option<Member>, String> {
-    let failed = |error| format!("Allegato «{}»: {error}", file.name);
-    let Some(unwrapped) = unwrap(&file.name, &file.bytes).map_err(failed)? else {
-        return Ok(None);
+    let read = unwrap(&file.name, &file.bytes).and_then(|unwrapped| {
+        let Some(unwrapped) = unwrapped else {
+            return Ok(None);
+        };
+        let invoices = invoices_of(&unwrapped)?;
+        Ok(invoices.map(|invoices| (unwrapped.container, invoices)))
+    });
+    let (container, invoices) = match read {
+        Ok(Some(read)) => read,
+        Err(error) if is_sdi_invoice_name(&file.name) => {
+            return Err(format!("Allegato «{}»: {error}", file.name));
+        }
+        Ok(None) | Err(_) => return Ok(None),
     };
-    let invoices = invoices_of(&unwrapped, room).map_err(failed)?;
-    Ok(invoices.map(|invoices| Member {
+    if !room.take(&invoices.summaries) {
+        return Err(TOO_MUCH_TEXT_IN_MESSAGE.to_owned());
+    }
+    Ok(Some(Member {
         content_hash: content_hash(&file.bytes),
         name: file.name,
-        container: unwrapped.container,
+        container,
         from_pec: file.from_pec,
         invoices,
     }))
@@ -490,10 +509,9 @@ fn unwrap(name: &str, bytes: &[u8]) -> Result<Option<Unwrapped>, String> {
     }
 }
 
-/// The invoices to index; `None` if the XML, signed or not, is something else.
-fn invoices_of(unwrapped: &Unwrapped, room: &mut Room) -> Result<Option<Invoices>, String> {
+/// The invoices in a file; `None` if the XML, signed or not, is something else.
+fn invoices_of(unwrapped: &Unwrapped) -> Result<Option<Invoices>, String> {
     match parse_summaries(&unwrapped.xml) {
-        Ok(summaries) if !room.take(&summaries) => Err(TOO_MUCH_TEXT.to_owned()),
         Ok(summaries) => Ok(Some(Invoices {
             signed: unwrapped.signed,
             timestamped: unwrapped.timestamped,

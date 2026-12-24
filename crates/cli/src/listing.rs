@@ -244,7 +244,7 @@ fn row_json(row: &Row) -> Value {
         })
     };
     let path = (!row.path.as_os_str().is_empty()).then(|| row.path.to_string_lossy());
-    json!({
+    let mut value = json!({
         "date": invoice.date.map(|d| d.to_string()),
         "doc_type": invoice.doc_type,
         "doc_type_label": doc_type_label(&invoice.doc_type),
@@ -265,8 +265,11 @@ fn row_json(row: &Row) -> Value {
         "flagged": row.flagged,
         "content_hash": row.content_hash,
         "path": path,
-        "member_name": row.member_name,
-    })
+    });
+    if let Some(name) = &row.member_name {
+        value["member"] = json!(name);
+    }
+    value
 }
 
 #[cfg(test)]

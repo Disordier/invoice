@@ -999,7 +999,7 @@ fn folder_with_a_message() -> (Folder, PathBuf) {
             "IT01234567890_00001.xml.p7m",
             &read("ordinaria_b64.xml.p7m"),
         ),
-        ("rotta.xml", &read("rotto.xml")),
+        ("IT01234567890_00009.xml", &read("rotto.xml")),
         ("lotto.xml", &read("lotto.xml")),
     ]);
     let path = folder.path().join("a.eml");
@@ -1020,20 +1020,32 @@ fn list_shows_the_invoices_inside_a_message() {
         "{text}"
     );
     assert!(
-        err(&output).contains("  a.eml: Allegato «rotta.xml»: "),
+        err(&output).contains("  a.eml: Allegato «IT01234567890_00009.xml»: "),
         "{}",
         err(&output)
     );
 
     let rows = json(&folder.run("list", &["--json", "--text", "42/A"]));
     assert_eq!(rows[0]["path"], "a.eml");
-    assert_eq!(rows[0]["member_name"], "IT01234567890_00001.xml.p7m");
+    assert_eq!(rows[0]["member"], "IT01234567890_00001.xml.p7m");
+    assert_eq!(rows[0]["body"], 1);
+    // In the attached file, not in the message, where these are 2, 3 and 4.
+    let rows = json(&folder.run("list", &["--json", "--year", "2026", "--month", "5"]));
+    let rows = rows.as_array().unwrap();
+    let mut bodies: Vec<_> = rows.iter().map(|r| r["body"].as_u64().unwrap()).collect();
+    bodies.sort();
+    assert_eq!(bodies, [1, 2, 3]);
+    assert!(rows.iter().all(|r| r["member"] == "lotto.xml"));
+
+    let plain = json(&Folder::standard().run("list", &["--json"]));
+    let rows = plain.as_array().unwrap();
+    assert!(rows.iter().all(|r| r.get("member").is_none()));
 }
 
 #[test]
 fn the_invoices_of_a_message_are_numbered_through_its_files() {
     let (_folder, path) = folder_with_a_message();
-    let warning = "Allegato «rotta.xml»: ";
+    let warning = "Allegato «IT01234567890_00009.xml»: ";
     // The third is the second of the batch.
     for (body, file, inner) in [
         ("1", "ordinaria.xml", "1"),
@@ -1071,18 +1083,78 @@ fn verify_takes_one_invoice_of_a_message() {
     assert_eq!(out(&output), out(&alone));
     let output = on_file("verify", &path, &["--body", "3"]);
     assert!(out(&output).starts_with("Nessuna firma presente."));
+}
 
-    // Without the option it says that the other files are not verified.
-    let notice = "Il messaggio contiene 4 fatture in più file: \
-        è verificato solo quello della prima (vedi --body).";
-    let output = on_file("verify", &path, &[]);
-    assert_eq!(out(&output), out(&alone));
-    assert!(err(&output).contains(notice), "{}", err(&output));
+#[test]
+fn verify_checks_every_invoice_file_of_a_message() {
+    let folder = Folder::new(&[]);
+    let path = folder.path().join("a.eml");
+    let read = |name| fs::read(fixture(name)).unwrap();
+    let (good, tampered) = (
+        read("ordinaria.xml.p7m"),
+        read("ordinaria_manomessa.xml.p7m"),
+    );
+    let (first, second) = ("IT01234567890_1.xml.p7m", "IT01234567890_2.xml.p7m");
+    let write = |files: &[(&str, &[u8])]| fs::write(&path, message(files)).unwrap();
+    let lot = read("lotto.xml");
+    let verify = |extra: &[&str]| on_file("verify", &path, extra);
 
-    let single = path.with_file_name("b.eml");
-    let lot = fs::read(fixture("lotto.xml")).unwrap();
-    fs::write(&single, message(&[("lotto.xml", &lot)])).unwrap();
-    assert_eq!(err(&on_file("verify", &single, &[])), "");
+    // All valid; one without signatures does not fail, as when it is alone.
+    write(&[
+        ("daticert.xml", b"<postacert/>"),
+        (first, &good),
+        ("lotto.xml", &lot),
+    ]);
+    let output = verify(&["--strict"]);
+    assert_eq!(code(&output), 0, "{}", err(&output));
+    assert_eq!(err(&output), "");
+    let text = out(&output);
+    assert!(
+        text.starts_with(&format!("File: {first}\nFirma 1\n")),
+        "{text}"
+    );
+    assert!(
+        text.contains("  Esito: valida\n\nFile: lotto.xml\nNessuna firma presente.\n"),
+        "{text}"
+    );
+    assert_eq!(text.matches(NOTE_VALID).count(), 1);
+    assert!(!text.contains("daticert"));
+
+    // A signature that is not valid.
+    write(&[(first, &good), (second, &tampered)]);
+    let output = verify(&["--strict"]);
+    assert_eq!(code(&output), 3);
+    assert!(out(&output).contains("Esito: valida"));
+    assert!(out(&output).contains("Esito: NON valida"));
+    assert_eq!(code(&verify(&[])), 0);
+    let output = verify(&["--strict", "--body", "1"]);
+    assert_eq!(code(&output), 0);
+    assert!(!out(&output).contains("File: ") && !out(&output).contains("NON valida"));
+    assert_eq!(code(&verify(&["--strict", "--body", "2"])), 3);
+
+    // One that cannot be read, in either order.
+    let cut = &good[..good.len() / 2];
+    for files in [
+        [(first, &good[..]), (second, cut)],
+        [(second, cut), (first, &good)],
+    ] {
+        write(&files);
+        let output = verify(&["--strict"]);
+        assert_eq!(code(&output), 3);
+        assert!(out(&output).contains("Esito: valida"));
+        let warning = format!("Allegato «{second}»: ");
+        assert!(err(&output).starts_with(&warning), "{}", err(&output));
+        assert_eq!(code(&verify(&[])), 0);
+        assert_eq!(code(&verify(&["--strict", "--body", "1"])), 0);
+    }
+
+    let files = json(&verify(&["--json"]));
+    assert_eq!(files.as_array().unwrap().len(), 2);
+    assert_eq!(files[0]["member"], second);
+    assert!(files[0]["error"].as_str().unwrap().contains("danneggiato"));
+    assert_eq!(files[1]["member"], first);
+    assert_eq!(files[1]["signatures"][0]["result"], "valida");
+    assert!(files[1].get("error").is_none());
 }
 
 #[test]

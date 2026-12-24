@@ -9,22 +9,20 @@ use invoice_core::{
 use serde_json::{Value, json};
 
 use crate::args::VerifyArgs;
-use crate::terminal::{self, clean, warn};
+use crate::terminal::{self, clean};
 use crate::{Failure, NOT_VALID, document};
 
 pub fn command(args: &VerifyArgs, out: &mut dyn Write) -> Result<u8, Failure> {
-    let (name, bytes) = signed_file(args)?;
-    // Given the file as it is: the signatures are in what unwrapping discards.
-    let report = verify(&name, &bytes).map_err(|e| Failure::runtime(e.to_string()))?;
-    if args.json {
-        writeln!(out, "{}", terminal::json(&report_json(&report)))?;
-    } else {
-        write_text(&report, out)?;
-    }
-    let all_valid = report
-        .signatures
-        .iter()
-        .all(|s| s.integrity == Integrity::Valid);
+    let name = document::name(&args.file);
+    let all_valid = match args.body {
+        Some(body) => {
+            let file = document::invoice(&args.file, body)?.file;
+            verify_one(&file.name, &file.bytes, args.json, out)?
+        }
+        None if is_email_name(&name) => verify_message(args, out)?,
+        // What is signed may also be something else than an invoice.
+        None => verify_one(&name, &document::read(&args.file)?, args.json, out)?,
+    };
     Ok(if args.strict && !all_valid {
         NOT_VALID
     } else {
@@ -32,25 +30,86 @@ pub fn command(args: &VerifyArgs, out: &mut dyn Write) -> Result<u8, Failure> {
     })
 }
 
-/// The name and the content of the file to verify.
-fn signed_file(args: &VerifyArgs) -> Result<(String, Vec<u8>), Failure> {
-    let name = document::name(&args.file);
-    // What is signed may also be something else than an invoice, or be damaged.
-    if args.body.is_none() && !is_email_name(&name) {
-        return Ok((name, document::read(&args.file)?));
+/// Shows the signatures of one file and returns whether they are all valid.
+fn verify_one(
+    name: &str,
+    bytes: &[u8],
+    as_json: bool,
+    out: &mut dyn Write,
+) -> Result<bool, Failure> {
+    // Given the file as it is: the signatures are in what unwrapping discards.
+    let report = verify(name, bytes).map_err(|e| Failure::runtime(e.to_string()))?;
+    if as_json {
+        writeln!(out, "{}", terminal::json(&report_json(&report)))?;
+    } else {
+        write_text(&report, out)?;
     }
-    let invoice = document::invoice(&args.file, args.body.unwrap_or(1))?;
-    if args.body.is_none() && invoice.scattered {
-        warn(&format!(
-            "Il messaggio contiene {} fatture in più file: \
-             è verificato solo quello della prima (vedi --body).",
-            invoice.count
-        ));
+    Ok(all_valid(&report))
+}
+
+/// Shows the signatures of every invoice file attached to a message and returns
+/// whether they are all valid and all the files could be read.
+fn verify_message(args: &VerifyArgs, out: &mut dyn Write) -> Result<bool, Failure> {
+    let mut ok = true;
+    let mut reports = Vec::new();
+    let mut files = Vec::new();
+    for file in document::files(&args.file)? {
+        let problem = match document::open(&file) {
+            Ok(_) => None,
+            Err(problem) if problem.not_an_invoice => continue,
+            Err(problem) => Some(problem),
+        };
+        if let Some(problem) = &problem {
+            document::warn_unreadable(&file, problem);
+            ok = false;
+        }
+        // Signatures can explain why a file cannot be read.
+        let report = verify(&file.name, &file.bytes).unwrap_or_default();
+        ok &= all_valid(&report);
+        let mut entry = report_json(&report);
+        entry["member"] = json!(file.name);
+        if let Some(problem) = &problem {
+            entry["error"] = json!(problem.message);
+        }
+        files.push(entry);
+        if problem.is_none() || !report.signatures.is_empty() {
+            reports.push((file.name, report));
+        }
     }
-    Ok((invoice.file.name, invoice.file.bytes))
+    if reports.is_empty() {
+        return Err(document::no_invoices());
+    }
+    if args.json {
+        writeln!(out, "{}", terminal::json(&Value::Array(files)))?;
+        return Ok(ok);
+    }
+    for (name, report) in &reports {
+        writeln!(out, "File: {}", clean(name))?;
+        write_signatures(report, out)?;
+        writeln!(out)?;
+    }
+    write_notes(out)?;
+    Ok(ok)
+}
+
+fn all_valid(report: &SignatureReport) -> bool {
+    let mut signatures = report.signatures.iter();
+    signatures.all(|s| s.integrity == Integrity::Valid)
 }
 
 fn write_text(report: &SignatureReport, out: &mut dyn Write) -> std::io::Result<()> {
+    write_signatures(report, out)?;
+    write_notes(out)
+}
+
+fn write_notes(out: &mut dyn Write) -> std::io::Result<()> {
+    for note in SIGNATURE_NOTES {
+        writeln!(out, "{note}")?;
+    }
+    Ok(())
+}
+
+fn write_signatures(report: &SignatureReport, out: &mut dyn Write) -> std::io::Result<()> {
     if report.signatures.is_empty() {
         writeln!(out, "Nessuna firma presente.")?;
     }
@@ -79,9 +138,6 @@ fn write_text(report: &SignatureReport, out: &mut dyn Write) -> std::io::Result<
         writeln!(out, "    Policy: {}", clean(&timestamp.policy_oid))?;
         let tsa = timestamp.tsa.as_deref().unwrap_or("non indicata");
         writeln!(out, "    TSA: {}", clean(tsa))?;
-    }
-    for note in SIGNATURE_NOTES {
-        writeln!(out, "{note}")?;
     }
     Ok(())
 }

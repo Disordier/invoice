@@ -53,6 +53,26 @@ pub(crate) fn is_candidate_name(name: &str) -> bool {
     has_extension(name, &["xml", "p7m", "tsd"])
 }
 
+/// Whether a file name has the form that the SdI wants for an invoice:
+/// `^[A-Za-z]{2}[A-Za-z0-9]{2,28}_[A-Za-z0-9]{1,5}\.(xml|xml\.p7m)$`, with the
+/// extension in any case.
+pub(crate) fn is_sdi_invoice_name(name: &str) -> bool {
+    let name = name.to_ascii_lowercase();
+    let stem = name.strip_suffix(".p7m").unwrap_or(&name);
+    let Some((sender, number)) = stem
+        .strip_suffix(".xml")
+        .and_then(|stem| stem.split_once('_'))
+    else {
+        return false;
+    };
+    let alphanumeric = |text: &str| text.bytes().all(|b| b.is_ascii_alphanumeric());
+    alphanumeric(sender)
+        && alphanumeric(number)
+        && (4..=30).contains(&sender.len())
+        && sender.bytes().take(2).all(|b| b.is_ascii_alphabetic())
+        && (1..=5).contains(&number.len())
+}
+
 pub(crate) fn has_extension(name: &str, wanted: &[&str]) -> bool {
     name.rsplit_once('.')
         .is_some_and(|(_, found)| wanted.iter().any(|w| found.eq_ignore_ascii_case(w)))
@@ -266,6 +286,41 @@ mod tests {
         }
         for name in ["", "xml", "a.pdf", "a.xml.zip", "a.p7s", "a.eml"] {
             assert!(!is_candidate_name(name), "{name}");
+        }
+    }
+
+    #[test]
+    fn sdi_invoice_names() {
+        let longest = format!("IT{}_00001.xml", "A".repeat(28));
+        for name in [
+            "IT01234567890_00001.xml",
+            "it01234567890_0a1.XML.P7M",
+            "IT01_1.xml.p7m",
+            &longest,
+        ] {
+            assert!(is_sdi_invoice_name(name), "{name}");
+        }
+        let too_long = format!("IT{}_00001.xml", "A".repeat(29));
+        for name in [
+            "",
+            "fattura.xml",
+            "daticert.xml",
+            "smime.p7m",
+            "IT01234567890_00001_MT_001.xml",
+            "IT01234567890_00001",
+            "IT01234567890_00001.p7m",
+            "IT01234567890_00001.xml.tsd",
+            "IT01234567890_00001.xml.p7m.p7m",
+            "IT01234567890_000001.xml",
+            "IT01234567890_.xml",
+            "IT0_00001.xml",
+            "I101234567890_00001.xml",
+            "IT0123456789à_00001.xml",
+            "è01_1.xml",
+            " IT01234567890_00001.xml",
+            &too_long,
+        ] {
+            assert!(!is_sdi_invoice_name(name), "{name}");
         }
     }
 }

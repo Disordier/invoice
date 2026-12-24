@@ -1181,12 +1181,12 @@ fn allegato_rotto() {
     env.write(
         "a.eml",
         &eml_with(&[
-            ("rotta.xml.p7m", broken),
+            ("IT01234567890_00002.xml.p7m", broken),
             ("buona.xml", &fx("ordinaria.xml")),
         ]),
     );
     let reason = "Il file firmato o marcato temporalmente è danneggiato o non leggibile.";
-    let message = format!("Allegato «rotta.xml.p7m»: {reason}");
+    let message = format!("Allegato «IT01234567890_00002.xml.p7m»: {reason}");
     let r = env.scan();
     assert_eq!(
         (r.added, r.errors),
@@ -1202,17 +1202,44 @@ fn allegato_rotto() {
     env.write(
         "a.eml",
         &eml_with(&[
-            ("uno.p7m", broken),
-            ("due.p7m", shorter),
-            ("tre.xml", &fx("rotto.xml")),
+            ("IT01234567890_1.xml.p7m", broken),
+            ("IT01234567890_2.xml.p7m", shorter),
+            ("IT01234567890_3.xml", &fx("rotto.xml")),
         ]),
     );
     env.scan();
     assert_eq!(
         env.ix.errors().unwrap()[0].1,
-        format!("Allegato «uno.p7m»: {reason} Altri allegati con errori: 2.")
+        format!("Allegato «IT01234567890_1.xml.p7m»: {reason} Altri allegati con errori: 2.")
     );
     assert_eq!(env.count(), 0);
+}
+
+/// Ordinary signed mail: only the name of an invoice makes an attached file that
+/// cannot be read worth telling.
+#[test]
+fn allegati_illeggibili_che_non_sembrano_fatture() {
+    let env = Env::new();
+    let whole = fx("ordinaria.xml.p7m");
+    let broken = &whole[..whole.len() / 2];
+    let mail = signed(Some(b"Content-Type: text/plain\r\n\r\nciao"));
+    env.write("firmato.eml", &eml_with(&[("smime.p7m", &mail)]));
+    env.write(
+        "altro.eml",
+        &eml_with(&[
+            ("note.xml", b"non XML"),
+            ("cifrato.p7m", broken),
+            ("daticert.xml", b"<postacert"),
+        ]),
+    );
+    env.write(
+        "misto.eml",
+        &eml_with(&[("smime.p7m", &mail), ("f.xml", &fx("ordinaria.xml"))]),
+    );
+    let r = env.scan();
+    assert_eq!((r.added, r.skipped_not_invoice, r.errors), (1, 2, vec![]));
+    assert!(env.ix.errors().unwrap().is_empty());
+    assert_eq!(env.count(), 1);
 }
 
 #[test]
@@ -1269,7 +1296,8 @@ fn il_limite_sul_testo_vale_per_tutto_il_messaggio() {
     assert_eq!(env.scan().errors.len(), 1);
     assert!((10_000..50_000).contains(&env.count()), "{}", env.count());
     let error = &env.ix.errors().unwrap()[0].1;
-    assert!(error.contains("troppo testo da indicizzare"), "{error}");
+    let expected = "Il messaggio contiene troppo testo da indicizzare: il massimo è 8 MB.";
+    assert!(error.starts_with(expected), "{error}");
 }
 
 /// The bytes of an invoice under the name of a message are not a copy of it.

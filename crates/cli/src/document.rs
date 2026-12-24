@@ -36,28 +36,27 @@ pub struct Invoice {
     pub xml: Vec<u8>,
     /// Its position there.
     pub body: u32,
-    /// How many invoices the whole file on the command line holds.
-    pub count: u32,
-    /// Whether they are in several files attached to a message.
-    pub scattered: bool,
+}
+
+/// The files that may hold invoices in the one at `path`: itself, or those
+/// attached to it if it is a message.
+pub fn files(path: &Path) -> Result<Vec<EmailFile>, Failure> {
+    invoice_files(&name(path), read(path)?).map_err(|e| Failure::runtime(e.to_string()))
 }
 
 /// The invoice with this number, counted from 1 through all the files of a
 /// message. Of these, those that cannot be read are told and left out.
 pub fn invoice(path: &Path, number: u32) -> Result<Invoice, Failure> {
-    let name = name(path);
-    let files = invoice_files(&name, read(path)?).map_err(|e| Failure::runtime(e.to_string()))?;
-    let is_message = is_email_name(&name);
+    let is_message = is_email_name(&name(path));
     let mut found = None;
-    let (mut count, mut holders) = (0, 0);
-    for file in files {
+    let mut count = 0;
+    for file in files(path)? {
         let (xml, bodies) = match open(&file) {
             Ok(opened) => opened,
             Err(problem) if !is_message => return Err(Failure::runtime(problem.message)),
             Err(problem) => {
                 if !problem.not_an_invoice {
-                    let (name, message) = (&file.name, problem.message);
-                    warn(&clean(&format!("Allegato «{name}»: {message}")));
+                    warn_unreadable(&file, &problem);
                 }
                 continue;
             }
@@ -67,36 +66,37 @@ pub fn invoice(path: &Path, number: u32) -> Result<Invoice, Failure> {
             found = Some((file, xml, body));
         }
         count += bodies;
-        holders += 1;
     }
     if is_message && count == 0 {
-        return Err(Failure::runtime(
-            "Il messaggio non contiene fatture leggibili.",
-        ));
+        return Err(no_invoices());
     }
     let Some((file, xml, body)) = found else {
         return Err(Failure::runtime(format!(
             "La fattura {number} non esiste: il file ne contiene {count}, numerate da 1."
         )));
     };
-    Ok(Invoice {
-        file,
-        xml,
-        body,
-        count,
-        scattered: holders > 1,
-    })
+    Ok(Invoice { file, xml, body })
+}
+
+pub fn no_invoices() -> Failure {
+    Failure::runtime("Il messaggio non contiene fatture leggibili.")
+}
+
+/// Tells of a file attached to a message.
+pub fn warn_unreadable(file: &EmailFile, problem: &Problem) {
+    let (name, message) = (&file.name, &problem.message);
+    warn(&clean(&format!("Allegato «{name}»: {message}")));
 }
 
 /// Why a file has no invoices to give.
-struct Problem {
+pub struct Problem {
     /// It is readable, and something else.
-    not_an_invoice: bool,
-    message: String,
+    pub not_an_invoice: bool,
+    pub message: String,
 }
 
 /// The XML of a plain, signed or timestamped file, and how many invoices it holds.
-fn open(file: &EmailFile) -> Result<(Vec<u8>, u32), Problem> {
+pub fn open(file: &EmailFile) -> Result<(Vec<u8>, u32), Problem> {
     let xml = unwrap_file(&file.name, &file.bytes)
         .map_err(|error| Problem {
             not_an_invoice: matches!(error, UnwrapError::NotAnInvoice),
