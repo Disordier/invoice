@@ -267,8 +267,9 @@ altri due, e nessun'altra prova altera la misura (`VmHWM` del processo e, letto 
 Le prove automatiche, comprese quelle del processo figlio con il limite di memoria, sono state eseguite il 26 dicembre 2026
 su Linux e Windows x86-64 e su macOS ARM (`ubuntu-latest`, `windows-latest`, `macos-latest`) e la CI le ripete a ogni modifica.
 **Solo su Linux** si misura la memoria dei figli, si contano quelli al lavoro insieme e si controlla che finiscano con chi li
-ha avviati: altrove si controlla solo il risultato. Nelle prove il motore è compilato con le ottimizzazioni (`Cargo.toml`), perché senza è dieci volte più lento e su
-una macchina lenta la scadenza arriva prima del limite di memoria. Le prove riguardano:
+ha avviati: altrove si controlla solo il risultato. Nelle prove il motore è compilato con le ottimizzazioni
+(`Cargo.toml`), perché senza è dieci volte più lento e su una macchina lenta la scadenza arriva prima del limite di
+memoria. Le prove riguardano:
 
 1. la compilazione di tutto, che su Windows e macOS non chiede di installare librerie;
 2. `ricorsione_infinita`: il thread ha 256 MiB di stack e il motore si ferma con un errore, senza far cadere il processo;
