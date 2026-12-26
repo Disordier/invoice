@@ -16,6 +16,8 @@ use invoice_core::{Index, View, render, scan};
 use common::{App, FIXTURES, Lab, code, copy_fixture, index_path, write_message};
 
 const CHANGED: &str = "Il file è cambiato: non è stato spostato nel cestino.";
+// Its only tests are for Unix.
+#[cfg(unix)]
 const OUTSIDE: &str = "Il file è fuori dalla cartella di lavoro: non è stato spostato nel cestino.";
 const NO_BIN: &str =
     "Il cestino di sistema non è disponibile per questo file, che è rimasto dov'era.";
@@ -23,6 +25,8 @@ const FOUND_MEANWHILE: &str =
     "È stata trovata un'altra copia durante l'eliminazione: non è stata spostata nel cestino.";
 const OUTDATED: &str = "Il messaggio è cambiato dopo l'ultimo aggiornamento dell'elenco: \
      non è stato spostato nel cestino. Aggiorna l'elenco e riprova.";
+// Its only test is for Unix.
+#[cfg(unix)]
 const NOT_LISTED: &str =
     "La fattura non è in elenco in questo momento: riprova quando l'aggiornamento è terminato.";
 

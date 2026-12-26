@@ -856,7 +856,8 @@ fn no_password() -> AppError {
     AppError::new("pec_accesso", "Manca la password della casella.")
 }
 
-#[cfg(test)]
+// The only test is for Linux.
+#[cfg(all(test, target_os = "linux"))]
 mod tests {
     use invoice_core::pec::MemorySecrets;
 
@@ -864,7 +865,6 @@ mod tests {
     use crate::backend::World;
 
     /// The system has no memory for such a thread.
-    #[cfg(target_os = "linux")]
     #[test]
     fn a_thread_that_cannot_start_leaves_no_download_running() {
         let temp = tempfile::tempdir().unwrap();
