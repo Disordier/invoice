@@ -47,20 +47,25 @@ Il numero della versione, per esempio `0.1.0-rc.1` (versione di prova) o `0.1.0`
 2. Scrivete lo stesso numero nella riga `invoice-core = { version = "…", path = "../core" }` di `crates/cli/Cargo.toml`
    e di `crates/app/Cargo.toml`. Per le versioni di prova è indispensabile: senza, `cargo` si ferma con un errore.
 3. Aggiornate `Cargo.lock` con `cargo update --workspace`.
-4. Rigenerate le note di terze parti con `python3 tools/third-party-notices.py`: il file controlla anche `Cargo.toml` e
-   `Cargo.lock`, e senza questo passo le verifiche falliscono. Servono le dipendenze già scaricate (`npm ci` in
-   `crates/app/ui`, poi `python3 tools/third-party-notices.py --fetch`). Poi, in `crates/app/ui`, eseguite
-   `npx vitest --clearCache`.
+4. Rigenerate le note di terze parti: il loro controllo guarda anche `Cargo.toml` e `Cargo.lock`, e senza questo passo
+   le verifiche falliscono. Nell'ordine:
+   1. in `crates/app/ui`, `npm ci` (scarica le dipendenze dell'interfaccia);
+   2. dalla cartella principale, `python3 tools/third-party-notices.py --fetch` (scarica quelle di Rust);
+   3. `python3 tools/third-party-notices.py` (riscrive il file);
+   4. in `crates/app/ui`, `npx vitest --clearCache`.
 5. Controllate: `python3 tools/third-party-notices.py --check` e `tools/release-check.sh v0.1.0-rc.1` (con la vostra
    versione).
 6. Fate il commit e portatelo su `main`.
 7. Create l'etichetta su quel commit e inviatela: `git tag v0.1.0-rc.1`, poi `git push origin v0.1.0-rc.1`.
 8. Aspettate la Action «Release» nella scheda Actions di GitHub. Controlla che l'etichetta coincida con la versione, rifà
-   le verifiche, costruisce i pacchetti sui tre sistemi e crea il rilascio **come bozza**. Se le versioni di prova hanno
-   `-rc` nel numero, la bozza è segnata «pre-release».
+   le verifiche, costruisce i pacchetti sui tre sistemi e crea il rilascio **come bozza**. Se il numero contiene `-rc`
+   (versione di prova), la bozza è segnata «pre-release».
 9. Nella pagina dei rilasci scaricate i file dalla bozza e provateli (lista «Pacchetti» del `README.md`). La bozza ha otto
    file.
 10. Se tutto va bene, pubblicate la bozza dalla stessa pagina. **Nessun passo la pubblica da solo.**
+
+Chi ha provato una `rc` con il `.deb` e installa poi la versione finale dovrebbe sentirsi dire da `apt` che è un passo indietro
+(«downgrade»): per il sistema `0.1.0` è più vecchia di `0.1.0-rc.1`. Cosa chiede di preciso `apt` è da provare.
 
 Se qualcosa va storto:
 

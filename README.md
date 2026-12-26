@@ -12,7 +12,7 @@ Oggi i pacchetti **non sono firmati** con un certificato di Microsoft o di Apple
 
 **macOS 11 o successivo (Intel e Apple Silicon).** Scaricate `Fatture_<versione>_macos_universal.dmg`, apritelo, trascinate Fatture in Applicazioni e apritela: macOS la blocca. Andate in Impostazioni di Sistema → Privacy e sicurezza, più in basso fate clic su «Apri comunque» e confermate.
 
-**Linux (64 bit, x64), con Ubuntu 22.04, Debian 12 o versioni più recenti.** Ci sono due pacchetti: basta uno.
+**Linux (64 bit, x64), con Ubuntu 22.04, Debian 12 o versioni più recenti** (da controllare a mano). Ci sono due pacchetti: basta uno.
 
 - Debian e Ubuntu: scaricate `Fatture_<versione>_linux_x64.deb` e, dalla cartella in cui si trova, eseguite `sudo apt install ./Fatture_<versione>_linux_x64.deb`. Poi trovate Fatture nel menu delle applicazioni.
 - Senza installazione: scaricate `Fatture_<versione>_linux_x64.AppImage`, rendetela eseguibile con `chmod +x Fatture_<versione>_linux_x64.AppImage` e avviatela. Se non parte, installate il pacchetto `fuse3` oppure avviatela dal terminale aggiungendo `--appimage-extract-and-run`.
@@ -51,21 +51,23 @@ Altre tre cose stanno fuori da questa cartella:
 
 - **Le password delle caselle PEC** sono nel portachiavi del sistema, sotto il nome `invoice-pec`, una voce per casella (`casella-1`, `casella-2`, …).
 - **Le fatture scaricate dalla PEC** sono nella cartella `PEC/` dentro la vostra cartella di lavoro. Sono file vostri, come le altre fatture.
-- **I dati della finestra dell'app** (per esempio il tema scelto) stanno in una cartella di nome `io.github.disordier.invoice`: su Windows in `%LOCALAPPDATA%`, su Linux in `~/.local/share` (o in `$XDG_DATA_HOME`). Su macOS li gestisce il sistema, in cartelle sotto `~/Library`.
+- **I dati della finestra dell'app** (per esempio il tema scelto) stanno in una cartella di nome `io.github.disordier.invoice`: su Windows in `%LOCALAPPDATA%`, su Linux in `~/.local/share` (o in `$XDG_DATA_HOME`). Su macOS li gestisce il sistema, in cartelle sotto `~/Library`: quali siano di preciso è ancora da controllare sulla prima versione di prova.
 
 ### Disinstallare
 
+Nessuna disinstallazione è ancora stata provata: quanto segue è quello che ci aspettiamo, da controllare sulla prima versione di prova.
+
 1. Se volete togliere anche le password, fatelo **prima**, dall'app: «Rimuovi» su ogni casella PEC.
 2. Togliete il programma:
-   - **Windows:** Impostazioni → App, scegliete Fatture e «Disinstalla». La finestra di disinstallazione può offrire la casella «Cancella i dati dell'applicazione»: riguarda la cartella `io.github.disordier.invoice`, non la cartella `invoice`.
+   - **Windows:** Impostazioni → App, scegliete Fatture e «Disinstalla». La finestra di disinstallazione può offrire la casella «Cancella i dati dell'applicazione»: dovrebbe riguardare la cartella `io.github.disordier.invoice`, non la cartella `invoice`.
    - **macOS:** trascinate Fatture da Applicazioni nel Cestino.
    - **Linux, `.deb`:** `sudo apt remove fatture`.
    - **Linux, AppImage:** eliminate il file.
    - **Riga di comando:** eliminate la cartella che avete estratto.
 
-La disinstallazione non deve toccare la cartella `invoice`, le password nel portachiavi e le fatture: così, se reinstallate, ritrovate tutto. Per togliere anche quelli, a mano:
+La disinstallazione non dovrebbe toccare la cartella `invoice`, le password nel portachiavi e le fatture: così, se reinstallate, ritrovate tutto. Per togliere anche quelli, a mano:
 
-- eliminate la cartella `invoice` della tabella qui sopra (la usa anche la riga di comando) e la cartella `io.github.disordier.invoice`;
+- eliminate la cartella `invoice` della tabella qui sopra (la usa anche la riga di comando) e la cartella `io.github.disordier.invoice` (su macOS i nomi e i posti dei dati della finestra sono ancora da controllare sulla prima versione di prova);
 - se non avete rimosso le caselle prima, cancellate le voci dal portachiavi. Su Windows: Gestione credenziali → Credenziali Windows, voci `casella-1.invoice-pec` e simili. Su macOS: Accesso Portachiavi, cercate `invoice-pec`. Su Linux: nel programma delle password (per esempio «Password e chiavi»), voci `keyring:casella-1@invoice-pec` e simili;
 - la cartella `PEC/` eliminatela solo se non vi servono più quelle fatture.
 
