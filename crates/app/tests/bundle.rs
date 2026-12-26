@@ -1,0 +1,98 @@
+//! What the installers are made of: `tauri.conf.json` is read by the bundler
+//! only when a package is built, so a mistake would show up at a release.
+
+use std::collections::BTreeSet;
+use std::fs;
+use std::path::Path;
+
+use serde_json::{Value, json};
+
+fn config() -> Value {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("tauri.conf.json");
+    serde_json::from_str(&fs::read_to_string(path).unwrap()).unwrap()
+}
+
+#[test]
+fn the_bundle_is_on_with_the_agreed_targets() {
+    let config = config();
+    assert_eq!(config["bundle"]["active"], json!(true));
+    let targets: BTreeSet<&str> = config["bundle"]["targets"]
+        .as_array()
+        .expect("targets is a list")
+        .iter()
+        .map(|target| target.as_str().unwrap())
+        .collect();
+    assert_eq!(
+        targets,
+        BTreeSet::from(["nsis", "dmg", "app", "appimage", "deb"])
+    );
+}
+
+#[test]
+fn name_and_identifier_do_not_change() {
+    let config = config();
+    assert_eq!(config["productName"], json!("Fatture"));
+    assert_eq!(config["identifier"], json!("io.github.disordier.invoice"));
+}
+
+#[test]
+fn the_version_has_one_source() {
+    // Without the key Tauri takes the version of the Cargo package.
+    assert_eq!(config().get("version"), None);
+}
+
+#[test]
+fn the_licences_travel_with_the_package() {
+    let config = config();
+    let resources = config["bundle"]["resources"]
+        .as_object()
+        .expect("resources maps sources to targets");
+    for name in ["LICENSE-MIT", "LICENSE-APACHE", "THIRD-PARTY-NOTICES.md"] {
+        let source = format!("../../{name}");
+        assert_eq!(resources.get(&source), Some(&json!(name)), "{source}");
+        let file = Path::new(env!("CARGO_MANIFEST_DIR")).join(&source);
+        assert!(file.is_file(), "{source} does not exist");
+    }
+}
+
+#[test]
+fn the_package_says_what_it_is() {
+    let bundle = &config()["bundle"];
+    assert_eq!(bundle["publisher"], json!("Disordier"));
+    assert_eq!(
+        bundle["shortDescription"],
+        json!("Visualizzatore di fatture elettroniche FatturaPA")
+    );
+    assert_eq!(bundle["category"], json!("Finance"));
+    let copyright = bundle["copyright"].as_str().unwrap_or_default();
+    assert!(copyright.contains("MIT OR Apache-2.0"), "{copyright}");
+}
+
+#[test]
+fn windows_installs_for_the_user() {
+    let windows = &config()["bundle"]["windows"];
+    assert_eq!(windows["nsis"]["installMode"], json!("currentUser"));
+    assert_eq!(windows["nsis"]["languages"], json!(["Italian"]));
+    assert_eq!(
+        windows["webviewInstallMode"]["type"],
+        json!("downloadBootstrapper")
+    );
+}
+
+#[test]
+fn macos_is_signed_ad_hoc_without_a_certificate() {
+    let macos = &config()["bundle"]["macOS"];
+    assert_eq!(macos["signingIdentity"], json!("-"));
+    assert_eq!(macos["minimumSystemVersion"], json!("11.0"));
+}
+
+#[test]
+fn no_updater_is_configured() {
+    let config = config();
+    assert_eq!(config["plugins"].get("updater"), None);
+    let artifacts = &config["bundle"]["createUpdaterArtifacts"];
+    assert!(
+        artifacts.is_null() || artifacts == &json!(false),
+        "{artifacts}"
+    );
+}
