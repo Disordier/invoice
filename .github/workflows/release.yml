@@ -13,6 +13,8 @@ on:
     paths:
       - .github/workflows/release.yml
       - crates/app/tauri.conf.json
+      - crates/app/icons/**
+      - crates/app/ui/package-lock.json
       - tools/release-check.sh
       - tools/release-notes.py
       - tools/bundled/**
