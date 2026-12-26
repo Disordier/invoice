@@ -17,7 +17,8 @@ SIGNATURES = {
         "Più sotto c'è come aprirli."
     ),
     (True, False): (
-        "Il pacchetto per macOS è firmato. **Il pacchetto per Windows non è firmato**: "
+        "L'app per macOS è firmata, la riga di comando per macOS no. "
+        "**Il pacchetto per Windows non è firmato**: "
         "alla prima apertura Windows lo blocca. Più sotto c'è come aprirlo."
     ),
     (False, True): (
@@ -25,7 +26,10 @@ SIGNATURES = {
         "con un certificato di Apple: alla prima apertura macOS lo blocca. "
         "Più sotto c'è come aprirlo."
     ),
-    (True, True): "I pacchetti per Windows e per macOS sono firmati.",
+    (True, True): (
+        "Il pacchetto per Windows e l'app per macOS sono firmati, "
+        "la riga di comando per macOS no."
+    ),
 }
 
 FILES = """\
@@ -55,10 +59,16 @@ MACOS = """\
 
 Dopo il passaggio a una versione nuova macOS può chiedere di nuovo il permesso di leggere dal portachiavi le password delle caselle PEC."""
 
+# Always: the workflow signs the app only.
+MACOS_CLI = """\
+## macOS: la riga di comando
+
+La riga di comando per macOS non è firmata con un certificato di Apple. Se macOS la blocca, aprite il Terminale nella cartella in cui l'avete estratta ed eseguite `xattr -d com.apple.quarantine invoice`."""
+
 LINUX = """\
 ## Linux
 
-L'AppImage va resa eseguibile: `chmod +x Fatture_{v}_linux_x64.AppImage`. Il pacchetto `.deb` si installa con `sudo apt install ./Fatture_{v}_linux_x64.deb`."""
+L'AppImage va resa eseguibile: `chmod +x Fatture_{v}_linux_x64.AppImage`. Se non parte, installate il pacchetto `fuse3` oppure avviatela dal terminale aggiungendo `--appimage-extract-and-run`. Il pacchetto `.deb` si installa con `sudo apt install ./Fatture_{v}_linux_x64.deb`."""
 
 OVER = """\
 ## Se avete già Fatture
@@ -83,7 +93,7 @@ def text(version: str, macos: bool, windows: bool) -> str:
         parts.append(WINDOWS)
     if not macos:
         parts.append(MACOS)
-    parts += [LINUX, OVER, SUMS]
+    parts += [MACOS_CLI, LINUX, OVER, SUMS]
     return "\n\n".join(parts).replace("{v}", version) + "\n"
 
 

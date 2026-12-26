@@ -93,6 +93,13 @@ always() {
     has 'sopra la versione precedente'
     has 'impostazioni'
     has 'caselle'
+    # An AppImage does not start by itself everywhere.
+    has 'chmod +x'
+    has 'fuse3'
+    has '--appimage-extract-and-run'
+    # The command line for macOS is never signed, whatever the app is.
+    has 'La riga di comando per macOS non è firmata'
+    has 'xattr -d com.apple.quarantine invoice'
     has_not 'aggiornamento automatico'
     has_not 'aggiornamenti automatici'
 }
@@ -105,7 +112,9 @@ macos_steps has
 
 notes 0.1.0-rc.1 yes no
 always 0.1.0-rc.1
-first_has 'per macOS è firmato'
+first_has 'app per macOS è firmata'
+first_has 'riga di comando per macOS no'
+has_not 'per macOS è firmato'
 first_has 'per Windows non è firmato'
 windows_steps has
 macos_steps has_not
@@ -119,6 +128,8 @@ macos_steps has
 
 notes 0.1.0 yes yes
 always 0.1.0
+first_has 'app per macOS'
+first_has 'riga di comando per macOS no'
 has_not 'non sono firmati'
 has_not 'non è firmato'
 windows_steps has_not
