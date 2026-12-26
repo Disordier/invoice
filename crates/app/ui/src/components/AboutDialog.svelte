@@ -43,7 +43,6 @@
     {:catch error}
       <p role="alert">{(error as AppError).message}</p>
     {/await}
-    <p>Per passare a una versione nuova, scaricatela da questa pagina e installatela sopra quella presente.</p>
     <div>
       <h3 class="font-semibold">Verifica delle firme</h3>
       <p class="mt-1">
@@ -51,6 +50,10 @@
         revoca non vengono verificate, e nemmeno la scadenza. Le marche temporali non sono verificate.
       </p>
     </div>
+    <p>
+      Per passare a una versione nuova, scaricatela dalla pagina che si apre con "Versioni e novità" e installatela
+      sopra quella presente.
+    </p>
     <div class="flex flex-wrap gap-2">
       <button type="button" class="btn btn-sm" onclick={openReleases}>Versioni e novità</button>
       <button type="button" class="btn btn-sm" aria-haspopup="dialog" onclick={() => (showNotices = true)}>

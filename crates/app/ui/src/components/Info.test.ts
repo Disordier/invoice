@@ -68,7 +68,7 @@ test('the licences of the third-party components, as plain text inside the appli
 test('opens the releases page from "Versioni e novità"', async () => {
   const { dialog, api } = await openDialog('Informazioni');
   expect(dialog.textContent!.replace(/\s+/g, ' ')).toContain(
-    'Per passare a una versione nuova, scaricatela da questa pagina e installatela sopra quella presente.',
+    'Per passare a una versione nuova, scaricatela dalla pagina che si apre con "Versioni e novità" e installatela sopra quella presente.',
   );
   expect(api.openReleases).not.toHaveBeenCalled();
   await fireEvent.click(within(dialog).getByRole('button', { name: 'Versioni e novità' }));
