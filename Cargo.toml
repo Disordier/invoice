@@ -8,3 +8,9 @@ resolver = "3"
 version = "0.1.0"
 edition = "2024"
 license = "MIT OR Apache-2.0"
+
+# The tests of the limits on imported stylesheets run against the real times: not
+# optimized, the engine is ten times slower, and on a slow machine the deadline
+# comes before the memory runs out. What is distributed is not affected.
+[profile.dev.package.oxslt]
+opt-level = 3
