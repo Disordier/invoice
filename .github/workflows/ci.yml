@@ -76,6 +76,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - run: python3 tools/third-party-notices.py --check
+      - run: sh tools/tests/release.sh
   load:
     runs-on: ubuntu-latest
     steps:
