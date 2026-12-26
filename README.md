@@ -152,10 +152,10 @@ Limite noto: se uno scaricamento termina con un errore dopo aver già passato ol
 
 ### Cosa non è stato provato
 
-Le prove automatiche di quanto c'era già (motore, riga di comando, app e interfaccia) sono state eseguite su Linux, Windows e macOS. Quelle di ciò che è stato aggiunto dopo (messaggi `.eml` e `.msg`, caselle PEC, limite di memoria per i fogli importati e le ultime modifiche all'interfaccia) **solo su Linux**. Usano dati inventati, un server IMAP finto, un portachiavi e un cestino finti, e l'interfaccia con un motore finto. Non sono stati provati:
+Le prove automatiche (motore, riga di comando, app e interfaccia, compresi messaggi `.eml` e `.msg`, caselle PEC e limite di memoria per i fogli importati) sono state eseguite su Linux, Windows e macOS, e si ripetono a ogni modifica. **Solo su Linux** si misura la memoria dei processi figli, si contano e si controlla che finiscano con chi li ha avviati; altrove si controlla solo il risultato. Sempre solo su Linux si fanno le prove di carico. Alcune prove su collegamenti e permessi dei file non si fanno su Windows. Usano dati inventati, un server IMAP finto, un portachiavi e un cestino finti, e l'interfaccia con un motore finto. Non sono stati provati:
 
 - la finestra dell'app su Windows e macOS, a mano: cestino, «Mostra nella cartella», finestre di scelta dei file e stampa;
-- tutto quanto riguarda messaggi e caselle PEC su **Windows e macOS**, dove il programma con le caselle PEC non è nemmeno stato compilato;
+- messaggi e caselle PEC a mano, nell'app vera, su **Windows e macOS**;
 - un server PEC vero;
 - i portachiavi veri dei tre sistemi;
 - il cestino di sistema con i messaggi;
