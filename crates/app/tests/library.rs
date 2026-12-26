@@ -2,6 +2,7 @@ mod common;
 
 use std::fs;
 use std::path::Path;
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use invoice_app::backend::{Event, FacetKind, Filter, Row};
@@ -280,6 +281,21 @@ fn i_contrassegni_seguono_la_cartella_anche_con_la_vecchia_sessione_in_uso() {
     app.wait_finished();
     assert_eq!(app.flagged(), 1);
     drop(held);
+}
+
+/// Windows neither moves nor deletes a file that is open: who has seen the
+/// backend go can do it with the index. Its timer may still be ending.
+#[test]
+fn chiusa_l_app_l_indice_non_e_piu_in_uso() {
+    let lab = Lab::with_fixtures();
+    for _ in 0..20 {
+        let app = lab.app();
+        app.open(&lab.root());
+        app.wait_finished();
+        let session = Arc::downgrade(&app.backend.session().unwrap());
+        drop(app.backend);
+        assert!(session.upgrade().is_none());
+    }
 }
 
 #[test]
