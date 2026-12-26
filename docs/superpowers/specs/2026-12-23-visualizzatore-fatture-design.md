@@ -3,7 +3,8 @@
 Data: 2026-12-23 · Stato: approvato; completate la fase 1 (motore e riga di comando), la fase 2 (app desktop) e
 la fase 3 (email da disco e client PEC). La fase 3 è provata solo su Linux, senza un server PEC né un
 portachiavi veri.
-Aggiornato il 2026-12-23 con le decisioni prese durante la fase 1 e il 2026-12-24 con quelle della fase 3
+Aggiornato il 2026-12-23 con le decisioni prese durante la fase 1, il 2026-12-24 con quelle della fase 3 e il
+2026-12-26 con quelle della fase 4 (niente aggiornamenti automatici).
 
 ## 1. Intento
 
@@ -249,10 +250,10 @@ progettista)*.
 
 - Cartella di lavoro, fogli di stile, caselle PEC.
 - Nessuna impostazione proxy: nell'originale serviva solo a scaricare i fogli
-  di stile, cosa che qui non esiste. Gli aggiornamenti dell'app usano il
-  proxy di sistema *(decisione del progettista)*.
-- Aggiornamenti: l'app controlla le nuove versioni pubblicate su GitHub e
-  propone l'installazione; il controllo è disattivabile.
+  di stile, cosa che qui non esiste.
+- Nessun controllo delle nuove versioni: la finestra "Informazioni" ha un
+  collegamento alla pagina dei rilasci, che l'utente apre nel browser
+  *(decisione dell'utente del 26/12/2026)*.
 - Ripristino delle impostazioni predefinite, con conferma; rimuove anche le
   caselle PEC con le loro password, non i file scaricati.
 - Legenda delle icone, finestra "Informazioni" (versione), uscita.
@@ -368,6 +369,8 @@ fogli di stile importati.
   `README.md`).
 - Build, test e pacchetti sui tre sistemi tramite GitHub Actions; i pacchetti
   si pubblicano come GitHub Releases.
+- I pacchetti si provano a mano su una versione di prova (design della fase
+  4, §11).
 
 ## 10. Ordine di costruzione
 
@@ -379,8 +382,9 @@ fogli di stile importati.
    importati.
 6. Email `.eml`/`.msg` da disco.
 7. Client PEC.
-8. Pacchetti per Windows, Linux, macOS; aggiornamenti automatici; firma del
-   codice; pubblicazione su GitHub.
+8. Pacchetti per Windows, Linux, macOS; firma del codice, se ci sono i
+   certificati; pubblicazione su GitHub. Niente aggiornamenti automatici
+   (`2026-12-25-fase-4-pacchetti-e-rilasci-design.md`).
 
 ## 11. Lasciato a chi costruisce
 
@@ -394,7 +398,10 @@ fogli di stile importati.
   l'XSLT è stato scelto `oxslt`, in puro Rust (motivi e rischi in
   `docs/decisions/xslt-engine.md`); libxslt resta l'alternativa.
 - Schema dell'indice SQLite.
-- Formati dei pacchetti e architetture per ciascun sistema.
+- Formati dei pacchetti e architetture per ciascun sistema: scelti nella fase
+  4 (installer NSIS per Windows x64, `.dmg` universale per macOS, AppImage e
+  `.deb` per Linux x64), vedi
+  `2026-12-25-fase-4-pacchetti-e-rilasci-design.md`.
 - Client PEC: si riusano librerie Rust esistenti per IMAP e per il formato
   email (candidate per IMAP: async-imap, io-imap; da verificare lo stato di
   manutenzione). Non esiste un client PEC pronto in Rust. Progetti in altri
