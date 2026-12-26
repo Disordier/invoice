@@ -13,10 +13,12 @@ on:
 permissions:
   contents: read
 
-# A newer run of a branch takes the place of the one in progress.
+# A newer run of a branch takes the place of the one in progress. Called by the
+# workflow of the releases, `github` is that of the caller: its name keeps the
+# group apart from the runs of this one, and the checks of a tag are never stopped.
 concurrency:
-  group: ci-${{ github.ref }}
-  cancel-in-progress: true
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref_type != 'tag' }}
 
 jobs:
   test:
