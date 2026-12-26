@@ -110,12 +110,20 @@ fn the_notices_name_what_the_bundler_adds() {
     // tauri-cli puts its GStreamer plugin in every .deb, and has no setting to
     // leave it out: what is in it has to be told like the rest.
     let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../THIRD-PARTY-NOTICES.md");
-    let notices = fs::read_to_string(path).unwrap();
+    let notices = fs::read_to_string(path).unwrap().replace("\r\n", "\n");
+    let (_, rest) = notices
+        .split_once("\n## Plugin GStreamer di Tauri")
+        .expect("the notices have no section for the plugin");
+    let section = rest.split("\n## ").next().unwrap();
     for told in [
         "libgsttauriasset.so",
+        "gst-plugin-tauri 0.0.2",
         "https://github.com/tauri-apps/tauri-gstreamer-plugin",
-        "gstreamer-base 0.25.4",
+        "Copyright (c) 2017 - Present Tauri Apps Contributors",
+        "**gstreamer 0.25.4** (",
+        "**gstreamer-base 0.25.4** (",
+        "**percent-encoding ",
     ] {
-        assert!(notices.contains(told), "{told} is not in the notices");
+        assert!(section.contains(told), "{told} is not in the section");
     }
 }
