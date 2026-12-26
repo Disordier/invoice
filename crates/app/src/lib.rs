@@ -64,6 +64,7 @@ pub fn run(backend: Result<Backend, AppError>) -> tauri::Result<()> {
             commands::export_html,
             commands::print_invoices,
             commands::reveal,
+            commands::open_releases,
             commands::count_files,
             commands::delete_invoices,
             commands::stylesheets,

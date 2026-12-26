@@ -37,6 +37,15 @@ use crate::logging::log_path;
 use library::Library;
 use pec::{Pec, TlsServers};
 
+/// Where the new versions are: the only address the application opens.
+pub const RELEASES_URL: &str = "https://github.com/Disordier/invoice/releases";
+
+/// Has `open` show the releases page in the browser.
+pub fn open_releases<E>(open: impl FnOnce(&str) -> Result<(), E>) -> Result<(), AppError> {
+    open(RELEASES_URL)
+        .map_err(|_| AppError::new("browser", "Non è stato possibile aprire il browser."))
+}
+
 pub struct Backend {
     store: Arc<Mutex<Store>>,
     library: Arc<Library>,

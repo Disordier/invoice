@@ -64,3 +64,31 @@ test('the licences of the third-party components, as plain text inside the appli
   expect(screen.queryByRole('dialog', { name: 'Licenze di terze parti' })).toBeNull();
   expect(dialog.open).toBe(true);
 });
+
+test('opens the releases page from "Versioni e novità"', async () => {
+  const { dialog, api } = await openDialog('Informazioni');
+  expect(dialog.textContent!.replace(/\s+/g, ' ')).toContain(
+    'Per passare a una versione nuova, scaricatela da questa pagina e installatela sopra quella presente.',
+  );
+  expect(api.openReleases).not.toHaveBeenCalled();
+  await fireEvent.click(within(dialog).getByRole('button', { name: 'Versioni e novità' }));
+  await settle();
+  expect(vi.mocked(api.openReleases).mock.calls).toEqual([[]]);
+  expect(within(dialog).queryByRole('alert')).toBeNull();
+});
+
+test('says a failure to open the browser', async () => {
+  const { dialog, api } = await openDialog('Informazioni');
+  const message = 'Non è stato possibile aprire il browser.';
+  api.openReleases.mockRejectedValueOnce({ code: 'browser', message });
+  const button = within(dialog).getByRole('button', { name: 'Versioni e novità' });
+  await fireEvent.click(button);
+  await settle();
+  expect(within(dialog).getByRole('alert').textContent).toBe(message);
+  // Said here, not as a notice of the whole window.
+  expect(screen.getAllByRole('alert')).toHaveLength(1);
+
+  await fireEvent.click(button);
+  await settle();
+  expect(within(dialog).queryByRole('alert')).toBeNull();
+});

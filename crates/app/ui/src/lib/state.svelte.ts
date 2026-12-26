@@ -299,4 +299,8 @@ export class AppState {
   appInfo() {
     return this.#parts.api.appInfo();
   }
+
+  openReleases(): Promise<void> {
+    return this.#parts.api.openReleases();
+  }
 }

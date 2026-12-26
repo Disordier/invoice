@@ -233,6 +233,8 @@ export interface Api {
   exportAttachments(id: InvoiceId, indexes: number[] | undefined, folder: string): Promise<AttachmentExport>;
   exportHtml(id: InvoiceId, view: ViewRef, path: string): Promise<void>;
   reveal(hash: string): Promise<void>;
+  /** Shows the releases page in the browser. No argument: nothing else can be opened. */
+  openReleases(): Promise<void>;
   /** The files, copies included, that hold these invoices. */
   countFiles(hashes: string[]): Promise<FileCount>;
   /** Moves nothing, and fails with `conferma_superata`, if the numbers are not those `confirmed` any more. */

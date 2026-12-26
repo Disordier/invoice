@@ -161,6 +161,12 @@ pub async fn reveal(app: AppHandle, hash: String) -> Result<()> {
     .await
 }
 
+/// No argument: the interface cannot have any other address opened.
+#[tauri::command(async)]
+pub fn open_releases() -> Result<()> {
+    backend::open_releases(|url| tauri_plugin_opener::open_url(url, None::<&str>))
+}
+
 #[tauri::command]
 pub async fn count_files(app: AppHandle, hashes: Vec<String>) -> Result<FileCount> {
     apart(app, move |backend| backend.count_files(&hashes)).await
