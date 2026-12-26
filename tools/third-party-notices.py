@@ -80,6 +80,11 @@ BUNDLED = [
     "vite",
 ]
 
+# The version of `@tauri-apps/cli` whose bundler the notice on its GStreamer
+# plugin is about (see PLATFORM). The plugin is embedded in the CLI, already
+# compiled: what it declares is in its GStreamer descriptor.
+CLI_WITH_PLUGIN = "2.13.1"
+
 # Crates published without the licence file of their repository: it is taken
 # from another crate of the same one.
 LICENCE_FROM = {"alloc-stdlib": "alloc-no-stdlib"}
@@ -341,6 +346,15 @@ def npm_section(used, whole):
     return out
 
 
+def check_bundler_plugin():
+    lock = json.loads(read(UI / "package-lock.json"))["packages"]
+    if lock["node_modules/@tauri-apps/cli"]["version"] != CLI_WITH_PLUGIN:
+        fail(
+            "@tauri-apps/cli has changed: check the GStreamer plugin it puts in "
+            "the .deb, then CLI_WITH_PLUGIN and the notice"
+        )
+
+
 def bundled_parts(used):
     """What is inside the packages above, under notices of its own."""
     pdfjs = UI / "node_modules/pdfjs-dist"
@@ -396,12 +410,24 @@ oppure Apache-2.0: <https://github.com/rust-lang/rust>.
 programma per Windows.
 
 {webview2}
+## Plugin GStreamer di Tauri (solo pacchetto Debian)
+
+`libgsttauriasset.so` è aggiunto al pacchetto `.deb`, già compilato, dallo
+strumento che lo crea (`@tauri-apps/cli`). È il plugin `tauriasset` di
+`gst-plugin-tauri`, versione 0.0.2-17eb91d+, di Tauri Programme within The
+Commons Conservancy: <https://github.com/tauri-apps/tauri-gstreamer-plugin>.
+Licenza dichiarata dal plugin: MIT/X11 (testo della licenza MIT più avanti).
+Vi sono collegati staticamente, fra gli altri, i crate gstreamer 0.25.4 e
+gstreamer-base 0.25.4 e la libreria standard di Rust; i loro sorgenti sono su
+`https://crates.io/crates/<nome>/<versione>`. L'applicazione non usa il plugin.
+
 ## Librerie di sistema usate ma non distribuite
 
 Su Linux l'applicazione si collega dinamicamente alle librerie del sistema:
 WebKitGTK 4.1 e JavaScriptCoreGTK (LGPL-2.1-or-later e BSD), GTK 3, GDK, ATK,
 GLib, Pango, Cairo, GdkPixbuf e libsoup 3 (LGPL, per Cairo anche MPL), D-Bus
-(AFL-2.1 oppure GPL-2.0-or-later). Non fanno parte di quanto distribuiamo:
+(AFL-2.1 oppure GPL-2.0-or-later); il plugin qui sopra usa GStreamer (LGPL).
+Non fanno parte di quanto distribuiamo:
 le fornisce e le aggiorna il sistema, e si possono sostituire.
 
 Su Windows l'interfaccia usa il runtime WebView2 di Microsoft, su macOS il
@@ -415,6 +441,7 @@ def generate():
     rust = rust_section(linked_crates(), used, whole)
     npm = npm_section(used, whole)
     parts = bundled_parts(used)
+    check_bundler_plugin()
 
     mit = read(ROOT / "LICENSE-MIT")
     mit = re.sub(r"\nCopyright \(c\) [^\n]*\n", "", mit)

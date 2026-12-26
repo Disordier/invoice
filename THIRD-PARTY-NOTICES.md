@@ -1,6 +1,6 @@
 # Licenze di terze parti
 <!-- Generato da tools/third-party-notices.py: non modificare a mano. -->
-<!-- inputs: 83937ef2ac92244ffd78cdbbede61b2fd8a214e4303b434f58c6779b977e09f0 -->
+<!-- inputs: 9b89d4eb563501b9dba28ca9948519cbd35cc8f9e73d0aadee5c6933e9f27e45 -->
 
 Componenti di altri autori contenuti nell'applicazione e nel programma a riga di comando, con le loro licenze.
 
@@ -991,12 +991,24 @@ THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
 OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 ```
 
+## Plugin GStreamer di Tauri (solo pacchetto Debian)
+
+`libgsttauriasset.so` è aggiunto al pacchetto `.deb`, già compilato, dallo
+strumento che lo crea (`@tauri-apps/cli`). È il plugin `tauriasset` di
+`gst-plugin-tauri`, versione 0.0.2-17eb91d+, di Tauri Programme within The
+Commons Conservancy: <https://github.com/tauri-apps/tauri-gstreamer-plugin>.
+Licenza dichiarata dal plugin: MIT/X11 (testo della licenza MIT più avanti).
+Vi sono collegati staticamente, fra gli altri, i crate gstreamer 0.25.4 e
+gstreamer-base 0.25.4 e la libreria standard di Rust; i loro sorgenti sono su
+`https://crates.io/crates/<nome>/<versione>`. L'applicazione non usa il plugin.
+
 ## Librerie di sistema usate ma non distribuite
 
 Su Linux l'applicazione si collega dinamicamente alle librerie del sistema:
 WebKitGTK 4.1 e JavaScriptCoreGTK (LGPL-2.1-or-later e BSD), GTK 3, GDK, ATK,
 GLib, Pango, Cairo, GdkPixbuf e libsoup 3 (LGPL, per Cairo anche MPL), D-Bus
-(AFL-2.1 oppure GPL-2.0-or-later). Non fanno parte di quanto distribuiamo:
+(AFL-2.1 oppure GPL-2.0-or-later); il plugin qui sopra usa GStreamer (LGPL).
+Non fanno parte di quanto distribuiamo:
 le fornisce e le aggiorna il sistema, e si possono sostituire.
 
 Su Windows l'interfaccia usa il runtime WebView2 di Microsoft, su macOS il

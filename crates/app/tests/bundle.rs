@@ -95,4 +95,27 @@ fn no_updater_is_configured() {
         artifacts.is_null() || artifacts == &json!(false),
         "{artifacts}"
     );
+    let manifest = Path::new(env!("CARGO_MANIFEST_DIR")).join("Cargo.toml");
+    let manifest = fs::read_to_string(manifest).unwrap();
+    assert!(
+        !manifest
+            .lines()
+            .any(|line| !line.starts_with('#') && line.contains("tauri-plugin-updater")),
+        "the app depends on the updater"
+    );
+}
+
+#[test]
+fn the_notices_name_what_the_bundler_adds() {
+    // tauri-cli puts its GStreamer plugin in every .deb, and has no setting to
+    // leave it out: what is in it has to be told like the rest.
+    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../THIRD-PARTY-NOTICES.md");
+    let notices = fs::read_to_string(path).unwrap();
+    for told in [
+        "libgsttauriasset.so",
+        "https://github.com/tauri-apps/tauri-gstreamer-plugin",
+        "gstreamer-base 0.25.4",
+    ] {
+        assert!(notices.contains(told), "{told} is not in the notices");
+    }
 }
