@@ -12,10 +12,7 @@ Oggi i pacchetti **non sono firmati** con un certificato di Microsoft o di Apple
 
 **macOS 11 o successivo (Intel e Apple Silicon).** Scaricate `Fatture_<versione>_macos_universal.dmg`, apritelo, trascinate Fatture in Applicazioni e apritela: macOS la blocca. Andate in Impostazioni di Sistema → Privacy e sicurezza, più in basso fate clic su «Apri comunque» e confermate.
 
-**Linux (64 bit, x64), con Ubuntu 22.04, Debian 12 o versioni più recenti** (da controllare a mano). Ci sono due pacchetti: basta uno.
-
-- Debian e Ubuntu: scaricate `Fatture_<versione>_linux_x64.deb` e, dalla cartella in cui si trova, eseguite `sudo apt install ./Fatture_<versione>_linux_x64.deb`. Poi trovate Fatture nel menu delle applicazioni.
-- Senza installazione: scaricate `Fatture_<versione>_linux_x64.AppImage`, rendetela eseguibile con `chmod +x Fatture_<versione>_linux_x64.AppImage` e avviatela. Se non parte, installate il pacchetto `fuse3` oppure avviatela dal terminale aggiungendo `--appimage-extract-and-run`.
+**Linux (64 bit, x64), con Ubuntu 22.04, Debian 12 o versioni più recenti** (da controllare a mano). Il pacchetto è per Debian, Ubuntu e le distribuzioni derivate: scaricate `Fatture_<versione>_linux_x64.deb` e, dalla cartella in cui si trova, eseguite `sudo apt install ./Fatture_<versione>_linux_x64.deb`. Poi trovate Fatture nel menu delle applicazioni. Per le altre distribuzioni non c'è ancora un pacchetto: potete [compilare l'app dai sorgenti](#avvio).
 
 **Riga di comando.** È un programma a parte, per chi usa il terminale; l'app non ne ha bisogno. Scaricate `invoice_<versione>_windows_x64.zip`, `invoice_<versione>_macos_universal.tar.gz` oppure `invoice_<versione>_linux_x64.tar.gz` ed estraetelo: dentro ci sono `invoice` (`invoice.exe` su Windows) e le licenze. Non c'è niente da installare. Su macOS la riga di comando non è firmata con un certificato di Apple: se macOS la blocca, aprite il Terminale nella cartella in cui l'avete estratta ed eseguite `xattr -d com.apple.quarantine invoice`.
 
@@ -33,7 +30,7 @@ Su macOS e Linux accanto al nome del file deve comparire `OK`.
 
 L'app **non controlla mai da sola** se è uscita una versione nuova e non si aggiorna da sola. Per saperlo, nella finestra «Informazioni» (in alto a destra, dove c'è anche il numero della versione che avete) fate clic su «Versioni e novità»: si apre nel browser la pagina dei rilasci.
 
-Scaricate il file nuovo e installatelo **sopra** la versione che avete, senza disinstallarla: impostazioni, contrassegni, caselle PEC e password restano. L'AppImage si sostituisce con il file nuovo. Su macOS, dopo una versione nuova, il sistema può chiedere di nuovo il permesso di leggere dal portachiavi le password delle caselle PEC.
+Scaricate il file nuovo e installatelo **sopra** la versione che avete, senza disinstallarla: impostazioni, contrassegni, caselle PEC e password restano. Su macOS, dopo una versione nuova, il sistema può chiedere di nuovo il permesso di leggere dal portachiavi le password delle caselle PEC.
 
 ## Dove stanno i dati e come disinstallare
 
@@ -61,8 +58,7 @@ Nessuna disinstallazione è ancora stata provata: quanto segue è quello che ci 
 2. Togliete il programma:
    - **Windows:** Impostazioni → App, scegliete Fatture e «Disinstalla». La finestra di disinstallazione può offrire la casella «Cancella i dati dell'applicazione»: dovrebbe riguardare la cartella `io.github.disordier.invoice`, non la cartella `invoice`.
    - **macOS:** trascinate Fatture da Applicazioni nel Cestino.
-   - **Linux, `.deb`:** `sudo apt remove fatture`.
-   - **Linux, AppImage:** eliminate il file.
+   - **Linux:** `sudo apt remove fatture`.
    - **Riga di comando:** eliminate la cartella che avete estratto.
 
 La disinstallazione non dovrebbe toccare la cartella `invoice`, le password nel portachiavi e le fatture: così, se reinstallate, ritrovate tutto. Per togliere anche quelli, a mano:
@@ -252,7 +248,7 @@ Da controllare a mano, su ciascun sistema salvo dove indicato:
 
 L'installer per Windows e il file `.dmg` per macOS sono stati solo costruiti: **nessuno li ha mai aperti**. Da controllare a mano sulla prima versione di prova (`rc`), sui tre sistemi:
 
-- [ ] installare e avviare l'app seguendo solo il testo del rilascio, con ogni pacchetto (installer di Windows, `.dmg`, `.deb`, AppImage), e controllare le somme con i comandi indicati;
+- [ ] installare e avviare l'app seguendo solo il testo del rilascio, con ogni pacchetto (installer di Windows, `.dmg`, `.deb`; quest'ultimo su Ubuntu 22.04 e su Debian 12 appena installati), e controllare le somme con i comandi indicati;
 - [ ] con l'app installata, rifare le voci dell'elenco qui sopra;
 - [ ] con ogni pacchetto, un foglio di stile importato funziona (il processo separato parte anche dall'app installata);
 - [ ] installare una seconda `rc` sopra la prima: impostazioni, indice, contrassegni, caselle e password intatti;
@@ -260,8 +256,7 @@ L'installer per Windows e il file `.dmg` per macOS sono stati solo costruiti: **
 - [ ] disinstallare: la cartella `invoice`, le password e `PEC/` restano; poi si tolgono come dice [Disinstallare](#disinstallare);
 - [ ] Windows: cosa toglie la disinstallazione, con e senza «Cancella i dati dell'applicazione»;
 - [ ] macOS: cosa resta sotto `~/Library` dopo aver messo l'app nel Cestino, e dove sono i dati della finestra;
-- [ ] il pulsante «Versioni e novità» apre il browser con ogni pacchetto, soprattutto con l'AppImage;
-- [ ] l'AppImage parte con un doppio clic su Ubuntu 22.04 o Debian 12 appena installati;
+- [ ] il pulsante «Versioni e novità» apre il browser con ogni pacchetto;
 - [ ] macOS: il comando `xattr -d com.apple.quarantine invoice` sblocca davvero la riga di comando scaricata.
 
 ### Stampa

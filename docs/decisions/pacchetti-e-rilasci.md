@@ -10,8 +10,7 @@ Deciso il 2026-12-26 (fase 4). Il design completo è
 |---|---|---|
 | Windows 10 e 11, x64 | installer NSIS `.exe` | si installa per il solo utente, senza diritti di amministratore |
 | macOS 11 o successivo | `.dmg` universale (Intel e Apple Silicon) | chi scarica non deve sapere che processore ha |
-| Linux x64 | AppImage | un file solo, senza installazione |
-| Linux x64, Debian e Ubuntu | `.deb` | si installa con `apt`, che aggiunge le librerie che servono |
+| Linux x64, Debian, Ubuntu e derivate | `.deb` | si installa con `apt`, che aggiunge le librerie che servono |
 | tutti | riga di comando `invoice`, un archivio per sistema, con le licenze | serve a chi usa il terminale |
 | tutti | `SHA256SUMS.txt` | per controllare i file scaricati |
 
@@ -19,7 +18,7 @@ Deciso il 2026-12-26 (fase 4). Il design completo è
 - **WebView2** (il componente di Microsoft che disegna la finestra): se manca, l'installer lo scarica. Così il pacchetto
   resta piccolo, ma in quel caso durante l'installazione serve la rete.
 - **Linux si costruisce su Ubuntu 22.04**, la macchina più vecchia disponibile: un pacchetto richiede almeno la libreria C
-  del sistema su cui è stato costruito. Così parte su Ubuntu 22.04, Debian 12 e successivi (da controllare a mano).
+  del sistema su cui è stato costruito. Così il `.deb` va bene per Ubuntu 22.04, Debian 12 e versioni successive (da controllare a mano).
 - **La riga di comando per Windows ha il runtime C dentro:** un Windows appena installato non lo ha.
 - **Fuori:** negozi di applicazioni, gestori di pacchetti (winget, Homebrew, repository apt), `.rpm`, Windows e Linux su
   ARM. Si potranno aggiungere dopo.
@@ -60,7 +59,7 @@ Il numero della versione, per esempio `0.1.0-rc.1` (versione di prova) o `0.1.0`
 8. Aspettate la Action «Release» nella scheda Actions di GitHub. Controlla che l'etichetta coincida con la versione, rifà
    le verifiche, costruisce i pacchetti sui tre sistemi e crea il rilascio **come bozza**. Se il numero contiene `-rc`
    (versione di prova), la bozza è segnata «pre-release».
-9. Nella pagina dei rilasci scaricate i file dalla bozza e provateli (lista «Pacchetti» del `README.md`). La bozza ha otto
+9. Nella pagina dei rilasci scaricate i file dalla bozza e provateli (lista «Pacchetti» del `README.md`). La bozza ha sette
    file.
 10. Se tutto va bene, pubblicate la bozza dalla stessa pagina. **Nessun passo la pubblica da solo.**
 
@@ -111,13 +110,15 @@ alla cieca. Quando il certificato ci sarà, andrà aggiunto il passo che firma e
 
 Non c'è una firma di sistema: valgono le somme di controllo.
 
-## Decisione ancora aperta: le librerie dentro l'AppImage
+## Su Linux solo il `.deb`, niente AppImage
 
-L'AppImage porta con sé circa 200 file di librerie di sistema (WebKitGTK, GTK e altre), molte con licenza LGPL.
-`THIRD-PARTY-NOTICES.md` invece dice che le librerie di sistema sono usate ma non distribuite: per l'AppImage non è così.
-La decisione spetta all'utente, al momento della prima versione di prova. Le due strade:
+Deciso dall'utente il 27 dicembre 2026, prima della prima versione di prova.
 
-1. **tenere l'AppImage** e aggiungere le note corrette su quello che contiene, con quanto le loro licenze richiedono;
-2. **su Linux distribuire solo il `.deb`**, che non porta le librerie con sé ma le chiede al sistema.
+Un'AppImage porta con sé circa 200 file di librerie di sistema (WebKitGTK, GTK e altre), per lo più con licenza LGPL.
+`THIRD-PARTY-NOTICES.md` dice che quelle librerie sono usate ma non distribuite: con l'AppImage non sarebbe vero. Il
+`.deb` non le contiene: le chiede al sistema, che le fornisce e le aggiorna.
 
-Fino ad allora la Action produce anche l'AppImage e le note restano come sono.
+Il prezzo: l'app si installa solo su Debian, Ubuntu e derivate. Per le altre distribuzioni non c'è ancora un pacchetto.
+
+Per riportare l'AppImage servono note complete sulle librerie che contiene: l'elenco preso dal pacchetto costruito, una
+per una con versione e licenza, i testi delle licenze (LGPL e le altre) e dove trovare i sorgenti corrispondenti.

@@ -82,21 +82,26 @@ macos_steps() {
 # What every text has, signed or not.
 always() {
     for file in "Fatture_$1_windows_x64-setup.exe" "Fatture_$1_macos_universal.dmg" \
-        "Fatture_$1_linux_x64.AppImage" "Fatture_$1_linux_x64.deb" \
+        "Fatture_$1_linux_x64.deb" \
         "invoice_$1_windows_x64.zip" "invoice_$1_macos_universal.tar.gz" \
         "invoice_$1_linux_x64.tar.gz" SHA256SUMS.txt; do
         grep -F -- "\`$file\`" "$work/notes" | grep -q '^|' || fail "$name: $file is not in the table"
     done
+    # Those seven and no other, under the two lines of the heading.
+    [ "$(grep -c '^|' "$work/notes")" -eq 9 ] || fail "$name: not seven files in the table"
     has 'Get-FileHash'
     has 'shasum -a 256'
     has 'sha256sum'
     has 'sopra la versione precedente'
     has 'impostazioni'
     has 'caselle'
-    # An AppImage does not start by itself everywhere.
-    has 'chmod +x'
-    has 'fuse3'
-    has '--appimage-extract-and-run'
+    # On Linux only the .deb is shipped.
+    has "sudo apt install ./Fatture_$1_linux_x64.deb"
+    has 'per Debian, Ubuntu e le distribuzioni derivate'
+    has 'Per le altre distribuzioni non c'
+    has_not 'AppImage'
+    has_not 'chmod'
+    has_not 'fuse3'
     # The command line for macOS is never signed, whatever the app is.
     has 'La riga di comando per macOS non è firmata'
     has 'xattr -d com.apple.quarantine invoice'

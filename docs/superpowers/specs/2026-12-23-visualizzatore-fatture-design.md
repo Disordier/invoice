@@ -399,8 +399,8 @@ fogli di stile importati.
   `docs/decisions/xslt-engine.md`); libxslt resta l'alternativa.
 - Schema dell'indice SQLite.
 - Formati dei pacchetti e architetture per ciascun sistema: scelti nella fase
-  4 (installer NSIS per Windows x64, `.dmg` universale per macOS, AppImage e
-  `.deb` per Linux x64), vedi
+  4 (installer NSIS per Windows x64, `.dmg` universale per macOS, `.deb`
+  per Linux x64), vedi
   `2026-12-25-fase-4-pacchetti-e-rilasci-design.md`.
 - Client PEC: si riusano librerie Rust esistenti per IMAP e per il formato
   email (candidate per IMAP: async-imap, io-imap; da verificare lo stato di

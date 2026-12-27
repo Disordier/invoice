@@ -39,8 +39,7 @@ FILES = """\
 |---|---|
 | Windows 10 e 11 (x64) | `Fatture_{v}_windows_x64-setup.exe` |
 | macOS 11 o successivo (Intel e Apple Silicon) | `Fatture_{v}_macos_universal.dmg` |
-| Linux x64, senza installazione | `Fatture_{v}_linux_x64.AppImage` |
-| Linux x64, Debian e Ubuntu | `Fatture_{v}_linux_x64.deb` |
+| Linux x64 (Debian, Ubuntu e derivate) | `Fatture_{v}_linux_x64.deb` |
 | Riga di comando per Windows | `invoice_{v}_windows_x64.zip` |
 | Riga di comando per macOS | `invoice_{v}_macos_universal.tar.gz` |
 | Riga di comando per Linux | `invoice_{v}_linux_x64.tar.gz` |
@@ -68,12 +67,12 @@ La riga di comando per macOS non è firmata con un certificato di Apple. Se macO
 LINUX = """\
 ## Linux
 
-L'AppImage va resa eseguibile: `chmod +x Fatture_{v}_linux_x64.AppImage`. Se non parte, installate il pacchetto `fuse3` oppure avviatela dal terminale aggiungendo `--appimage-extract-and-run`. Il pacchetto `.deb` si installa con `sudo apt install ./Fatture_{v}_linux_x64.deb`."""
+Il pacchetto dell'app è per Debian, Ubuntu e le distribuzioni derivate. Dalla cartella in cui l'avete scaricato si installa con `sudo apt install ./Fatture_{v}_linux_x64.deb`. Per le altre distribuzioni non c'è ancora un pacchetto."""
 
 OVER = """\
 ## Se avete già Fatture
 
-Installate questa versione sopra la versione precedente, senza disinstallarla: impostazioni, contrassegni, caselle PEC e password restano. L'AppImage si sostituisce con il file nuovo."""
+Installate questa versione sopra la versione precedente, senza disinstallarla: impostazioni, contrassegni, caselle PEC e password restano."""
 
 SUMS = """\
 ## Controllare i file scaricati

@@ -18,7 +18,7 @@
   },
   "bundle": {
     "active": true,
-    "targets": ["nsis", "dmg", "app", "appimage", "deb"],
+    "targets": ["nsis", "dmg", "app", "deb"],
     "publisher": "Disordier",
     "shortDescription": "Visualizzatore di fatture elettroniche FatturaPA",
     "category": "Finance",

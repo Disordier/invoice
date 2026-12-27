@@ -42,6 +42,10 @@ macOS: ci si aspettano correzioni, e fanno parte della fase.
 - Comprare o procurare i certificati di firma.
 - Negozi di applicazioni (Microsoft Store, Mac App Store, Flathub, Snap) e
   gestori di pacchetti (winget, Homebrew, repository apt).
+- **AppImage** *(deciso dall'utente il 27/12/2026)*: conterrebbe una copia di
+  circa 200 file di librerie di sistema, per lo più LGPL, che le note di
+  terze parti dichiarano non distribuite. Su Linux si pubblica solo il
+  `.deb`; le distribuzioni non derivate da Debian per ora restano fuori.
 - Pacchetti `.msi`, `.rpm`, Windows su ARM come build nativa, Linux su ARM.
 - Associazione dei tipi di file (aprire una fattura con un doppio clic dal
   gestore dei file): è una funzione nuova, da decidere a parte.
@@ -106,8 +110,7 @@ Per ogni versione, un rilascio GitHub con:
 |---|---|
 | Windows 10/11, x64 | installer `.exe` (NSIS), per utente, senza diritti di amministratore |
 | macOS 11+, Intel e Apple Silicon | `.dmg` universale |
-| Linux x64 | AppImage |
-| Linux x64 | `.deb` |
+| Linux x64, Debian, Ubuntu e derivate | `.deb` |
 | tutti | riga di comando `invoice`, un archivio per sistema (`.zip` su Windows, `.tar.gz` altrove) con le licenze |
 | — | `SHA256SUMS.txt` di tutti i file |
 
@@ -119,8 +122,8 @@ Decisioni del progettista, tutte modificabili:
   Serve la rete durante l'installazione; il pacchetto resta piccolo.
 - **macOS universale** invece di due file: chi scarica non deve sapere che
   processore ha.
-- **Linux:** l'AppImage deve partire su Ubuntu 22.04 e Debian 12 o più
-  recenti; si costruisce sulla macchina Linux più vecchia disponibile.
+- **Linux:** il `.deb` deve installarsi e partire su Ubuntu 22.04 e
+  Debian 12 o più recenti, con le librerie del sistema; si costruisce sulla macchina Linux più vecchia disponibile.
 - Ogni pacchetto contiene `LICENSE-MIT`, `LICENSE-APACHE` e
   `THIRD-PARTY-NOTICES.md` (già visibili dalla finestra "Informazioni").
 - **Installare sopra:** su ogni sistema la versione nuova si installa sopra
@@ -194,7 +197,8 @@ cloud): i modi sono troppo diversi per prepararli alla cieca.
 - **La Action di rilascio non si può provare in locale:** la sua prova è la
   versione `0.1.0-rc.1`.
 - **A mano, sui tre sistemi, sulla `rc`:**
-  1. installazione e primo avvio seguendo solo le istruzioni del rilascio;
+  1. installazione e primo avvio seguendo solo le istruzioni del rilascio
+     (su Linux il `.deb`, su Ubuntu 22.04 e su Debian 12);
   2. la lista "Cosa non è stato provato" del `README.md` (PEC vera,
      portachiavi, cestino, `.msg` di Outlook, processo separato dei fogli
      di stile, nessuna finestra di console né seconda icona nel Dock);

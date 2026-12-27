@@ -22,10 +22,9 @@ fn the_bundle_is_on_with_the_agreed_targets() {
         .iter()
         .map(|target| target.as_str().unwrap())
         .collect();
-    assert_eq!(
-        targets,
-        BTreeSet::from(["nsis", "dmg", "app", "appimage", "deb"])
-    );
+    // No AppImage: it would carry a copy of the system libraries, which the
+    // notices say are not distributed.
+    assert_eq!(targets, BTreeSet::from(["nsis", "dmg", "app", "deb"]));
 }
 
 #[test]

@@ -76,11 +76,12 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          # The oldest one there is: a package needs at least the libc of the
-          # machine it was built on.
+          # The oldest one there is: the .deb has to install and start on
+          # Ubuntu 22.04 and Debian 12, and an executable needs at least the
+          # libc of the machine it was built on.
           - os: ubuntu-22.04
             system: linux_x64
-            bundles: appimage,deb
+            bundles: deb
             target: ''
             release: target/release
           - os: windows-latest
@@ -211,7 +212,6 @@ jobs:
           cp cli/* LICENSE-MIT LICENSE-APACHE THIRD-PARTY-NOTICES.md README.md "$folder"
           case $SYSTEM in
             linux_x64)
-              take "Fatture_${VERSION}_linux_x64.AppImage" "$made"/appimage/*.AppImage
               take "Fatture_${VERSION}_linux_x64.deb" "$made"/deb/*.deb
               tar -czf "package/$folder.tar.gz" "$folder"
               ;;
@@ -264,7 +264,6 @@ jobs:
         working-directory: assets
         run: |
           expected=(
-            "Fatture_${VERSION}_linux_x64.AppImage"
             "Fatture_${VERSION}_linux_x64.deb"
             "Fatture_${VERSION}_macos_universal.dmg"
             "Fatture_${VERSION}_windows_x64-setup.exe"
@@ -319,11 +318,11 @@ jobs:
         with:
           name: release-notes
           path: notes
-      - name: Eight files, and whole
+      - name: Seven files, and whole
         working-directory: assets
         run: |
-          test "$(ls -A | wc -l)" -eq 8
-          test "$(wc -l <SHA256SUMS.txt)" -eq 7
+          test "$(ls -A | wc -l)" -eq 7
+          test "$(wc -l <SHA256SUMS.txt)" -eq 6
           sha256sum --strict -c SHA256SUMS.txt
       - name: Create the draft
         env:
