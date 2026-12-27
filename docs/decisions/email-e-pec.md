@@ -236,8 +236,8 @@ aperte).
 - Crittografia: `aws-lc-rs` 1.20.0, quella predefinita di `rustls`. `ring` è stata scartata perché `rustls` la segna come
   superata dalla 0.23.48. Nessuna libreria di sistema. Per compilarla serve un compilatore C, come già per SQLite; su
   Windows x86-64 si usano gli oggetti NASM già pronti (funzionalità `prebuilt-nasm`, accesa da `rustls`), su Windows ARM
-  serve `clang-cl`. **Su Windows e macOS non è stata ancora compilata**: prima di un rilascio va fatta una compilazione
-  sui tre sistemi.
+  serve `clang-cl`. La CI la compila sui tre sistemi (Windows x86-64, macOS ARM); per Windows ARM non è mai
+  stata compilata.
 - Per le prove, `rcgen` 0.14.12 (MIT o Apache-2.0) crea i certificati; è solo una dipendenza di sviluppo.
 
 **Log.** `rustls-platform-verifier` scrive con la libreria `log` gli errori di verifica, e il testo può contenere il

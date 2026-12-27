@@ -1,28 +1,31 @@
 name: CI
 
-# Only by hand: the minutes of the runners are few, and those of Windows and
-# macOS cost several times those of Linux. Before a push the same checks are run
-# on the machine of who develops.
+# At every push to main and at every pull request, on the three systems: the
+# repository is public, so the minutes of the standard runners are free.
+# `workflow_call` is for the workflow of the releases, which repeats these checks.
 on:
+  push:
+    branches: [main]
+  pull_request:
   workflow_dispatch:
-    inputs:
-      systems:
-        description: Sistemi su cui provare
-        type: choice
-        default: linux
-        options: [linux, tutti]
+  workflow_call:
 
-# A newer run of a branch takes the place of the one in progress.
+permissions:
+  contents: read
+
+# A newer run of a branch takes the place of the one in progress. Called by the
+# workflow of the releases, `github` is that of the caller: its name keeps the
+# group apart from the runs of this one, and the checks of a tag are never stopped.
 concurrency:
-  group: ci-${{ github.ref }}
-  cancel-in-progress: true
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref_type != 'tag' }}
 
 jobs:
   test:
     strategy:
       fail-fast: false
       matrix:
-        os: ${{ fromJSON(inputs.systems == 'tutti' && '["ubuntu-latest", "windows-latest", "macos-latest"]' || '["ubuntu-latest"]') }}
+        os: [ubuntu-latest, windows-latest, macos-latest]
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
@@ -34,7 +37,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: ${{ fromJSON(inputs.systems == 'tutti' && '["ubuntu-latest", "windows-latest", "macos-latest"]' || '["ubuntu-latest"]') }}
+        os: [ubuntu-latest, windows-latest, macos-latest]
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
@@ -75,6 +78,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - run: python3 tools/third-party-notices.py --check
+      - run: sh tools/tests/release.sh
   load:
     runs-on: ubuntu-latest
     steps:

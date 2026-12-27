@@ -7,6 +7,18 @@
 
   const info = $derived(app.appInfo());
 
+  /** Said in the dialog, next to the button that failed. */
+  let openFailure = $state('');
+
+  async function openReleases() {
+    openFailure = '';
+    try {
+      await app.openReleases();
+    } catch (error) {
+      openFailure = (error as AppError).message;
+    }
+  }
+
   let showNotices = $state(false);
   /** Read only when asked for: it is large. */
   const notices = () => import('../../../../../THIRD-PARTY-NOTICES.md?raw');
@@ -38,14 +50,19 @@
         revoca non vengono verificate, e nemmeno la scadenza. Le marche temporali non sono verificate.
       </p>
     </div>
-    <button
-      type="button"
-      class="btn btn-sm self-start"
-      aria-haspopup="dialog"
-      onclick={() => (showNotices = true)}
-    >
-      Licenze di terze parti
-    </button>
+    <p>
+      Per passare a una versione nuova, scaricatela dalla pagina che si apre con "Versioni e novità" e installatela
+      sopra quella presente.
+    </p>
+    <div class="flex flex-wrap gap-2">
+      <button type="button" class="btn btn-sm" onclick={openReleases}>Versioni e novità</button>
+      <button type="button" class="btn btn-sm" aria-haspopup="dialog" onclick={() => (showNotices = true)}>
+        Licenze di terze parti
+      </button>
+    </div>
+    {#if openFailure}
+      <p role="alert">{openFailure}</p>
+    {/if}
   </div>
 </Dialog>
 

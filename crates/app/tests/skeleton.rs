@@ -3,7 +3,7 @@ use std::io;
 use std::panic::catch_unwind;
 use std::path::Path;
 
-use invoice_app::backend::{AppError, Backend};
+use invoice_app::backend::{self, AppError, Backend};
 use invoice_app::logging::{self, MAX_SIZE};
 use invoice_app::navigation::allowed;
 use invoice_app::startup::run_guarded;
@@ -210,6 +210,29 @@ fn errors_have_a_code_and_a_message_for_the_user() {
             "{message}"
         );
     }
+}
+
+#[test]
+fn the_releases_address_is_the_agreed_one() {
+    assert_eq!(
+        backend::RELEASES_URL,
+        "https://github.com/Disordier/invoice/releases"
+    );
+}
+
+#[test]
+fn the_releases_page_is_the_only_thing_opened() {
+    let mut opened = Vec::new();
+    backend::open_releases(|url| {
+        opened.push(url.to_owned());
+        Ok::<_, ()>(())
+    })
+    .unwrap();
+    assert_eq!(opened, [backend::RELEASES_URL]);
+
+    let error = backend::open_releases(|_| Err("SEGRETO")).unwrap_err();
+    assert_eq!(error.code, "browser");
+    assert_eq!(error.message, "Non è stato possibile aprire il browser.");
 }
 
 #[test]

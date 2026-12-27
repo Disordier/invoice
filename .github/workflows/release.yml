@@ -1,0 +1,352 @@
+name: Release
+
+# A tag v* repeats every check, builds the packages on the three systems and
+# leaves a DRAFT release, which a person publishes after trying the packages.
+#
+# A pull request that touches what decides the packaging only builds them, as
+# artifacts of the run: no check of the tag, no secret, no release. The checks
+# run there by themselves.
+on:
+  push:
+    tags: ['v*']
+  pull_request:
+    paths:
+      - .github/workflows/release.yml
+      # The version and the dependencies: a number never seen by the bundlers
+      # is tried here before its tag.
+      - Cargo.toml
+      - Cargo.lock
+      - crates/app/Cargo.toml
+      - crates/app/build.rs
+      - THIRD-PARTY-NOTICES.md
+      - crates/app/tauri.conf.json
+      - crates/app/icons/**
+      - crates/app/ui/package-lock.json
+      - tools/release-check.sh
+      - tools/release-notes.py
+      - tools/bundled/**
+
+# Only the last job can write.
+permissions:
+  contents: read
+
+# The release of a tag is never interrupted. The group is not the one of ci.yml,
+# which this workflow calls: the same name would make the two stop each other.
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+      prerelease: ${{ steps.version.outputs.prerelease }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - id: version
+        run: |
+          if [ "$GITHUB_REF_TYPE" = tag ]; then
+            version=$(tools/release-check.sh "$GITHUB_REF_NAME")
+          else
+            version=$(cargo metadata --no-deps --format-version 1 |
+              jq -r '.packages[] | select(.name == "invoice-app") | .version')
+          fi
+          # It becomes part of file names.
+          [[ $version =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]] ||
+            { echo "::error::not a version for a release"; exit 1; }
+          case $version in *-*) prerelease=true ;; *) prerelease=false ;; esac
+          echo "version=$version" >>"$GITHUB_OUTPUT"
+          echo "prerelease=$prerelease" >>"$GITHUB_OUTPUT"
+
+  verify:
+    needs: check
+    if: github.ref_type == 'tag'
+    uses: ./.github/workflows/ci.yml
+
+  build:
+    needs: [check, verify]
+    # On a pull request `verify` is skipped, and without a condition this would
+    # be too. With a tag it must have succeeded.
+    if: >-
+      !cancelled() && needs.check.result == 'success' &&
+      (needs.verify.result == 'success' ||
+      (github.event_name == 'pull_request' && needs.verify.result == 'skipped'))
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # The oldest one there is: the .deb has to install and start on
+          # Ubuntu 22.04 and Debian 12, and an executable needs at least the
+          # libc of the machine it was built on.
+          - os: ubuntu-22.04
+            system: linux_x64
+            bundles: deb
+            target: ''
+            release: target/release
+          - os: windows-latest
+            system: windows_x64
+            bundles: nsis
+            target: ''
+            release: target/release
+          - os: macos-latest
+            system: macos_universal
+            bundles: app,dmg
+            target: --target universal-apple-darwin
+            release: target/universal-apple-darwin/release
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 90
+    outputs:
+      # Only the macOS machine writes it: the empty ones of the others do not count.
+      signed_macos: ${{ steps.package_macos.outputs.signed }}
+    env:
+      VERSION: ${{ needs.check.outputs.version }}
+      SYSTEM: ${{ matrix.system }}
+      BUNDLES: ${{ matrix.bundles }}
+      TARGET: ${{ matrix.target }}
+      RELEASE: ${{ matrix.release }}
+      # As minimumSystemVersion in tauri.conf.json, for the command line too.
+      MACOSX_DEPLOYMENT_TARGET: '11.0'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - if: runner.os == 'Linux'
+        run: >-
+          sudo apt-get update && sudo apt-get install -y
+          pkg-config libwebkit2gtk-4.1-dev libgtk-3-dev libsoup-3.0-dev librsvg2-dev
+          libayatana-appindicator3-dev libxdo-dev libssl-dev
+      - if: runner.os == 'macOS'
+        run: rustup target add x86_64-apple-darwin aarch64-apple-darwin
+      # Without a cache: the dependencies come from the lock files alone. The
+      # tools of the bundler do not: for Windows it downloads NSIS by itself.
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 26
+      - run: npm ci
+        working-directory: crates/app/ui
+      - run: npm run build
+        working-directory: crates/app/ui
+
+      # The executable and the packages are made in two steps, so that the code
+      # of the dependencies never runs where the secrets are.
+      - name: Build the app
+        working-directory: crates/app/ui
+        run: npm run tauri -- build --no-bundle $TARGET -- --locked
+      - name: Package the app
+        if: runner.os != 'macOS'
+        working-directory: crates/app/ui
+        run: npm run tauri -- bundle --bundles "$BUNDLES"
+      - name: Package the app for macOS
+        id: package_macos
+        if: runner.os == 'macOS'
+        working-directory: crates/app/ui
+        env:
+          APPLE_CERTIFICATE: ${{ github.ref_type == 'tag' && secrets.APPLE_CERTIFICATE || '' }}
+          APPLE_CERTIFICATE_PASSWORD: ${{ github.ref_type == 'tag' && secrets.APPLE_CERTIFICATE_PASSWORD || '' }}
+          APPLE_SIGNING_IDENTITY: ${{ github.ref_type == 'tag' && secrets.APPLE_SIGNING_IDENTITY || '' }}
+          APPLE_ID: ${{ github.ref_type == 'tag' && secrets.APPLE_ID || '' }}
+          APPLE_PASSWORD: ${{ github.ref_type == 'tag' && secrets.APPLE_PASSWORD || '' }}
+          APPLE_TEAM_ID: ${{ github.ref_type == 'tag' && secrets.APPLE_TEAM_ID || '' }}
+        run: |
+          names=(APPLE_CERTIFICATE APPLE_CERTIFICATE_PASSWORD APPLE_SIGNING_IDENTITY
+            APPLE_ID APPLE_PASSWORD APPLE_TEAM_ID)
+          if [ -z "$APPLE_CERTIFICATE" ]; then
+            # Not even empty: the ad-hoc identity of tauri.conf.json is used.
+            unset "${names[@]}"
+            signed=no
+          else
+            # With only some of them the package would be signed but not
+            # notarized, and the text of the release would not be true.
+            for name in "${names[@]}"; do
+              [ -n "${!name}" ] || { echo "::error::the secret $name is missing"; exit 1; }
+            done
+            signed=yes
+          fi
+          npm run tauri -- bundle --bundles "$BUNDLES" $TARGET
+          app="$GITHUB_WORKSPACE/$RELEASE/bundle/macos/Fatture.app"
+          codesign --verify --deep --strict --verbose=2 "$app"
+          if [ "$signed" = yes ]; then
+            xcrun stapler validate "$app"
+          fi
+          echo "signed=$signed" >>"$GITHUB_OUTPUT"
+
+      - name: Build the command line
+        env:
+          # The C runtime inside: a Windows just installed does not have it.
+          CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_RUSTFLAGS: -C target-feature=+crt-static
+        run: |
+          mkdir cli
+          case $SYSTEM in
+            macos_universal)
+              cargo build --release --locked -p invoice-cli \
+                --target x86_64-apple-darwin --target aarch64-apple-darwin
+              lipo -create -output cli/invoice \
+                target/x86_64-apple-darwin/release/invoice \
+                target/aarch64-apple-darwin/release/invoice
+              ;;
+            windows_x64)
+              cargo build --release --locked -p invoice-cli
+              cp target/release/invoice.exe cli/
+              ;;
+            *)
+              cargo build --release --locked -p invoice-cli
+              cp target/release/invoice cli/
+              ;;
+          esac
+          test "$(cli/invoice --version | tr -d '\r')" = "invoice $VERSION"
+
+      - name: Give the files their names
+        run: |
+          mkdir package
+          # take <name of the asset> <the one file that the bundler made>
+          take() {
+            if [ $# -ne 2 ] || [ ! -f "$2" ]; then
+              echo "::error::not exactly one file for $1"
+              exit 1
+            fi
+            cp "$2" "package/$1"
+          }
+          made="$RELEASE/bundle"
+          folder="invoice_${VERSION}_$SYSTEM"
+          mkdir "$folder"
+          cp cli/* LICENSE-MIT LICENSE-APACHE THIRD-PARTY-NOTICES.md README.md "$folder"
+          case $SYSTEM in
+            linux_x64)
+              take "Fatture_${VERSION}_linux_x64.deb" "$made"/deb/*.deb
+              tar -czf "package/$folder.tar.gz" "$folder"
+              ;;
+            windows_x64)
+              take "Fatture_${VERSION}_windows_x64-setup.exe" "$made"/nsis/*-setup.exe
+              7z a -tzip "package/$folder.zip" "$folder"
+              ;;
+            macos_universal)
+              take "Fatture_${VERSION}_macos_universal.dmg" "$made"/dmg/*.dmg
+              tar -czf "package/$folder.tar.gz" "$folder"
+              ;;
+          esac
+          ls -l package
+      - name: Both processors are in the macOS files
+        if: runner.os == 'macOS'
+        run: |
+          for file in cli/invoice "$RELEASE/bundle/macos/Fatture.app/Contents/MacOS/"*; do
+            lipo -info "$file"
+            lipo "$file" -verify_arch x86_64 arm64
+          done
+      - uses: actions/upload-artifact@v4
+        with:
+          name: package-${{ matrix.system }}
+          path: package/
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 7
+
+  # What a release is made of, on pull requests too: only its creation is not
+  # tried there.
+  assemble:
+    needs: [check, build]
+    if: ${{ !cancelled() && needs.check.result == 'success' && needs.build.result == 'success' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      VERSION: ${{ needs.check.outputs.version }}
+      SIGNED_MACOS: ${{ needs.build.outputs.signed_macos }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      # Not those of ci.yml, which are in the same run.
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: package-*
+          merge-multiple: true
+          path: assets
+      - name: Checksums
+        working-directory: assets
+        run: |
+          expected=(
+            "Fatture_${VERSION}_linux_x64.deb"
+            "Fatture_${VERSION}_macos_universal.dmg"
+            "Fatture_${VERSION}_windows_x64-setup.exe"
+            "invoice_${VERSION}_linux_x64.tar.gz"
+            "invoice_${VERSION}_macos_universal.tar.gz"
+            "invoice_${VERSION}_windows_x64.zip"
+          )
+          diff <(printf '%s\n' "${expected[@]}" | LC_ALL=C sort) <(ls -A | LC_ALL=C sort)
+          sha256sum "${expected[@]}" >SHA256SUMS.txt
+          cat SHA256SUMS.txt
+          ls -l
+      # Windows: "no" until there is a certificate and a step that signs with it.
+      - name: Text of the release
+        run: |
+          mkdir notes
+          python3 tools/release-notes.py --version "$VERSION" \
+            --signed-macos "$SIGNED_MACOS" --signed-windows no >notes/release-notes.md
+          cat notes/release-notes.md
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-assets
+          path: assets/
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 7
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-notes
+          path: notes/
+          if-no-files-found: error
+          retention-days: 7
+
+  # Only when every package has been built: a partial release cannot exist. It
+  # runs no code of the repository, because it is the one that can write.
+  release:
+    needs: [check, build, assemble]
+    if: github.ref_type == 'tag'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    env:
+      VERSION: ${{ needs.check.outputs.version }}
+      PRERELEASE: ${{ needs.check.outputs.prerelease }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: release-assets
+          path: assets
+      - uses: actions/download-artifact@v4
+        with:
+          name: release-notes
+          path: notes
+      - name: Seven files, and whole
+        working-directory: assets
+        run: |
+          test "$(ls -A | wc -l)" -eq 7
+          test "$(wc -l <SHA256SUMS.txt)" -eq 6
+          sha256sum --strict -c SHA256SUMS.txt
+      - name: Create the draft
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          # Run again, it must not make a second draft nor touch a release.
+          # Any other error than "not found" does not say that there is none.
+          if error=$(gh release view "$GITHUB_REF_NAME" 2>&1 >/dev/null); then
+            echo "::error::there is already a release for this tag: delete the draft first"
+            exit 1
+          elif [ "$error" != 'release not found' ]; then
+            echo "::error::cannot tell whether there is already a release: $error"
+            exit 1
+          fi
+          options=(--draft --verify-tag --title "Fatture $VERSION" --notes-file notes/release-notes.md)
+          if [ "$PRERELEASE" = true ]; then
+            options+=(--prerelease)
+          fi
+          gh release create "$GITHUB_REF_NAME" "${options[@]}" assets/*

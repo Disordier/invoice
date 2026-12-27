@@ -257,21 +257,24 @@ Limiti che restano:
   fatta così;
 - due figli insieme possono occupare il doppio: il limite è di ciascun processo;
 - su Windows il blocco si prenota per intero nella memoria virtuale, anche se ne viene occupata solo la parte usata;
-- su Windows e macOS il riavvio dell'eseguibile non è stato provato.
+- su Windows e macOS il riavvio dell'eseguibile è stato provato solo dalle prove automatiche, non da un pacchetto installato.
 
 Le prove sono in `crates/core/tests/renderer.rs`, che ha un `main` proprio: così è un eseguibile che ospita il motore come gli
 altri due, e nessun'altra prova altera la misura (`VmHWM` del processo e, letto ogni millisecondo, dei figli).
 
 ## Verifica sui tre sistemi
 
-Le prove automatiche di quanto c'era prima del processo figlio, motore compreso, sono state eseguite su Linux, Windows e
-macOS. Il processo figlio con il limite di memoria, e le sue prove, sono stati provati **solo su Linux x86_64**: su Windows e
-macOS non sono nemmeno stati compilati. Alla prossima esecuzione della CI controllare, su `windows-latest` e `macos-latest`:
+Le prove automatiche, comprese quelle del processo figlio con il limite di memoria, sono state eseguite il 26 dicembre 2026
+su Linux e Windows x86-64 e su macOS ARM (`ubuntu-latest`, `windows-latest`, `macos-latest`) e la CI le ripete a ogni modifica.
+**Solo su Linux** si misura la memoria dei figli, si contano quelli al lavoro insieme e si controlla che finiscano con chi li
+ha avviati: altrove si controlla solo il risultato. Nelle prove il motore è compilato con le ottimizzazioni
+(`Cargo.toml`), perché senza è dieci volte più lento e su una macchina lenta la scadenza arriva prima del limite di
+memoria. Le prove riguardano:
 
-1. che `cargo test --workspace` compili ancora tutto senza installare nulla;
-2. `ricorsione_infinita`: il thread ha 256 MiB di stack e il motore deve fermarsi con un errore, non far cadere il
-   processo;
+1. la compilazione di tutto, che su Windows e macOS non chiede di installare librerie;
+2. `ricorsione_infinita`: il thread ha 256 MiB di stack e il motore si ferma con un errore, senza far cadere il processo;
 3. `foglio_non_legge_file` e `foglio_non_scrive_file`, che usano percorsi del sistema;
-4. `crates/core/tests/renderer.rs` e `crates/app/tests/renderer.rs`: l'eseguibile che riavvia sé stesso; su Windows, che
-   non compaia una console, su macOS che non compaia una seconda icona nel Dock;
-5. a mano, `invoice render --xsl` con il foglio ufficiale.
+4. `crates/core/tests/renderer.rs` e `crates/app/tests/renderer.rs`: l'eseguibile che riavvia sé stesso.
+
+Restano da controllare a mano: su Windows che non compaia una console, su macOS che non compaia una seconda icona nel Dock;
+`invoice render --xsl` con il foglio ufficiale.

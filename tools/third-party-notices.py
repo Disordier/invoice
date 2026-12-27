@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """Writes THIRD-PARTY-NOTICES.md, the licences of what the executables contain.
 
-    (cd crates/app/ui && npm ci) && cargo fetch
+    (cd crates/app/ui && npm ci)
+    python3 tools/third-party-notices.py --fetch   # downloads the crates
     python3 tools/third-party-notices.py           # writes the file
     python3 tools/third-party-notices.py --check   # is it up to date?
 
@@ -19,11 +20,14 @@ import os
 import re
 import subprocess
 import sys
+import tempfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 UI = ROOT / "crates/app/ui"
 OUTPUT = ROOT / "THIRD-PARTY-NOTICES.md"
+# What the release of the GStreamer plugin that the bundler embeds says of it.
+PLUGIN = ROOT / "tools/bundled/gst-plugin-tauri"
 
 # What decides which components there are, and how they are told.
 INPUTS = [
@@ -36,6 +40,9 @@ INPUTS = [
     "crates/app/ui/package-lock.json",
     "tools/third-party-notices.py",
     "tools/licenses/WEBVIEW2-LOADER.txt",
+    "tools/bundled/gst-plugin-tauri/Cargo.toml",
+    "tools/bundled/gst-plugin-tauri/Cargo.lock",
+    "tools/bundled/gst-plugin-tauri/LICENSE-MIT",
 ]
 
 PACKAGES = ["invoice-app", "invoice-core", "invoice-cli"]
@@ -79,6 +86,10 @@ BUNDLED = [
     "tailwindcss",
     "vite",
 ]
+
+# The version of `@tauri-apps/cli` whose bundler the files in PLUGIN are about.
+# The plugin is embedded in the CLI, already compiled.
+CLI_WITH_PLUGIN = "2.13.1"
 
 # Crates published without the licence file of their repository: it is taken
 # from another crate of the same one.
@@ -185,28 +196,28 @@ def licence_files(folder):
 
 
 @functools.cache
-def cargo(*arguments):
+def cargo(*arguments, folder=ROOT):
     command = ["cargo", *arguments, "--locked", "--offline"]
     return subprocess.run(
-        command, cwd=ROOT, check=True, capture_output=True, text=True
+        command, cwd=folder, check=True, capture_output=True, text=True
     ).stdout
 
 
-def linked_crates():
-    """The metadata of the crates from outside that are linked, on any target,
-    into the app, the engine or the command line."""
+def linked_crates(folder=ROOT, packages=PACKAGES, targets=TARGETS):
+    """The metadata of the crates from outside that are linked, on any of the
+    targets, into the packages of the project in the folder."""
     linked = set()
-    for target in TARGETS:
-        selected = [part for name in PACKAGES for part in ("-p", name)]
+    for target in targets:
+        selected = [part for name in packages for part in ("-p", name)]
         tree = cargo(
             "tree", *selected, "-e", "normal", "--target", target,
-            "--prefix", "none", "-f", "{p}",
+            "--prefix", "none", "-f", "{p}", folder=folder,
         )
         for line in tree.split("\n"):
             parts = line.split()
             if len(parts) >= 2:
                 linked.add((parts[0], parts[1].lstrip("v")))
-    metadata = json.loads(cargo("metadata", "--format-version", "1"))
+    metadata = json.loads(cargo("metadata", "--format-version", "1", folder=folder))
     for node in metadata["resolve"]["nodes"]:
         if "libdbus-sys" in node["id"] and "vendored" in node["features"]:
             fail("libdbus-sys now compiles the sources of D-Bus: list them")
@@ -236,22 +247,10 @@ def block(text):
     return f"```text\n{text.strip(chr(10))}\n```\n"
 
 
-def rust_section(crates, used, whole):
-    out = [
-        "## Componenti Rust\n",
-        f"{len(crates)} crate, collegati nei programmi su almeno uno dei sistemi. "
-        "Per ciascuno: nome, versione, licenza dichiarata e avvisi di copyright "
-        "(dove il pacchetto non ne riporta, gli autori dichiarati). I sorgenti "
-        "di ogni crate sono su `https://crates.io/crates/<nome>/<versione>`.\n",
-        *(
-            f"Il pacchetto {name} non contiene un file di licenza: il testo e la "
-            f"riga di copyright qui riportati sono presi da {other}, dello stesso "
-            "repository e autore.\n"
-            for name, other in LICENCE_FROM.items()
-        ),
-    ]
-    mpl = []
-    sqlite = None
+def crate_lines(crates, used, whole):
+    """A line for each crate and one for each of those under the MPL; the texts
+    to be given whole are added to `whole`."""
+    out, mpl = [], []
     for crate in crates:
         name, version = crate["name"], crate["version"]
         folder = Path(crate["manifest_path"]).parent
@@ -289,21 +288,41 @@ def rust_section(crates, used, whole):
         out.append(f"- **{label}** ({expression}). {'; '.join(lines)}")
         if "MPL-2.0" in licences:
             mpl.append(f"- {label}: <{crate['repository']}>")
-        if name == "libsqlite3-sys":
-            header = read(folder / "sqlite3/sqlite3.h")
-            sqlite = re.search(r'#define SQLITE_VERSION\s+"([^"]+)"', header)[1]
+    return out, mpl
+
+
+def rust_section(crates, used, whole):
+    out = [
+        "## Componenti Rust\n",
+        f"{len(crates)} crate, collegati nei programmi su almeno uno dei sistemi. "
+        "Per ciascuno: nome, versione, licenza dichiarata e avvisi di copyright "
+        "(dove il pacchetto non ne riporta, gli autori dichiarati). I sorgenti "
+        "di ogni crate sono su `https://crates.io/crates/<nome>/<versione>`.\n",
+        *(
+            f"Il pacchetto {name} non contiene un file di licenza: il testo e la "
+            f"riga di copyright qui riportati sono presi da {other}, dello stesso "
+            "repository e autore.\n"
+            for name, other in LICENCE_FROM.items()
+        ),
+    ]
+    lines, mpl = crate_lines(crates, used, whole)
+    out += lines
     out.append(
         "\n### Componenti sotto Mozilla Public License 2.0\n\n"
         "Sono usati senza modifiche. Il loro sorgente è disponibile ai seguenti "
         "indirizzi e su crates.io; il testo della licenza è più avanti.\n"
     )
     out += mpl
-    if sqlite:
-        out.append(
-            f"\n## SQLite {sqlite}\n\nCompilato dentro i programmi (tramite "
-            "libsqlite3-sys). SQLite è di pubblico dominio: "
-            "<https://www.sqlite.org/copyright.html>."
-        )
+    for crate in crates:
+        if crate["name"] == "libsqlite3-sys":
+            folder = Path(crate["manifest_path"]).parent
+            header = read(folder / "sqlite3/sqlite3.h")
+            version = re.search(r'#define SQLITE_VERSION\s+"([^"]+)"', header)[1]
+            out.append(
+                f"\n## SQLite {version}\n\nCompilato dentro i programmi (tramite "
+                "libsqlite3-sys). SQLite è di pubblico dominio: "
+                "<https://www.sqlite.org/copyright.html>."
+            )
     return out
 
 
@@ -339,6 +358,80 @@ def npm_section(used, whole):
         lines = list(dict.fromkeys(lines)) or ["avvisi nella sezione che segue"]
         out.append(f"- **{label}** ({entry['license']}). {'; '.join(lines)}")
     return out
+
+
+def plugin_copy(temporary):
+    """A project cargo can read, made of the files of the plugin."""
+    folder = Path(temporary)
+    manifest = read(PLUGIN / "Cargo.toml")
+    name, version = (
+        re.search(rf'(?m)^{key} = "([^"]+)"', manifest)[1]
+        for key in ("name", "version")
+    )
+    # The release was made without bringing its own version up to date there.
+    lock, found = re.subn(
+        rf'(name = "{name}"\nversion = )"[^"]+"',
+        rf'\g<1>"{version}"',
+        read(PLUGIN / "Cargo.lock"),
+    )
+    if found != 1:
+        fail(f"the lock of the plugin does not have {name} once")
+    (folder / "Cargo.toml").write_text(manifest, encoding="utf-8")
+    (folder / "Cargo.lock").write_text(lock, encoding="utf-8")
+    (folder / "src").mkdir()
+    (folder / "src/lib.rs").touch()
+    return folder
+
+
+def plugin_section(used, whole):
+    """What the bundler puts in the .deb beyond what we build."""
+    check_bundler_plugin()
+    with tempfile.TemporaryDirectory() as temporary:
+        folder = plugin_copy(temporary)
+        metadata = json.loads(
+            cargo("metadata", "--format-version", "1", folder=folder)
+        )
+        plugin = next(p for p in metadata["packages"] if not p["source"])
+        crates = linked_crates(
+            folder, [plugin["name"]], ["x86_64-unknown-linux-gnu"]
+        )
+        # Read while the copy is there: the crates themselves are in the registry.
+        lines, mpl = crate_lines(crates, used, whole)
+    used.update(licences_of(plugin["license"], plugin["name"]))
+    label = f"{plugin['name']} {plugin['version']}"
+    out = [
+        "## Plugin GStreamer di Tauri (solo pacchetto Debian)\n",
+        "`libgsttauriasset.so` è aggiunto al pacchetto `.deb`, già compilato, "
+        "dallo strumento che lo crea (`@tauri-apps/cli`). L'applicazione non lo "
+        "usa.\n",
+        f"È **{label}** ({plugin['license']}), di "
+        f"{', '.join(plugin['authors'])}: <{plugin['repository']}>, rilascio "
+        f"`{plugin['name']}-v{plugin['version']}`. La sua licenza MIT:\n",
+        block(read(PLUGIN / "LICENSE-MIT")),
+        f"Vi sono collegati {len(crates)} crate, oltre alla libreria standard di "
+        "Rust, elencati come i componenti Rust qui sopra.\n",
+        *lines,
+    ]
+    if mpl:
+        out += ["\nSotto Mozilla Public License 2.0, senza modifiche:\n", *mpl]
+    return out
+
+
+def fetch():
+    """Downloads what generating needs and may not be in the registry."""
+    subprocess.run(["cargo", "fetch", "--locked"], cwd=ROOT, check=True)
+    with tempfile.TemporaryDirectory() as temporary:
+        folder = plugin_copy(temporary)
+        subprocess.run(["cargo", "fetch", "--locked"], cwd=folder, check=True)
+
+
+def check_bundler_plugin():
+    lock = json.loads(read(UI / "package-lock.json"))["packages"]
+    if lock["node_modules/@tauri-apps/cli"]["version"] != CLI_WITH_PLUGIN:
+        fail(
+            "@tauri-apps/cli has changed: check the GStreamer plugin it puts in "
+            f"the .deb, then {PLUGIN.relative_to(ROOT)} and CLI_WITH_PLUGIN"
+        )
 
 
 def bundled_parts(used):
@@ -401,7 +494,9 @@ programma per Windows.
 Su Linux l'applicazione si collega dinamicamente alle librerie del sistema:
 WebKitGTK 4.1 e JavaScriptCoreGTK (LGPL-2.1-or-later e BSD), GTK 3, GDK, ATK,
 GLib, Pango, Cairo, GdkPixbuf e libsoup 3 (LGPL, per Cairo anche MPL), D-Bus
-(AFL-2.1 oppure GPL-2.0-or-later). Non fanno parte di quanto distribuiamo:
+(AFL-2.1 oppure GPL-2.0-or-later); il plugin GStreamer di Tauri usa GStreamer
+(LGPL).
+Non fanno parte di quanto distribuiamo:
 le fornisce e le aggiorna il sistema, e si possono sostituire.
 
 Su Windows l'interfaccia usa il runtime WebView2 di Microsoft, su macOS il
@@ -415,6 +510,7 @@ def generate():
     rust = rust_section(linked_crates(), used, whole)
     npm = npm_section(used, whole)
     parts = bundled_parts(used)
+    plugin = plugin_section(used, whole)
 
     mit = read(ROOT / "LICENSE-MIT")
     mit = re.sub(r"\nCopyright \(c\) [^\n]*\n", "", mit)
@@ -435,6 +531,8 @@ def generate():
         PLATFORM.format(
             webview2=block(read(ROOT / "tools/licenses/WEBVIEW2-LOADER.txt"))
         ),
+        *plugin,
+        "",
         "## Avvisi e licenze riportati per intero\n",
     ]
     for text, names in sorted(whole.items(), key=lambda item: item[1]):
@@ -463,7 +561,9 @@ def crate_folder(name):
 if __name__ == "__main__":
     if sys.argv[1:] == ["--check"]:
         check()
+    elif sys.argv[1:] == ["--fetch"]:
+        fetch()
     elif not sys.argv[1:]:
         generate()
     else:
-        fail("usage: third-party-notices.py [--check]")
+        fail("usage: third-party-notices.py [--check | --fetch]")

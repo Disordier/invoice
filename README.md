@@ -2,6 +2,71 @@ invoice: motore, riga di comando e app desktop per visualizzare fatture elettron
 Stato: in sviluppo.\
 Licenza: MIT (`LICENSE-MIT`) oppure Apache-2.0 (`LICENSE-APACHE`), a scelta.
 
+## Installare
+
+I pacchetti si scaricano dalla [pagina dei rilasci](https://github.com/Disordier/invoice/releases). Se la pagina è vuota, non è ancora uscita nessuna versione: l'app si [compila dai sorgenti](#avvio). Nei nomi dei file qui sotto, `<versione>` è il numero della versione, per esempio `0.1.0`.
+
+Oggi i pacchetti **non sono firmati** con un certificato di Microsoft o di Apple: Windows e macOS, alla prima apertura, li bloccano. Il testo di ogni rilascio dice se quella versione è firmata.
+
+**Windows 10 e 11 (64 bit, x64).** Scaricate `Fatture_<versione>_windows_x64-setup.exe` e apritelo. SmartScreen (il controllo di Windows sui programmi scaricati) mostra «PC protetto da Windows»: fate clic su «Ulteriori informazioni», poi su «Esegui comunque». L'app si installa solo per il vostro utente e non chiede la password di amministratore. Se manca WebView2 (il componente di Microsoft che disegna la finestra), il programma di installazione lo scarica: in quel caso serve la rete.
+
+**macOS 11 o successivo (Intel e Apple Silicon).** Scaricate `Fatture_<versione>_macos_universal.dmg`, apritelo, trascinate Fatture in Applicazioni e apritela: macOS la blocca. Andate in Impostazioni di Sistema → Privacy e sicurezza, più in basso fate clic su «Apri comunque» e confermate.
+
+**Linux (64 bit, x64), con Ubuntu 22.04, Debian 12 o versioni più recenti** (da controllare a mano). Il pacchetto è per Debian, Ubuntu e le distribuzioni derivate: scaricate `Fatture_<versione>_linux_x64.deb` e, dalla cartella in cui si trova, eseguite `sudo apt install ./Fatture_<versione>_linux_x64.deb`. Poi trovate Fatture nel menu delle applicazioni. Per le altre distribuzioni non c'è ancora un pacchetto: potete [compilare l'app dai sorgenti](#avvio).
+
+**Riga di comando.** È un programma a parte, per chi usa il terminale; l'app non ne ha bisogno. Scaricate `invoice_<versione>_windows_x64.zip`, `invoice_<versione>_macos_universal.tar.gz` oppure `invoice_<versione>_linux_x64.tar.gz` ed estraetelo: dentro ci sono `invoice` (`invoice.exe` su Windows) e le licenze. Non c'è niente da installare. Su macOS la riga di comando non è firmata con un certificato di Apple: se macOS la blocca, aprite il Terminale nella cartella in cui l'avete estratta ed eseguite `xattr -d com.apple.quarantine invoice`.
+
+## Verificare lo scaricamento
+
+Ogni rilascio ha il file `SHA256SUMS.txt`, con le somme di controllo: un numero calcolato dal contenuto di ciascun file. Se il vostro coincide, il file è arrivato intero e uguale a quello pubblicato. Scaricate `SHA256SUMS.txt` nella stessa cartella dei file e, da lì:
+
+- **Windows** (PowerShell): `Get-FileHash .\Fatture_<versione>_windows_x64-setup.exe`, e confrontate il risultato con la riga del file in `SHA256SUMS.txt` (maiuscole e minuscole non contano);
+- **macOS**: `shasum -a 256 --ignore-missing -c SHA256SUMS.txt`;
+- **Linux**: `sha256sum --ignore-missing -c SHA256SUMS.txt`.
+
+Su macOS e Linux accanto al nome del file deve comparire `OK`.
+
+## Passare a una versione nuova
+
+L'app **non controlla mai da sola** se è uscita una versione nuova e non si aggiorna da sola. Per saperlo, nella finestra «Informazioni» (in alto a destra, dove c'è anche il numero della versione che avete) fate clic su «Versioni e novità»: si apre nel browser la pagina dei rilasci.
+
+Scaricate il file nuovo e installatelo **sopra** la versione che avete, senza disinstallarla: impostazioni, contrassegni, caselle PEC e password restano. Su macOS, dopo una versione nuova, il sistema può chiedere di nuovo il permesso di leggere dal portachiavi le password delle caselle PEC.
+
+## Dove stanno i dati e come disinstallare
+
+I dati stanno fuori dal programma, in una cartella di nome `invoice` che app e riga di comando condividono:
+
+| Sistema | Cartella | Come aprirla |
+|---|---|---|
+| Windows | `%LOCALAPPDATA%\invoice` | incollate il percorso nella barra dell'indirizzo di Esplora file |
+| macOS | `~/Library/Application Support/invoice` | nel Finder, menu «Vai» → «Vai alla cartella…» |
+| Linux | `~/.local/share/invoice` (se è impostata la variabile `XDG_DATA_HOME`, `$XDG_DATA_HOME/invoice`) | è in una cartella nascosta: nel gestore dei file, di solito Ctrl+H la mostra |
+
+Dentro ci sono le impostazioni, le caselle PEC (senza password) e i fogli di stile importati (`app.sqlite`), gli indici delle cartelle di lavoro con i contrassegni (`index-….sqlite`) e il registro dell'app (`invoice.log` e `invoice.log.1`). Accanto possono esserci file con lo stesso nome che finiscono in `-wal` e `-shm`: fanno parte dei primi. Un indice che avete messo altrove con `--db` resta dove l'avete messo.
+
+Altre tre cose stanno fuori da questa cartella:
+
+- **Le password delle caselle PEC** sono nel portachiavi del sistema, sotto il nome `invoice-pec`, una voce per casella (`casella-1`, `casella-2`, …).
+- **Le fatture scaricate dalla PEC** sono nella cartella `PEC/` dentro la vostra cartella di lavoro. Sono file vostri, come le altre fatture.
+- **I dati della finestra dell'app** (per esempio il tema scelto) stanno in una cartella di nome `io.github.disordier.invoice`: su Windows in `%LOCALAPPDATA%`, su Linux in `~/.local/share` (o in `$XDG_DATA_HOME`). Su macOS li gestisce il sistema, in cartelle sotto `~/Library`: quali siano di preciso è ancora da controllare sulla prima versione di prova.
+
+### Disinstallare
+
+Nessuna disinstallazione è ancora stata provata: quanto segue è quello che ci aspettiamo, da controllare sulla prima versione di prova.
+
+1. Se volete togliere anche le password, fatelo **prima**, dall'app: «Rimuovi» su ogni casella PEC.
+2. Togliete il programma:
+   - **Windows:** Impostazioni → App, scegliete Fatture e «Disinstalla». La finestra di disinstallazione può offrire la casella «Cancella i dati dell'applicazione»: dovrebbe riguardare la cartella `io.github.disordier.invoice`, non la cartella `invoice`.
+   - **macOS:** trascinate Fatture da Applicazioni nel Cestino.
+   - **Linux:** `sudo apt remove fatture`.
+   - **Riga di comando:** eliminate la cartella che avete estratto.
+
+La disinstallazione non dovrebbe toccare la cartella `invoice`, le password nel portachiavi e le fatture: così, se reinstallate, ritrovate tutto. Per togliere anche quelli, a mano:
+
+- eliminate la cartella `invoice` della tabella qui sopra (la usa anche la riga di comando) e la cartella `io.github.disordier.invoice` (su macOS i nomi e i posti dei dati della finestra sono ancora da controllare sulla prima versione di prova);
+- se non avete rimosso le caselle prima, cancellate le voci dal portachiavi. Su Windows: Gestione credenziali → Credenziali Windows, voci `casella-1.invoice-pec` e simili. Su macOS: Accesso Portachiavi, cercate `invoice-pec`. Su Linux: nel programma delle password (per esempio «Password e chiavi»), voci `keyring:casella-1@invoice-pec` e simili;
+- la cartella `PEC/` eliminatela solo se non vi servono più quelle fatture.
+
 ## Riga di comando
 
 Per compilare: `cargo build --release`; il programma è `target/release/invoice`.
@@ -83,7 +148,7 @@ Nota: il nome del firmatario è quello dichiarato nel certificato e non è stato
 
 ## App desktop
 
-L'app (`crates/app`, Tauri 2 con interfaccia Svelte) apre una cartella di fatture, le elenca con filtri e ricerca, le mostra nelle viste Semplificata, Completa o con un foglio di stile importato, ne mostra firme e allegati, le stampa, esporta, contrassegna ed elimina (nel cestino). Non ci sono ancora pacchetti di installazione: si compila dai sorgenti.
+L'app (`crates/app`, Tauri 2 con interfaccia Svelte) apre una cartella di fatture, le elenca con filtri e ricerca, le mostra nelle viste Semplificata, Completa o con un foglio di stile importato, ne mostra firme e allegati, le stampa, esporta, contrassegna ed elimina (nel cestino). Per installarla vedi [Installare](#installare); qui sotto c'è come compilarla dai sorgenti.
 
 ### Avvio
 
@@ -98,7 +163,7 @@ Tutto il resto si esegue da `crates/app/ui`, dopo un primo `npm ci`:
 | Comando | Cosa fa |
 |---------|---------|
 | `npm run tauri -- dev` | avvia l'app, che si aggiorna a ogni modifica |
-| `npm run tauri -- build` | compila `target/release/invoice-app`, che contiene l'interfaccia |
+| `npm run tauri -- build --no-bundle` | compila `target/release/invoice-app`, che contiene l'interfaccia; senza `--no-bundle` crea anche i pacchetti per il sistema in uso |
 | `npm run check`, `npm test` | controlla e prova l'interfaccia |
 | `VITE_MOCK=1 npm run dev` | mostra l'interfaccia nel browser, con fatture inventate e senza motore |
 
@@ -147,15 +212,15 @@ Limite noto: se uno scaricamento termina con un errore dopo aver già passato ol
 - Un messaggio che non arriva entro 10 minuti ferma la sua casella a ogni scaricamento. Alcuni server rispondono a una password sbagliata come se fossero momentaneamente fuori servizio: l'errore allora è «non disponibile».
 - Non lanciare `invoice pec fetch` mentre l'app sta scaricando la stessa casella.
 - Su Linux le password delle caselle richiedono un servizio Secret Service.
-- Non ci sono ancora i pacchetti di installazione e gli aggiornamenti automatici.
+- Non ci sono aggiornamenti automatici: vedi [Passare a una versione nuova](#passare-a-una-versione-nuova).
 - I limiti della stampa sono [qui sotto](#stampa).
 
 ### Cosa non è stato provato
 
-Le prove automatiche di quanto c'era già (motore, riga di comando, app e interfaccia) sono state eseguite su Linux, Windows e macOS. Quelle di ciò che è stato aggiunto dopo (messaggi `.eml` e `.msg`, caselle PEC, limite di memoria per i fogli importati e le ultime modifiche all'interfaccia) **solo su Linux**. Usano dati inventati, un server IMAP finto, un portachiavi e un cestino finti, e l'interfaccia con un motore finto. Non sono stati provati:
+Le prove automatiche (motore, riga di comando, app e interfaccia, compresi messaggi `.eml` e `.msg`, caselle PEC e limite di memoria per i fogli importati) sono state eseguite su Linux, Windows e macOS, e si ripetono a ogni modifica. **Solo su Linux** si misura la memoria dei processi figli, si contano i processi figli e si controlla che finiscano con chi li ha avviati; altrove si controlla solo il risultato. Sempre solo su Linux si fanno le prove di carico. Alcune prove su collegamenti e permessi dei file non si fanno su Windows. Tutte le prove usano dati inventati, un server IMAP finto, un portachiavi e un cestino finti, e l'interfaccia con un motore finto. Non sono stati provati:
 
 - la finestra dell'app su Windows e macOS, a mano: cestino, «Mostra nella cartella», finestre di scelta dei file e stampa;
-- tutto quanto riguarda messaggi e caselle PEC su **Windows e macOS**, dove il programma con le caselle PEC non è nemmeno stato compilato;
+- messaggi e caselle PEC a mano, nell'app vera, su **Windows e macOS**;
 - un server PEC vero;
 - i portachiavi veri dei tre sistemi;
 - il cestino di sistema con i messaggi;
@@ -178,6 +243,21 @@ Da controllare a mano, su ciascun sistema salvo dove indicato:
 - [ ] solo Windows: con un file di paging piccolo e fisso, due anteprime o stampe insieme; al peggio compare un errore in italiano;
 - [ ] solo macOS: esportare in HTML su una condivisione di rete;
 - [ ] cestino, «Mostra nella cartella», finestre di scelta dei file e stampa (vedi sotto).
+
+#### Pacchetti
+
+L'installer per Windows e il file `.dmg` per macOS sono stati solo costruiti: **nessuno li ha mai aperti**. Da controllare a mano sulla prima versione di prova (`rc`), sui tre sistemi:
+
+- [ ] installare e avviare l'app seguendo solo il testo del rilascio, con ogni pacchetto (installer di Windows, `.dmg`, `.deb`; quest'ultimo su Ubuntu 22.04 e su Debian 12 appena installati), e controllare le somme con i comandi indicati;
+- [ ] con l'app installata, rifare le voci dell'elenco qui sopra;
+- [ ] con ogni pacchetto, un foglio di stile importato funziona (il processo separato parte anche dall'app installata);
+- [ ] installare una seconda `rc` sopra la prima: impostazioni, indice, contrassegni, caselle e password intatti;
+- [ ] Linux: installare la versione finale sopra una `rc` con il `.deb`. Il sistema considera `0.1.0` più vecchia di `0.1.0-rc.1`: vedere cosa chiede `apt`;
+- [ ] disinstallare: la cartella `invoice`, le password e `PEC/` restano; poi si tolgono come dice [Disinstallare](#disinstallare);
+- [ ] Windows: cosa toglie la disinstallazione, con e senza «Cancella i dati dell'applicazione»;
+- [ ] macOS: cosa resta sotto `~/Library` dopo aver messo l'app nel Cestino, e dove sono i dati della finestra;
+- [ ] il pulsante «Versioni e novità» apre il browser con ogni pacchetto;
+- [ ] macOS: il comando `xattr -d com.apple.quarantine invoice` sblocca davvero la riga di comando scaricata.
 
 ### Stampa
 

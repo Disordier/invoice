@@ -194,6 +194,12 @@ test('the actions on the files are called', async () => {
   ]);
 });
 
+test('open_releases is called without arguments', async () => {
+  invoke.mockResolvedValue(undefined);
+  await api.openReleases();
+  expect(invoke.mock.calls).toEqual([['open_releases', undefined]]);
+});
+
 test('where to save is asked with the dialog of the system', async () => {
   save.mockResolvedValueOnce('/home/prova/a.xml.html');
   expect(await api.pickSavePath('a.xml.html')).toBe('/home/prova/a.xml.html');

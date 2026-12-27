@@ -154,11 +154,15 @@ impl Library {
         scan.join();
     }
 
-    /// Stops the scan, and lets no other start.
+    /// Stops the scan, and lets no other start. The index is not kept open by who
+    /// still has the library, as the timer of the downloads until it ends.
     pub(super) fn close(&self) {
         let mut scan = lock(&self.scan);
         scan.closed = true;
         self.stop(&mut scan);
+        let session = lock(&self.current).session.take();
+        // Not with the lock held: it can close the index.
+        drop(session);
     }
 
     /// Tells the interface.

@@ -221,6 +221,7 @@ fn files_in_error_stay_listed_until_they_change() {
 }
 
 /// The lines of stderr from the total of the index on.
+#[cfg(unix)]
 fn errors_listed(output: &Output) -> Vec<String> {
     let text = err(output);
     let lines = text.lines().skip_while(|l| !l.starts_with("Nell'indice: "));

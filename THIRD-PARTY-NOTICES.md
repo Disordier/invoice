@@ -1,6 +1,6 @@
 # Licenze di terze parti
 <!-- Generato da tools/third-party-notices.py: non modificare a mano. -->
-<!-- inputs: 6a11ae750a5005bc8b77380b170186da5d5eeee3b5d199860d7d31fb4d6a9d92 -->
+<!-- inputs: 52000c2b27efc86e5b37ddb8735f4ab52a10d0a39234c40c353b4ede16d0c5eb -->
 
 Componenti di altri autori contenuti nell'applicazione e nel programma a riga di comando, con le loro licenze.
 
@@ -996,11 +996,87 @@ OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 Su Linux l'applicazione si collega dinamicamente alle librerie del sistema:
 WebKitGTK 4.1 e JavaScriptCoreGTK (LGPL-2.1-or-later e BSD), GTK 3, GDK, ATK,
 GLib, Pango, Cairo, GdkPixbuf e libsoup 3 (LGPL, per Cairo anche MPL), D-Bus
-(AFL-2.1 oppure GPL-2.0-or-later). Non fanno parte di quanto distribuiamo:
+(AFL-2.1 oppure GPL-2.0-or-later); il plugin GStreamer di Tauri usa GStreamer
+(LGPL).
+Non fanno parte di quanto distribuiamo:
 le fornisce e le aggiorna il sistema, e si possono sostituire.
 
 Su Windows l'interfaccia usa il runtime WebView2 di Microsoft, su macOS il
 WebKit del sistema; nessuno dei due è distribuito con l'applicazione.
+
+## Plugin GStreamer di Tauri (solo pacchetto Debian)
+
+`libgsttauriasset.so` è aggiunto al pacchetto `.deb`, già compilato, dallo strumento che lo crea (`@tauri-apps/cli`). L'applicazione non lo usa.
+
+È **gst-plugin-tauri 0.0.2** (MIT OR Apache-2.0), di Tauri Programme within The Commons Conservancy: <https://github.com/tauri-apps/tauri-gstreamer-plugin>, rilascio `gst-plugin-tauri-v0.0.2`. La sua licenza MIT:
+
+```text
+MIT License
+
+Copyright (c) 2017 - Present Tauri Apps Contributors
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+```
+
+Vi sono collegati 41 crate, oltre alla libreria standard di Rust, elencati come i componenti Rust qui sopra.
+
+- **atomic_refcell 0.1.14** (Apache-2.0 OR MIT). Copyright (c) 2022 Bobby Holley
+- **bitflags 2.13.2** (MIT OR Apache-2.0). Copyright (c) 2014 The Rust Project Developers
+- **cfg-if 1.0.5** (MIT OR Apache-2.0). Copyright (c) 2014 Alex Crichton
+- **either 1.18.0** (MIT OR Apache-2.0). Copyright (c) 2015
+- **futures-channel 0.3.34** (MIT OR Apache-2.0). Copyright (c) 2016 Alex Crichton; Copyright (c) 2017 The Tokio Authors
+- **futures-core 0.3.34** (MIT OR Apache-2.0). Copyright (c) 2016 Alex Crichton; Copyright (c) 2017 The Tokio Authors
+- **futures-executor 0.3.34** (MIT OR Apache-2.0). Copyright (c) 2016 Alex Crichton; Copyright (c) 2017 The Tokio Authors
+- **futures-macro 0.3.34** (MIT OR Apache-2.0). Copyright (c) 2016 Alex Crichton; Copyright (c) 2017 The Tokio Authors
+- **futures-task 0.3.34** (MIT OR Apache-2.0). Copyright (c) 2016 Alex Crichton; Copyright (c) 2017 The Tokio Authors
+- **futures-util 0.3.34** (MIT OR Apache-2.0). Copyright (c) 2016 Alex Crichton; Copyright (c) 2017 The Tokio Authors
+- **gio-sys 0.22.9** (MIT). autori: The gtk-rs Project Developers
+- **glib 0.22.10** (MIT). autori: The gtk-rs Project Developers
+- **glib-macros 0.22.9** (MIT). autori: The gtk-rs Project Developers
+- **glib-sys 0.22.9** (MIT). autori: The gtk-rs Project Developers
+- **gobject-sys 0.22.9** (MIT). autori: The gtk-rs Project Developers
+- **gstreamer 0.25.4** (MIT OR Apache-2.0). autori: Sebastian Dröge <sebastian@centricular.com>
+- **gstreamer-base 0.25.4** (MIT OR Apache-2.0). autori: Sebastian Dröge <sebastian@centricular.com>
+- **gstreamer-base-sys 0.25.4** (MIT). autori: Sebastian Dröge <sebastian@centricular.com>
+- **gstreamer-sys 0.25.4** (MIT). autori: Sebastian Dröge <sebastian@centricular.com>
+- **heck 0.5.0** (MIT OR Apache-2.0). Copyright (c) 2015 The Rust Project Developers
+- **itertools 0.15.0** (MIT OR Apache-2.0). Copyright (c) 2015
+- **kstring 2.0.5** (MIT OR Apache-2.0). Copyright (c) Individual contributors
+- **libc 0.2.190** (MIT OR Apache-2.0). Copyright (c) The Rust Project Developers
+- **memchr 2.8.3** (Unlicense OR MIT). Copyright (c) 2015 Andrew Gallant
+- **muldiv 1.0.1** (MIT). Copyright (c) 2017 Sebastian Dröge <sebastian@centricular.com>
+- **num-integer 0.1.47** (MIT OR Apache-2.0). Copyright (c) 2014 The Rust Project Developers
+- **num-rational 0.4.2** (MIT OR Apache-2.0). Copyright (c) 2014 The Rust Project Developers
+- **num-traits 0.2.19** (MIT OR Apache-2.0). Copyright (c) 2014 The Rust Project Developers
+- **option-operations 0.6.1** (MIT/Apache-2.0). autori: François Laignel <fengalin@free.fr>
+- **pastey 0.2.3** (MIT OR Apache-2.0). autori: Aditya Kumar <git@adityais.dev>, David Tolnay <dtolnay@gmail.com>
+- **percent-encoding 2.3.2** (MIT OR Apache-2.0). Copyright (c) 2013-2025 The rust-url developers
+- **pin-project-lite 0.2.17** (Apache-2.0 OR MIT). autori: vedi https://github.com/taiki-e/pin-project-lite
+- **proc-macro2 1.0.107** (MIT OR Apache-2.0). autori: David Tolnay <dtolnay@gmail.com>, Alex Crichton <alex@alexcrichton.com>
+- **quote 1.0.47** (MIT OR Apache-2.0). autori: David Tolnay <dtolnay@gmail.com>
+- **slab 0.4.12** (MIT). Copyright (c) 2019 Carl Lerche
+- **smallvec 1.16.2** (MIT OR Apache-2.0). Copyright (c) 2018 The Servo Project Developers
+- **static_assertions 1.1.0** (MIT OR Apache-2.0). Copyright (c) 2017 Nikolai Vazquez
+- **syn 3.0.6** (MIT OR Apache-2.0). autori: David Tolnay <dtolnay@gmail.com>
+- **thiserror 2.0.21** (MIT OR Apache-2.0). autori: David Tolnay <dtolnay@gmail.com>
+- **thiserror-impl 2.0.21** (MIT OR Apache-2.0). autori: David Tolnay <dtolnay@gmail.com>
+- **unicode-ident 1.0.26** ((MIT OR Apache-2.0) AND Unicode-3.0). Copyright © 1991-2023 Unicode, Inc
 
 ## Avvisi e licenze riportati per intero
 
@@ -1824,7 +1900,7 @@ NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF THIS
 SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 ```
 
-### unicode-ident 1.0.27
+### unicode-ident 1.0.27, unicode-ident 1.0.26
 
 ```text
 UNICODE LICENSE V3

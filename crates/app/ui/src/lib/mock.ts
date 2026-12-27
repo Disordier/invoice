@@ -680,6 +680,7 @@ export function createMock(control: MockControl = createControl()): Api {
     }),
     exportHtml: async (id) => void read(id),
     reveal: async (hash) => void find({ hash, body: 0 }),
+    openReleases: async () => {},
     countFiles: async (hashes) => countFiles(hashes),
     deleteInvoices: async (hashes, confirmed) => {
       const now = countFiles(hashes);
