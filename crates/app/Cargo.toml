@@ -16,7 +16,7 @@ tauri-build = { version = "2", features = [] }
 [dependencies]
 chrono = { version = "0.4.46", default-features = false, features = ["std"] }
 getrandom = "0.4"
-invoice-core = { version = "0.1.0", path = "../core" }
+invoice-core = { version = "0.1.0-rc.1", path = "../core" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1.0.157"
 tauri = { version = "2", features = [] }
