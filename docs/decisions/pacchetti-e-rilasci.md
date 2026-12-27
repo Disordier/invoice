@@ -54,7 +54,8 @@ Il numero della versione, per esempio `0.1.0-rc.1` (versione di prova) o `0.1.0`
    4. in `crates/app/ui`, `npx vitest --clearCache`.
 5. Controllate: `python3 tools/third-party-notices.py --check` e `tools/release-check.sh v0.1.0-rc.1` (con la vostra
    versione).
-6. Fate il commit e portatelo su `main`.
+6. Fate il commit su un ramo e aprite una pull request: la Action «Release» costruisce i pacchetti con il numero nuovo,
+   senza rilasciarli. Quando le verifiche sono verdi, portatela su `main`.
 7. Create l'etichetta su quel commit e inviatela: `git tag v0.1.0-rc.1`, poi `git push origin v0.1.0-rc.1`.
 8. Aspettate la Action «Release» nella scheda Actions di GitHub. Controlla che l'etichetta coincida con la versione, rifà
    le verifiche, costruisce i pacchetti sui tre sistemi e crea il rilascio **come bozza**. Se il numero contiene `-rc`
@@ -73,7 +74,7 @@ Se qualcosa va storto:
 - se va corretto il codice, meglio un numero nuovo (`rc.2`) che spostare un'etichetta già inviata.
 
 La stessa Action costruisce i pacchetti, senza rilasciarli e senza segreti, anche sulle pull request che toccano i file
-dei pacchetti.
+dei pacchetti, la versione o le dipendenze di Rust.
 
 ## Firma: come aggiungere i certificati di Apple
 

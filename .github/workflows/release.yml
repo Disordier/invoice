@@ -12,6 +12,13 @@ on:
   pull_request:
     paths:
       - .github/workflows/release.yml
+      # The version and the dependencies: a number never seen by the bundlers
+      # is tried here before its tag.
+      - Cargo.toml
+      - Cargo.lock
+      - crates/app/Cargo.toml
+      - crates/app/build.rs
+      - THIRD-PARTY-NOTICES.md
       - crates/app/tauri.conf.json
       - crates/app/icons/**
       - crates/app/ui/package-lock.json
