@@ -1,10 +1,10 @@
 # Visualizzatore di fatture elettroniche in Rust — design
 
 Data: 2026-12-23 · Stato: approvato; completate la fase 1 (motore e riga di comando), la fase 2 (app desktop) e
-la fase 3 (email da disco e client PEC). La fase 3 è provata solo su Linux, senza un server PEC né un
-portachiavi veri.
+la fase 3 (email da disco e client PEC). Le prove automatiche passano su Linux, Windows e macOS;
+restano da fare quelle a mano, con un server PEC e i portachiavi veri. La fase 4 (pacchetti e rilasci) è in corso.
 Aggiornato il 2026-12-23 con le decisioni prese durante la fase 1, il 2026-12-24 con quelle della fase 3 e il
-2026-12-26 con quelle della fase 4 (niente aggiornamenti automatici).
+2026-12-26 e il 2026-12-27 con quelle della fase 4 (niente aggiornamenti automatici; su Linux solo il `.deb`).
 
 ## 1. Intento
 

@@ -163,7 +163,7 @@ Tutto il resto si esegue da `crates/app/ui`, dopo un primo `npm ci`:
 | Comando | Cosa fa |
 |---------|---------|
 | `npm run tauri -- dev` | avvia l'app, che si aggiorna a ogni modifica |
-| `npm run tauri -- build` | compila `target/release/invoice-app`, che contiene l'interfaccia |
+| `npm run tauri -- build --no-bundle` | compila `target/release/invoice-app`, che contiene l'interfaccia; senza `--no-bundle` crea anche i pacchetti per il sistema in uso |
 | `npm run check`, `npm test` | controlla e prova l'interfaccia |
 | `VITE_MOCK=1 npm run dev` | mostra l'interfaccia nel browser, con fatture inventate e senza motore |
 

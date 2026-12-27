@@ -125,7 +125,8 @@ jobs:
           libayatana-appindicator3-dev libxdo-dev libssl-dev
       - if: runner.os == 'macOS'
         run: rustup target add x86_64-apple-darwin aarch64-apple-darwin
-      # Without a cache: what is released comes from the lock file alone.
+      # Without a cache: the dependencies come from the lock files alone. The
+      # tools of the bundler do not: for Windows it downloads NSIS by itself.
       - uses: actions/setup-node@v4
         with:
           node-version: 26
